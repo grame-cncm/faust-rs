@@ -451,7 +451,7 @@ effectué de `nffunction`. Aucun nouveau flag CLI n'est requis pour le MVP.
 | Transfert d'une trame | O(N+M) par activation, hors calcul externe. |
 | Taille du graphe aux frontières | N entrées et M projections restent représentées ; coût au moins O(N+M). |
 | Historique audio | Toujours nécessaire à l'extérieur de `ondemand`. |
-| Reconstruction `serialize_out` | Inchangée par cette primitive. |
+| Reconstruction `serialize_out` | Inchangée par cette primitive ; désormais l'accumulateur circulaire `serializeout` (2026-10-13). |
 
 La notation `float[N]` réduit la taille du texte et du descripteur, mais ne
 rend pas constant le coût total de compilation. Le compilateur devrait pouvoir
@@ -461,13 +461,104 @@ seule lecture de tableau.
 
 Pour supprimer également les ports scalaires aux frontières, il faudrait une
 représentation de buffers dans le graphe et des opérateurs de collecte et de
-restitution. Pour remplacer la reconstruction par une accumulation circulaire,
-le chantier OLA décrit dans le plan de performance reste applicable.
+restitution. Le chantier OLA du plan de performance a remplacé la reconstruction par
+une accumulation circulaire, la primitive `serializeout` (2026-10-13).
 
 Une fonction qui modifie un état persistant observable, utilise un contexte
 par instance ou peut échouer exige une extension distincte : contrat de cycle
 de vie, initialisation, remise à zéro, destruction et politique d'erreur.
 Ces comportements ne doivent pas être cachés dans le MVP pur de `nffunction`.
+
+### 6.1 Prototype écrit à la main (2026-10-13)
+
+Ce n'est pas une implémentation : le C++ que `faust-rs` (`serializeout`,
+scalaire, simple précision) génère pour `interleave(N, si.bus(N))` a été
+modifié à la main pour y insérer ce qu'émettrait `nffunction`, puis comparé
+au programme en pur Faust
+`interleave(N, par(i, N, (_, 0)) : an.fft(N) : an.ifft(N) : par(i, N, (_, !)))`.
+Dans le bloc gardé par l'horloge de trame, les N voies tenues sont copiées
+dans `fNfArg[N]`, un appel à l'adaptateur remplit `fNfRes[N]`, et la
+dispersion de `serializeout` lit `fNfRes[j]`. L'adaptateur appelle vDSP
+(Apple), avec ses plans et ses tampons de travail créés une seule fois dans
+des statiques locales (partagées par toutes les instances, donc hors du
+contrat du §4.3) :
+
+```cpp
+#include <Accelerate/Accelerate.h>
+
+// an.fft(N) sur (x_j, 0), puis an.ifft(N) (divisé par N), parties réelles gardées.
+template <int N>
+static void nf_fft_ifft_complex(const float* in, float* out)
+{
+    static vDSP_DFT_Setup fwd = vDSP_DFT_zop_CreateSetup(nullptr, N, vDSP_DFT_FORWARD);
+    static vDSP_DFT_Setup inv = vDSP_DFT_zop_CreateSetup(fwd, N, vDSP_DFT_INVERSE);
+    alignas(64) static float zi[N], br[N], bi[N], cr[N], ci[N];
+    vDSP_DFT_Execute(fwd, in, zi, br, bi);
+    vDSP_DFT_Execute(inv, br, bi, cr, ci);
+    const float s = 1.0f / N;
+    vDSP_vsmul(cr, 1, &s, out, 1, N);
+}
+```
+
+The guarded block of the generated `compute` then reads:
+
+```cpp
+if (iTemp0 != 0) {
+    float fNfArg[1024];
+    float fNfRes[1024];
+    fNfArg[0] = fPerm0;            // ... une copie par voie, fPerm* tiennent la trame
+    fNfArg[1023] = fPerm1023;
+    nf_fft_ifft_complex<1024>(fNfArg, fNfRes);
+    int iTemp1 = (faust_wrap_add(iOlaCursor0, 0) & 1023);
+    fOla0[iTemp1] = (fOla0[iTemp1] + fNfRes[0]);   // dispersion de serializeout, déroulée
+    // ...
+}
+```
+
+Trois adaptateurs ont été mesurés : `complex` (ci-dessus, `vDSP_DFT_zop`) et
+deux transformées réelles, `real` (`vDSP_fft_zrip`) et `rdft`
+(`vDSP_DFT_zrop`), qui restituent toutes les trois les mêmes N sorties réelles.
+
+**Exactitude.** Sur 96 000 échantillons de bruit uniforme, chaque adaptateur
+s'écarte de la FFT en pur Faust d'au plus 7,7·10⁻⁷ (valeur efficace du signal
+0,57), l'ordre de l'écart de l'aller-retour en pur Faust lui-même à l'identité
+(4,2·10⁻⁷).
+
+**Exécution** (ns/échantillon, médiane de 9 passes de 20 × 96 000 échantillons,
+bloc 256, `clang -O3`, Apple Silicon, charge moyenne environ 2,8 ; seuls les
+chiffres d'une même ligne se comparent) :
+
+| N | `interleave(N, identité)` | FFT + IFFT en pur Faust | vDSP `complex` | vDSP `real` | vDSP `rdft` |
+|---|---|---|---|---|---|
+| 256 | 1,2 | 10,4 | 4,1 | 1,9 | 1,8 |
+| 1024 | 1,2 | 40,0 | 2,8 | 3,3 | 2,7 |
+| 4096 | 2,0 | non compilé | 4,5 | 4,3 | 4,0 |
+
+À N = 1024 le programme est environ 15 fois plus rapide (5,7 fois à N = 256).
+Isolée, une paire FFT + IFFT coûte de 0,15 à 0,3 µs à N = 256, de 0,7 à
+1,5 µs à N = 1024 et de 3,4 à 4,1 µs à N = 4096 : environ 1,5 ns/échantillon
+à N = 1024 une fois répartie sur la trame, copies comprises. La transformée
+n'est plus le coût dominant ; les frontières (les N copies tenues, les N
+copies d'arguments, la dispersion déroulée) pèsent désormais autant. Une
+transformée réelle gagne environ 2× à N = 256 et rien de mesurable à N = 1024.
+
+**Compilation** (N = 1024) :
+
+| Programme | C++ généré | `faust-rs` | `clang -O3` |
+|---|---|---|---|
+| FFT + IFFT en pur Faust | 73 480 lignes | 2,8 s | 40 s |
+| prototype (harnais identité + appel) | 6 345 lignes | 0,7 s (harnais) | 2,0 s |
+
+À N = 4096 le prototype compile en 8 s avec `clang`, entièrement consacrées
+aux frontières en O(N), conformément à la ligne « taille du graphe aux
+frontières » ci-dessus.
+
+Ce que le prototype ne règle pas : des plans partagés par toutes les
+instances et tous les threads (un vrai adaptateur demande l'extension de
+cycle de vie ou un état par instance), vDSP n'existe que sur les plateformes
+Apple (pffft ou FFTW ailleurs, derrière la même ABI à deux pointeurs), et les
+copies d'arguments dupliquent les voies tenues : une ABI qui lirait la trame
+là où `serialize_in` la tient déjà les éviterait.
 
 ## 7. Périmètre d'implémentation proposé
 
@@ -533,6 +624,7 @@ La présente note ne déclare aucune nouvelle syntaxe comme déjà prise en char
 - [Définitions de `interleave`, des horloges et de la sérialisation](../libraries/interleave.lib).
 - [Sémantique de `interleave` et convention de phase](interleave-spectral-primitive-2026-07-07-en.md).
 - [Scalabilité FFT, CSE dans les blocs gardés et coût de la reconstruction](fft-scalability-cse-in-clocked-blocks-2026-07-09-en.md).
+- [Spécification de `serializein` et `serializeout`](serializein-serializeout-spec-2026-10-13-en.md).
 - [Tests de la FFT par trame en pur Faust](../crates/compiler/tests/interleave_fft.rs).
 - [Décodage et lowering actuels de `ffunction`](../crates/transform/src/signal_fir/module/core_lowering.rs).
 - [Registre des différences avec Faust C++](faust-rs-vs-faust-cpp-differences-en.md).
