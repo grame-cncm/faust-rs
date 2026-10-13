@@ -282,6 +282,10 @@ pub enum VectorFallbackReason {
     /// A reverse-audio-domain signal requires fixed epochs, so the program
     /// is lowered as scalar.
     ReverseAd,
+    /// The program contains `serializeout`, whose ring the vector pipeline
+    /// does not certify yet (decision D3 of
+    /// `porting/serializein-serializeout-spec-2026-10-13-en.md`).
+    SerializeOut,
     /// Pure signal lowering failed.
     PureLowering,
     /// Building or verifying the event-order certificate failed.
@@ -306,6 +310,7 @@ impl VectorFallbackReason {
             Self::StatePlan => "FRS-VEC-FALLBACK-STATE",
             Self::ClockAdPlan => "FRS-VEC-FALLBACK-CLOCK-AD",
             Self::ReverseAd => "FRS-VEC-RAD-SCALAR",
+            Self::SerializeOut => "FRS-VEC-FALLBACK-SERIALIZEOUT",
             Self::PureLowering => "FRS-VEC-FALLBACK-PURE",
             Self::EventCertificate => "FRS-VEC-FALLBACK-EVENTS",
             Self::FirAssembly => "FRS-VEC-FALLBACK-ASSEMBLY",

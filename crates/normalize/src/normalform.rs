@@ -632,6 +632,22 @@ impl<'a> SignalPromoter<'a> {
                 let items = items.to_vec();
                 self.promote_clocked_family(&items, |b, items| b.on_demand(items))?
             }
+            // The fire signal keeps its type; every lane takes the node's
+            // type, which is the type of the ring the lanes are added into.
+            SigMatch::SerializeOut(items) => {
+                let items = items.to_vec();
+                let node_is_int = self.kind(sig)? == ReducedSigKind::Int;
+                let mut promoted = Vec::with_capacity(items.len());
+                promoted.push(self.promote(items[0])?);
+                for &lane in &items[1..] {
+                    promoted.push(if node_is_int {
+                        self.promote(lane)?
+                    } else {
+                        self.promote_as_float(lane)?
+                    });
+                }
+                SigBuilder::new(self.arena).serialize_out(&promoted)
+            }
             SigMatch::Upsampling(items) => {
                 let items = items.to_vec();
                 self.promote_clocked_family(&items, |b, items| b.upsampling(items))?

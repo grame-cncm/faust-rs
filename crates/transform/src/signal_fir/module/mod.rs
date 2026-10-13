@@ -145,6 +145,7 @@ mod clocked;
 mod core_lowering;
 mod rad_formula_builder;
 mod region;
+mod serialize_out;
 mod setup;
 mod state;
 mod subcontainer;
@@ -418,6 +419,8 @@ struct SignalToFirLower<'a> {
     processing_api: ProcessingApi,
     /// Maps each signal occurrence to its generated state-variable name.
     state_name_by_node: HashMap<(SigId, Option<u32>), String>,
+    /// `serializeout` ring and cursor names per `(node, clock_context)`.
+    serialize_out_state: HashMap<(SigId, Option<u32>), (String, String)>,
     /// Owned recursion-group state: canonical carriers plus active-group stack.
     ///
     /// Kept separate from `state_name_by_node` so a delay-node `SigId` and a

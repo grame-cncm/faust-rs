@@ -670,6 +670,8 @@ impl<'a> Inference<'a> {
             }
 
             SigMatch::SoundfileBuffer(a, b, c, d) => self.composite(sig, &[a, b, c, d]),
+            // Not a clock domain: the domain of its fire signal and lanes.
+            SigMatch::SerializeOut(items) => self.composite(sig, &items.to_vec()),
 
             // Tables: `max` of size/generator/write envs (read index is one
             // of the RdTbl children above).

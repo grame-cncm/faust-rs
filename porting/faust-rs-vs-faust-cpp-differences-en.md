@@ -206,6 +206,34 @@ verified Rust extension must not be presented as a proof of C++ parity.
   [`controls_lib.rs`](../crates/compiler/tests/controls_lib.rs) on the
   `tests/corpus/ctl_*.dsp` fixtures.
 
+### DIFF-SRC-005 — `serializeout(N)`, the overlap-add primitive of `interleave.lib`
+
+- Status: `extension`.
+- Rust surface: `serializeout(N)` (new keyword), a box with N + 1 inputs (the
+  fire signal, then N lanes) and one output, `N` a constant integer, at
+  least 1 (`FRS-EVAL-0004` otherwise). In `interleave.lib`,
+  `serialize_out(N, H)` is `(H, par(j, N, _)) : serializeout(N)`.
+- Difference: the output equals the library sum
+  `par(j, N, (_ * (H != 0)) : @(j)) :> _` it replaces, computed with a ring
+  written at fires and read one sample per tick: O(1) work per sample plus
+  O(N) per fire instead of O(N) per sample. Three intended numeric
+  differences: the frames overlapping an output sample are added in fire
+  order, which can change the last bits when three or more overlap; an
+  infinite held lane does not produce the NaN that `∞ · 0` gives the library
+  on non-fire ticks; a `−0` of the library sum may come out `+0`. FAD
+  differentiates it (the node on the lane tangents); RAD rejects it
+  (`FRS-PROP-0001`, unsupported node `serializeout`: its adjoint is a
+  gather that reads the output adjoint ahead). Vector mode falls back to
+  the scalar path (`FRS-VEC-FALLBACK-SERIALIZEOUT`).
+- Compatibility impact: `serializeout` becomes a reserved word. The C++
+  compiler rejects it as an unknown identifier; `interleave.lib` is a
+  `faust-rs` library already (it needs `ondemand`).
+- Evidence: [specification](serializein-serializeout-spec-2026-10-13-en.md),
+  [`serializeout.rs`](../crates/compiler/tests/serializeout.rs) (library
+  equivalence under the D2 criterion for every hop, integer lanes, the
+  `interleave` anchor, `instanceClear`, non-finite lanes, vector fallback,
+  FAD, RAD, `N = 0`).
+
 ## 4. Command-line additions and differences
 
 ### 4.1 Rust-only code-generation options

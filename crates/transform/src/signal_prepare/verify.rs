@@ -304,6 +304,7 @@ impl PreparedSignalWalk<'_> {
             }
             SigMatch::Waveform(values)
             | SigMatch::OnDemand(values)
+            | SigMatch::SerializeOut(values)
             | SigMatch::Upsampling(values)
             | SigMatch::Downsampling(values) => {
                 for &child in values {

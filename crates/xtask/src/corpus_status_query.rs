@@ -208,7 +208,14 @@ pub(crate) enum DivergenceClass {
 /// control-input primitives of `DIFF-SRC-004`; the reference stops on
 /// `undefined symbol : cinputs` (`tests/corpus/cinputs_*.dsp`).
 const EXPECTED_DIVERGENCE_SYMBOLS: &[&str] = &[
-    "fad", "rad", "ondemand", "cinputs", "cinput", "coutputs", "coutput",
+    "fad",
+    "rad",
+    "ondemand",
+    "cinputs",
+    "cinput",
+    "coutputs",
+    "coutput",
+    "serializeout",
 ];
 
 /// Detects whether a C++ reference failure is a known, deliberate

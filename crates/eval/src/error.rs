@@ -363,6 +363,10 @@ pub enum EvalError {
     NegativeIterationCount {
         value: i64,
     },
+    /// `serializeout(N)` with `N = 0`: the primitive needs at least one lane.
+    SerializeOutNoLanes {
+        node: TreeId,
+    },
     PatternArityMismatch {
         /// Case-rules root node used to evaluate matching.
         node: TreeId,
@@ -765,6 +769,9 @@ impl Display for EvalError {
             }
             Self::NegativeIterationCount { value } => {
                 write!(f, "iteration count is negative: {value}")
+            }
+            Self::SerializeOutNoLanes { .. } => {
+                write!(f, "serializeout needs at least one lane: N is 0")
             }
             Self::PatternArityMismatch { expected, got, .. } => {
                 write!(f, "pattern arity mismatch: expected {expected}, got {got}")
@@ -1307,6 +1314,15 @@ impl ToDiagnostic for EvalError {
                 "rule: iterator count must be integer, non-negative, and within supported range",
             )
             .with_help("iteration count must be a non-negative integer in target range"),
+            Self::SerializeOutNoLanes { .. } => Diagnostic::new(
+                Severity::Error,
+                Stage::Eval,
+                codes::EVAL_ITERATION_INVALID,
+                message,
+            )
+            .with_note("cause: `serializeout(N)` was given N = 0")
+            .with_note("rule: the lane count N of `serializeout(N)` is a constant integer, at least 1")
+            .with_help("give `serializeout` the number of lanes of the frame, N >= 1"),
             Self::LoopDetected { cycle, .. } => {
                 let definitions = cycle.len().saturating_sub(1);
                 let diagnostic = Diagnostic::new(

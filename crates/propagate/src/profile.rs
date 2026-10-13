@@ -51,6 +51,7 @@ impl PropagateProfileKind {
             | FlatNodeKind::Prim3
             | FlatNodeKind::Prim4
             | FlatNodeKind::Prim5
+            | FlatNodeKind::SerializeOut
             | FlatNodeKind::FFun => Self::Prim,
             FlatNodeKind::Button
             | FlatNodeKind::Checkbox

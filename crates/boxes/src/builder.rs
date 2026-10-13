@@ -701,6 +701,13 @@ impl<'a> BoxBuilder<'a> {
     }
 
     #[must_use]
+    /// Builds the `serializeout(N)` box: N + 1 inputs (the fire signal, then
+    /// N lanes), one overlap-add output. `lanes` is the expression of `N`.
+    pub fn serializeout(&mut self, lanes: BoxId) -> BoxId {
+        node_serializeout(self.arena, lanes)
+    }
+
+    #[must_use]
     /// Builds one box node for `upsampling` and returns its `BoxId`.
     pub fn upsampling(&mut self, expr: BoxId) -> BoxId {
         node_upsampling(self.arena, expr)

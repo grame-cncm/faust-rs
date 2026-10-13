@@ -76,6 +76,9 @@ pub(super) struct NameGen {
     /// Allocation-ordered counter behind literal waveform table names
     /// (`{i|f}{module}Wave{j}`), likewise shared across element types.
     pub(super) wave_counter: u32,
+    /// Allocation-ordered counter behind `serializeout` ring names
+    /// (`{i|f}Ola{k}`, cursor `iOlaCursor{k}`).
+    pub(super) ola_counter: u32,
     /// Allocation-ordered counter behind sub-module names (`{module}SIG{k}`,
     /// C++ `getFreshID(getClassName() + "SIG")`).
     pub(super) sub_module_counter: u32,
@@ -160,6 +163,7 @@ impl<'a> SignalToFirLower<'a> {
             control_rate_mode: ControlRateMode::InlinePerBlock,
             processing_api: ProcessingApi::Block,
             state_name_by_node: HashMap::new(),
+            serialize_out_state: HashMap::new(),
             recursion: RecursionState::default(),
             scheduled_state_updates: HashSet::new(),
             delay: DelayManager::new(delay_opts),

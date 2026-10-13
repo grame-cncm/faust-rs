@@ -608,6 +608,11 @@ impl ToDiagnostic for PropagateError {
                             .with_note("cause: rad does not differentiate through soundfile content or accessors")
                             .with_help("treat soundfile reads as constants in the differentiated expression");
                     }
+                    "serializeout" => {
+                        diag = diag
+                            .with_note("cause: the adjoint of serializeout reads the output adjoint up to N - 1 samples ahead (a gather), which rad does not provide in this phase")
+                            .with_help("differentiate the expression with fad(...), or move serializeout out of the differentiated expression");
+                    }
                     "ondemand"
                     | "upsampling"
                     | "downsampling"

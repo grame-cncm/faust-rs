@@ -47,6 +47,7 @@ fn lowering_coverage(m: &SigMatch<'_>) -> LoweringCoverage {
         | SigMatch::Output(..)
         | SigMatch::Delay1(_)
         | SigMatch::Delay(..)
+        | SigMatch::SerializeOut(_)
         | SigMatch::Prefix(..)
         | SigMatch::IntCast(_)
         | SigMatch::BitCast(_)

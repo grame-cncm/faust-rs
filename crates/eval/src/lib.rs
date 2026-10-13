@@ -1256,6 +1256,20 @@ fn eval_value_uncached(
             loop_detector,
         )
         .map(EvalValue::Box),
+        // faust-rs extension: `serializeout(N)` keeps its lane count as an
+        // integer constant, checked strictly positive here.
+        BoxMatch::SerializeOut(lanes) => {
+            let n = eval_non_negative_count(arena, lanes, env, loop_detector)?;
+            if n == 0 {
+                return Err(EvalError::SerializeOutNoLanes { node: expr });
+            }
+            let n = i32::try_from(n).map_err(|_| EvalError::IterationCountTooLarge {
+                value: i64::try_from(n).unwrap_or(i64::MAX),
+            })?;
+            let mut bld = BoxBuilder::new(arena);
+            let lanes = bld.int(n);
+            Ok(EvalValue::Box(bld.serializeout(lanes)))
+        }
         BoxMatch::Inputs(inner) => {
             let inner_val = eval_box(arena, inner, env, loop_detector)?;
             let lowered = a2sb(arena, inner_val, loop_detector)?;

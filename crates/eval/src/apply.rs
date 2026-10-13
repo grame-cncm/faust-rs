@@ -838,6 +838,12 @@ fn infer_box_arity_uncached(
             let (ins, outs) = infer_box_arity_cached(arena, inner, cache)?;
             Some((ins.checked_add(1)?, outs))
         }
+        BoxMatch::SerializeOut(lanes) => {
+            let BoxMatch::Int(n) = match_box(arena, lanes) else {
+                return None;
+            };
+            Some((usize::try_from(n).ok()?.checked_add(1)?, 1))
+        }
         _ => None,
     }
 }

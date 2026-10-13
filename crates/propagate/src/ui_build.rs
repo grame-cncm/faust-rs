@@ -793,6 +793,7 @@ fn collect_ui_nodes(
         | FlatNodeKind::Prim3
         | FlatNodeKind::Prim4
         | FlatNodeKind::Prim5
+        | FlatNodeKind::SerializeOut
         | FlatNodeKind::FFun
         | FlatNodeKind::FConst
         | FlatNodeKind::FVar

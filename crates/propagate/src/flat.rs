@@ -79,8 +79,12 @@ pub(crate) enum FlatNodeKind {
     Wire,
     Cut,
     Slot,
-    Symbolic { body: FlatBoxId },
-    Metadata { body: FlatBoxId },
+    Symbolic {
+        body: FlatBoxId,
+    },
+    Metadata {
+        body: FlatBoxId,
+    },
     Prim1,
     Prim2,
     Prim3,
@@ -98,9 +102,15 @@ pub(crate) enum FlatNodeKind {
     HBargraph,
     Soundfile,
     Waveform,
-    VGroup { body: FlatBoxId },
-    HGroup { body: FlatBoxId },
-    TGroup { body: FlatBoxId },
+    VGroup {
+        body: FlatBoxId,
+    },
+    HGroup {
+        body: FlatBoxId,
+    },
+    TGroup {
+        body: FlatBoxId,
+    },
     Seq(FlatBoxId, FlatBoxId),
     Par(FlatBoxId, FlatBoxId),
     Split(FlatBoxId, FlatBoxId),
@@ -110,9 +120,17 @@ pub(crate) enum FlatNodeKind {
     Route,
     Inputs,
     Outputs,
-    ForwardAD { body: FlatBoxId, seed: FlatBoxId },
-    ReverseAD { body: FlatBoxId, seeds: FlatBoxId },
+    ForwardAD {
+        body: FlatBoxId,
+        seed: FlatBoxId,
+    },
+    ReverseAD {
+        body: FlatBoxId,
+        seeds: FlatBoxId,
+    },
     Ondemand(FlatBoxId),
+    /// `serializeout(N)`: a stateful leaf, N + 1 inputs, one output.
+    SerializeOut,
     Upsampling(FlatBoxId),
     Downsampling(FlatBoxId),
 }
@@ -311,6 +329,7 @@ pub(crate) fn flat_node_kind(
             seeds: FlatBoxId::from_tree_id(seeds),
         }),
         BoxMatch::Ondemand(body) => Ok(FlatNodeKind::Ondemand(FlatBoxId::from_tree_id(body))),
+        BoxMatch::SerializeOut(_) => Ok(FlatNodeKind::SerializeOut),
         BoxMatch::Upsampling(body) => Ok(FlatNodeKind::Upsampling(FlatBoxId::from_tree_id(body))),
         BoxMatch::Downsampling(body) => {
             Ok(FlatNodeKind::Downsampling(FlatBoxId::from_tree_id(body)))

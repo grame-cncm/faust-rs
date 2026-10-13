@@ -875,6 +875,13 @@ pub(crate) fn node_ondemand(arena: &mut TreeArena, expr: BoxId) -> BoxId {
     intern_tag(arena, BOX_ONDEMAND_TAG, &[expr])
 }
 
+/// faust-rs extension `serializeout(N)`: the lane count `N` is the only
+/// child, an integer constant once evaluated.
+#[must_use]
+pub(crate) fn node_serializeout(arena: &mut TreeArena, lanes: BoxId) -> BoxId {
+    intern_tag(arena, BOX_SERIALIZEOUT_TAG, &[lanes])
+}
+
 /// Equivalent to C++ `boxUpsampling`.
 #[must_use]
 pub(crate) fn node_upsampling(arena: &mut TreeArena, expr: BoxId) -> BoxId {
