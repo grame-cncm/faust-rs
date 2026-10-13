@@ -61,8 +61,14 @@ up0(H, y) = y * (H != 0);
 // Reconstructs one temporal stream from the `N` held frame lanes: line `j` is
 // zero-stuffed by the clock, delayed by `@(j)`, and all lanes are summed
 // (overlap-add). `H` must be the same clock that drove the block.
+//
+// Computed by the `serializeout` primitive: a ring the lanes are added into
+// at each fire, read and cleared one sample per tick, so the cost is O(1) per
+// sample plus O(N) per fire instead of O(N) per sample. It is equal to
+// `par(j, N, up0(H) : @(j)) :> _` up to the order of the additions
+// (`porting/serializein-serializeout-spec-2026-10-13-en.md`).
 //------------------------------------------------------------------------------
-serialize_out(N, H) = par(j, N, up0(H) : @(j)) :> _;
+serialize_out(N, H) = (H, par(j, N, _)) : serializeout(N);
 
 //---------`(il.)interleave`----------
 // Runs the frame operator `FX` (an `N`-in `N`-out spatial circuit) once per

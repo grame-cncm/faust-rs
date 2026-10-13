@@ -353,6 +353,10 @@ impl<'a> SignalToFirLower<'a> {
             | SigMatch::TempVar(_)
             | SigMatch::PermVar(_)
             | SigMatch::ZeroPad(_, _) => return Err(self.clocked_machinery_rejection(sig)),
+            SigMatch::SerializeOut(children) => {
+                let children = children.to_vec();
+                self.lower_serialize_out(sig, &children)?
+            }
             other => {
                 return Err(SignalFirError::new(
                     SignalFirErrorCode::UnsupportedSignalNode,

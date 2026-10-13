@@ -1287,6 +1287,28 @@ impl<'a> TypeAnnotator<'a> {
                 domain_id: id,
             }),
 
+            // faust-rs extension: the type of the library sum
+            // `par(j, N, (y_j * (H != 0)) @ j) :> _` that `serializeout`
+            // replaces. Each masked lane widens to include 0, the lanes add,
+            // and the result is sample rate.
+            SigMatch::SerializeOut(subs) => {
+                let Some((&fire, lanes)) = subs.split_first() else {
+                    return Ok(make_maximal());
+                };
+                self.infer(fire)?;
+                let mut result = None;
+                for &lane in lanes {
+                    let lane_type = self.infer(lane)?;
+                    let itv = interval::reunion(lane_type.interval(), interval::singleton(0.0));
+                    let term = samp_cast(lane_type).promote_interval(itv);
+                    result = Some(match result {
+                        Some(acc) => self.infer_binop(BinOp::Add, acc, term),
+                        None => term,
+                    });
+                }
+                Ok(samp_cast(result.unwrap_or_else(make_maximal)))
+            }
+
             // C++: type each sub for side effects, then return
             //   makeSimpleType(kReal, kSamp, kExec, kScal, kNum, interval(-1, 1))
             // The block lacks a proper type but must not be kKonst (avoids constant propagation).

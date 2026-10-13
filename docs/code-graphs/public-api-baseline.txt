@@ -123,6 +123,7 @@ fn BoxBuilder::rsh
 fn BoxBuilder::select2
 fn BoxBuilder::select3
 fn BoxBuilder::seq
+fn BoxBuilder::serializeout
 fn BoxBuilder::sin
 fn BoxBuilder::slot
 fn BoxBuilder::soundfile
@@ -2479,6 +2480,7 @@ fn SigBuilder::round
 fn SigBuilder::select2
 fn SigBuilder::select3
 fn SigBuilder::seq
+fn SigBuilder::serialize_out
 fn SigBuilder::sin
 fn SigBuilder::soundfile
 fn SigBuilder::soundfile_buffer

@@ -5,8 +5,11 @@ date: 2026-10-13
 
 # serializein and serializeout — specification of the blocking primitives
 
-Status: **specification, not implemented.** It replaces the Phase C design
-sketch of
+Status: **`serializeout` implemented** (2026-10-13): scalar lowering, FAD,
+the RAD diagnostic and the explicit vector fallback (D3; certified vector
+support deferred), tested in `crates/compiler/tests/serializeout.rs`. At
+N = 1024 the identity `interleave` harness went from 3133 to 6.2 ns/sample.
+This note replaces the Phase C design sketch of
 [fft-scalability-cse-in-clocked-blocks-2026-07-09-en.md](fft-scalability-cse-in-clocked-blocks-2026-07-09-en.md)
 §5 as the reference for implementing `serializeout`, the compiler primitive
 behind the `serialize_out` function of `interleave.lib`, and records why

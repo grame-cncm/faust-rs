@@ -133,6 +133,7 @@ const SIG_PERMVAR_TAG: &str = "SIGPERMVAR";
 const SIG_SEQ_TAG: &str = "SIGSEQ";
 const SIG_ZEROPAD_TAG: &str = "SIGZEROPAD";
 const SIG_OD_TAG: &str = "SIGOD";
+const SIG_SERIALIZEOUT_TAG: &str = "SIGSERIALIZEOUT";
 const SIG_US_TAG: &str = "SIGUS";
 const SIG_DS_TAG: &str = "SIGDS";
 const SIG_CLOCKED_TAG: &str = "SIGCLOCKED";
@@ -1077,6 +1078,14 @@ impl<'a> SigBuilder<'a> {
     }
 
     #[must_use]
+    /// Builds the overlap-add node of `serializeout(N)`: `sigs` is the fire
+    /// signal followed by the N lanes, so `N = sigs.len() - 1`
+    /// (`porting/serializein-serializeout-spec-2026-10-13-en.md`).
+    pub fn serialize_out(&mut self, sigs: &[SigId]) -> SigId {
+        intern_tag(self.arena, SIG_SERIALIZEOUT_TAG, sigs)
+    }
+
+    #[must_use]
     /// Builds one signal node for `upsampling` and returns its `SigId`.
     pub fn upsampling(&mut self, sigs: &[SigId]) -> SigId {
         intern_tag(self.arena, SIG_US_TAG, sigs)
@@ -1228,6 +1237,8 @@ pub enum SigMatch<'a> {
     Seq(SigId, SigId),
     ZeroPad(SigId, SigId),
     OnDemand(&'a [SigId]),
+    /// `serializeout(N)`: the fire signal, then the N lanes.
+    SerializeOut(&'a [SigId]),
     Upsampling(&'a [SigId]),
     Downsampling(&'a [SigId]),
     Clocked(SigId, SigId),
@@ -1389,6 +1400,9 @@ pub fn match_sig<'a>(arena: &'a TreeArena, id: SigId) -> SigMatch<'a> {
                 (SIG_SEQ_TAG, [x, y]) => SigMatch::Seq(*x, *y),
                 (SIG_ZEROPAD_TAG, [x, y]) => SigMatch::ZeroPad(*x, *y),
                 (SIG_OD_TAG, sigsubs) => SigMatch::OnDemand(sigsubs),
+                (SIG_SERIALIZEOUT_TAG, sigsubs) if sigsubs.len() >= 2 => {
+                    SigMatch::SerializeOut(sigsubs)
+                }
                 (SIG_US_TAG, sigsubs) => SigMatch::Upsampling(sigsubs),
                 (SIG_DS_TAG, sigsubs) => SigMatch::Downsampling(sigsubs),
                 (SIG_CLOCKED_TAG, [clock, y]) => SigMatch::Clocked(*clock, *y),

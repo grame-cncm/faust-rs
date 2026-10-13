@@ -1277,6 +1277,32 @@ impl<'a> ForwardADTransform<'a> {
                 Dual { primal, tangents }
             }
             SigMatch::RdTbl(table, ridx) => self.transform_rdtbl(table, ridx),
+            // `serializeout` is linear in its lanes and the fire signal is
+            // piecewise constant: each tangent is the node applied to the
+            // lane tangents, with the primal fire signal.
+            SigMatch::SerializeOut(children) => {
+                let children = children.to_vec();
+                let fire = self.transform(children[0]).primal;
+                let lanes = children[1..]
+                    .iter()
+                    .map(|&lane| self.transform(lane))
+                    .collect::<Vec<_>>();
+                let seeds = lanes.first().map_or(0, |lane| lane.tangents.len());
+                let mut b = SigBuilder::new(self.arena);
+                let mut primal_children = Vec::with_capacity(children.len());
+                primal_children.push(fire);
+                primal_children.extend(lanes.iter().map(|lane| lane.primal));
+                let primal = b.serialize_out(&primal_children);
+                let tangents = (0..seeds)
+                    .map(|k| {
+                        let mut tangent_children = Vec::with_capacity(children.len());
+                        tangent_children.push(fire);
+                        tangent_children.extend(lanes.iter().map(|lane| lane.tangents[k]));
+                        b.serialize_out(&tangent_children)
+                    })
+                    .collect::<SmallVec<[SigId; 2]>>();
+                Dual { primal, tangents }
+            }
             SigMatch::Select2(cond, x, y) => {
                 let dual_cond = self.transform(cond);
                 let dual_x = self.transform(x);

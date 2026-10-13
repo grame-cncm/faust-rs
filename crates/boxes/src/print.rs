@@ -796,6 +796,7 @@ impl Printer<'_> {
                 ChildRef::new(routes, PRIORITY_TOP),
             ],
             BoxMatch::Ondemand(inner)
+            | BoxMatch::SerializeOut(inner)
             | BoxMatch::Upsampling(inner)
             | BoxMatch::Downsampling(inner)
             | BoxMatch::Inputs(inner)
@@ -888,6 +889,7 @@ impl Printer<'_> {
                 format!("route({},{},{})", parts[0], parts[1], parts[2])
             }
             BoxMatch::Ondemand(_) => format!("ondemand({})", parts[0]),
+            BoxMatch::SerializeOut(_) => format!("serializeout({})", parts[0]),
             BoxMatch::Upsampling(_) => format!("upsampling({})", parts[0]),
             // C++ never reaches a downsampling branch: `boxppShared::print`
             // tests `isBoxUpsampling` twice (`compiler/boxes/ppbox.cpp:615-617`)

@@ -412,6 +412,16 @@ fn box_arity_flat_inner(
             inputs: 0,
             outputs: 1,
         }),
+        FlatNodeKind::SerializeOut => {
+            let BoxMatch::SerializeOut(lanes) = match_box(arena, box_tree.as_tree_id()) else {
+                unreachable!("flat serializeout node must decode to BoxMatch::SerializeOut")
+            };
+            let lanes = usize_from_int_node(arena, lanes, "serializeout lanes")?;
+            Ok(BoxArity {
+                inputs: lanes.saturating_add(1),
+                outputs: 1,
+            })
+        }
         FlatNodeKind::Ondemand(expr)
         | FlatNodeKind::Upsampling(expr)
         | FlatNodeKind::Downsampling(expr) => {

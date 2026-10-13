@@ -446,6 +446,21 @@ fn propagate_inner(
                 read_index,
             )])
         }
+        FlatNodeKind::SerializeOut => {
+            let BoxMatch::SerializeOut(lanes) = match_box(arena, box_tree.as_tree_id()) else {
+                unreachable!("flat serializeout node must decode to BoxMatch::SerializeOut")
+            };
+            let lanes = usize_from_int_node(arena, lanes, "serializeout lanes")?;
+            expect_input_arity(box_tree.as_tree_id(), inputs, lanes.saturating_add(1))?;
+            // The ring is per clock domain, like a delay line: clock every
+            // child so the node does not hash-cons across domains.
+            let children = inputs
+                .iter()
+                .map(|&input| clock_in_domain(arena, ctx, input))
+                .collect::<Vec<_>>();
+            let mut b = SigBuilder::new(arena);
+            Ok(vec![b.serialize_out(&children)])
+        }
         FlatNodeKind::FConst => {
             let BoxMatch::FConst(ty, name, file) = match_box(arena, box_tree.as_tree_id()) else {
                 unreachable!("flat fconst node must decode to BoxMatch::FConst")

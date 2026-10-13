@@ -464,6 +464,11 @@ pub fn signal_dependencies(
             push_both(&mut result, sig, x);
             push_both(&mut result, sig, h);
         }
+        // The lanes and the fire signal are read at the current tick: the
+        // scatter of a fire runs after the block that produced the lanes.
+        SigMatch::SerializeOut(items) => {
+            push_both_many(&mut result, sig, items.iter().copied());
+        }
         SigMatch::Select2(a, b, c) | SigMatch::AssertBounds(a, b, c) => {
             push_both_many(&mut result, sig, [a, b, c]);
         }
@@ -510,15 +515,7 @@ pub fn signal_dependencies(
             seeds,
             cotangents,
             ..
-        } => {
-            for list in [body, seeds, cotangents] {
-                let items = list_to_vec(arena, list).ok_or_else(|| AnalysisError::Malformed {
-                    sig,
-                    detail: "malformed BlockReverseAD child list".to_owned(),
-                })?;
-                push_both_many(&mut result, sig, items);
-            }
-        }
+        } => block_reverse_ad_dependencies(arena, sig, [body, seeds, cotangents], &mut result)?,
         SigMatch::Rec(_) => {
             return Err(AnalysisError::Malformed {
                 sig,
@@ -528,6 +525,24 @@ pub fn signal_dependencies(
     }
     Ok(result)
 }
+/// The children of a `BlockReverseAD` node: its body, seed and cotangent
+/// lists, each read at the current tick.
+fn block_reverse_ad_dependencies(
+    arena: &TreeArena,
+    sig: SigId,
+    lists: [SigId; 3],
+    result: &mut SignalDependencies,
+) -> Result<(), AnalysisError> {
+    for list in lists {
+        let items = list_to_vec(arena, list).ok_or_else(|| AnalysisError::Malformed {
+            sig,
+            detail: "malformed BlockReverseAD child list".to_owned(),
+        })?;
+        push_both_many(result, sig, items);
+    }
+    Ok(())
+}
+
 fn push_schedule(result: &mut SignalDependencies, from: SigId, to: SigId, kind: DepKind) {
     let edge_key = result.scheduling.len();
     result.scheduling.push(AnalysisDependency {

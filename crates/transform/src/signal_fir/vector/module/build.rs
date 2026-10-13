@@ -274,6 +274,14 @@ pub(super) fn build_verified_vector_module_with_evidence(
         stage_started = std::time::Instant::now();
     };
 
+    // Version 1 of `serializeout` is scalar only: its ring and the
+    // writer-before-reader order of its lanes are not in the certificate.
+    if contains_serialize_out(prepared.arena(), prepared.outputs()) {
+        return Err(VectorModuleFailure::new(
+            VectorFallbackReason::SerializeOut,
+            "serializeout is lowered by the scalar path",
+        ));
+    }
     let clocks = crate::clk_env::annotate(prepared.arena(), domains, prepared.outputs()).map_err(
         |error| VectorModuleFailure::new(VectorFallbackReason::ClockAnalysis, error.to_string()),
     )?;
@@ -438,4 +446,25 @@ pub(super) fn reject_cross_loop_delay_read_transports(
         }
     }
     Ok(())
+}
+
+/// Whether any signal reachable from `outputs` is a `serializeout` node.
+fn contains_serialize_out(arena: &tlib::TreeArena, outputs: &[signals::SigId]) -> bool {
+    let mut visited = std::collections::HashSet::new();
+    let mut stack = outputs.to_vec();
+    while let Some(sig) = stack.pop() {
+        if !visited.insert(sig) {
+            continue;
+        }
+        if matches!(
+            signals::match_sig(arena, sig),
+            signals::SigMatch::SerializeOut(_)
+        ) {
+            return true;
+        }
+        if let Some(children) = arena.children(sig) {
+            stack.extend(children.iter().copied());
+        }
+    }
+    false
 }

@@ -798,6 +798,7 @@ impl LinearityAnalyzer {
             }
             SigMatch::Waveform(values)
             | SigMatch::OnDemand(values)
+            | SigMatch::SerializeOut(values)
             | SigMatch::Upsampling(values)
             | SigMatch::Downsampling(values) => {
                 let combined = values

@@ -361,6 +361,12 @@ impl<'a> ReverseADTransform<'a> {
                     kind: "ondemand",
                 });
             }
+            SigMatch::SerializeOut(_) => {
+                return Err(PropagateError::RadUnsupportedNode {
+                    node: sig,
+                    kind: "serializeout",
+                });
+            }
             SigMatch::Upsampling(_) => {
                 return Err(PropagateError::RadUnsupportedNode {
                     node: sig,

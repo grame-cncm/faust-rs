@@ -2654,6 +2654,7 @@ fn normalize_expected_token(token: &str) -> Box<str> {
         "FAUTODIFF" => "fad",
         "RAUTODIFF" => "rad",
         "ONDEMAND" => "ondemand",
+        "SERIALIZEOUT" => "serializeout",
         "UPSAMPLING" => "upsampling",
         "DOWNSAMPLING" => "downsampling",
         "IMPORT" => "import",

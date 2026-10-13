@@ -644,6 +644,12 @@ fn generate_inside(arena: &TreeArena, b: BoxId, config: &DrawConfig) -> Box<dyn 
             make_route(ins, outs, routes, config.draw_route_frame)
         }
 
+        // ── Overlap-add: the fire signal and N lanes in, one stream out ──
+        BoxMatch::SerializeOut(lanes) => {
+            let n = extract_int(arena, lanes).unwrap_or(1).max(1) as usize;
+            make_block(n + 1, 1, tn(format!("serializeout({n})")), COLOR_NORMAL, "")
+        }
+
         // ── Multi-rate wrappers ───────────────────────────────────────
         BoxMatch::Ondemand(inner) => make_ondemand(generate_inside(arena, inner, config)),
         BoxMatch::Upsampling(inner) => make_upsampling(generate_inside(arena, inner, config)),

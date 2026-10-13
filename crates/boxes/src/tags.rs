@@ -103,6 +103,7 @@ pub(crate) const BOX_COUTPUT_TAG: &str = "BOXCOUTPUT";
 pub(crate) const BOX_FORWARD_AD_TAG: &str = "BOXFAUTODIFF";
 pub(crate) const BOX_REVERSE_AD_TAG: &str = "BOXRAUTODIFF";
 pub(crate) const BOX_ONDEMAND_TAG: &str = "BOXONDEMAND";
+pub(crate) const BOX_SERIALIZEOUT_TAG: &str = "BOXSERIALIZEOUT";
 pub(crate) const BOX_UPSAMPLING_TAG: &str = "BOXUPSAMPLING";
 pub(crate) const BOX_DOWNSAMPLING_TAG: &str = "BOXDOWNSAMPLING";
 pub(crate) const BOX_BUTTON_TAG: &str = "BOXBUTTON";

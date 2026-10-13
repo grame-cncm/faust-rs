@@ -164,6 +164,8 @@ pub enum BoxMatch<'a> {
     /// family.
     ReverseAD(BoxId, BoxId),
     Ondemand(BoxId),
+    /// `serializeout(N)`; the child is the expression of `N`.
+    SerializeOut(BoxId),
     Upsampling(BoxId),
     Downsampling(BoxId),
     Button(BoxId),
@@ -289,6 +291,7 @@ pub fn match_box<'a>(arena: &'a TreeArena, b: BoxId) -> BoxMatch<'a> {
                         BOX_CINPUTS_TAG => BoxMatch::CInputs(c0),
                         BOX_COUTPUTS_TAG => BoxMatch::COutputs(c0),
                         BOX_ONDEMAND_TAG => BoxMatch::Ondemand(c0),
+                        BOX_SERIALIZEOUT_TAG => BoxMatch::SerializeOut(c0),
                         BOX_UPSAMPLING_TAG => BoxMatch::Upsampling(c0),
                         BOX_DOWNSAMPLING_TAG => BoxMatch::Downsampling(c0),
                         BOX_BUTTON_TAG => BoxMatch::Button(c0),

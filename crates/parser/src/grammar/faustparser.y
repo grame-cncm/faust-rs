@@ -35,7 +35,7 @@
 %token FMOD REMAINDER
 %token FLOOR CEIL RINT ROUND
 %token IPAR ISEQ ISUM IPROD
-%token INPUTS OUTPUTS CINPUTS CINPUT COUTPUTS COUTPUT FAUTODIFF RAUTODIFF ONDEMAND UPSAMPLING DOWNSAMPLING
+%token INPUTS OUTPUTS CINPUTS CINPUT COUTPUTS COUTPUT FAUTODIFF RAUTODIFF ONDEMAND SERIALIZEOUT UPSAMPLING DOWNSAMPLING
 %token IMPORT COMPONENT LIBRARY ENVIRONMENT WAVEFORM ROUTE ENABLE CONTROL
 %token DECLARE CASE ARROW LAPPLY
 %token ASSERTBOUNDS LOWEST HIGHEST
@@ -730,6 +730,9 @@ Primitive -> tlib::TreeId:
       }
     | ONDEMAND LPAR Expression RPAR {
           crate::with_state(state, |state| state.node_builder().ondemand($3))
+      }
+    | SERIALIZEOUT LPAR Expression RPAR {
+          crate::with_state(state, |state| state.node_builder().serializeout($3))
       }
     | UPSAMPLING LPAR Expression RPAR {
           crate::with_state(state, |state| state.node_builder().upsampling($3))
