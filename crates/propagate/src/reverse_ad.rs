@@ -379,6 +379,12 @@ impl<'a> ReverseADTransform<'a> {
                     kind: "serializeout",
                 });
             }
+            SigMatch::NFFun(..) => {
+                return Err(PropagateError::RadUnsupportedNode {
+                    node: sig,
+                    kind: "nffunction",
+                });
+            }
             SigMatch::Upsampling(_) => {
                 return Err(PropagateError::RadUnsupportedNode {
                     node: sig,

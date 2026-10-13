@@ -79,6 +79,9 @@ pub(super) struct NameGen {
     /// Allocation-ordered counter behind `serializeout` ring names
     /// (`{i|f}Ola{k}`, cursor `iOlaCursor{k}`).
     pub(super) ola_counter: u32,
+    /// Allocation-ordered counter behind `nffunction` call storage
+    /// (`{i|f}NfIn{k}`, `{i|f}NfOut{k}`).
+    pub(super) nf_counter: u32,
     /// Allocation-ordered counter behind sub-module names (`{module}SIG{k}`,
     /// C++ `getFreshID(getClassName() + "SIG")`).
     pub(super) sub_module_counter: u32,
@@ -164,6 +167,7 @@ impl<'a> SignalToFirLower<'a> {
             processing_api: ProcessingApi::Block,
             state_name_by_node: HashMap::new(),
             serialize_out_state: HashMap::new(),
+            nffun_calls: HashMap::new(),
             recursion: RecursionState::default(),
             scheduled_state_updates: HashSet::new(),
             delay: DelayManager::new(delay_opts),

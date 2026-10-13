@@ -91,6 +91,8 @@ pub(crate) enum FlatNodeKind {
     Prim4,
     Prim5,
     FFun,
+    /// faust-rs extension: an `nffunction` call, N inputs and M outputs.
+    NFFun,
     FConst,
     FVar,
     Button,
@@ -276,6 +278,7 @@ pub(crate) fn flat_node_kind(
         BoxMatch::Select3 => Ok(FlatNodeKind::Prim4),
         BoxMatch::WriteReadTable => Ok(FlatNodeKind::Prim5),
         BoxMatch::FFun(_) => Ok(FlatNodeKind::FFun),
+        BoxMatch::NFFun(_) => Ok(FlatNodeKind::NFFun),
         BoxMatch::FConst(_, _, _) => Ok(FlatNodeKind::FConst),
         BoxMatch::FVar(_, _, _) => Ok(FlatNodeKind::FVar),
         BoxMatch::Button(_) => Ok(FlatNodeKind::Button),
@@ -335,6 +338,7 @@ pub(crate) fn flat_node_kind(
             Ok(FlatNodeKind::Downsampling(FlatBoxId::from_tree_id(body)))
         }
         BoxMatch::Ffunction(_, _, _) => Err(flat_box_unexpected(node_id, "ffunction")),
+        BoxMatch::NFfunction(_, _, _) => Err(flat_box_unexpected(node_id, "nffunction")),
         BoxMatch::Unknown => Err(flat_box_unexpected(node_id, "unknown")),
         BoxMatch::Ident(_) => Err(flat_box_unexpected(node_id, "ident")),
         BoxMatch::Appl(_, _) => Err(flat_box_unexpected(node_id, "appl")),

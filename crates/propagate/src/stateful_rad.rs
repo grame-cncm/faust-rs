@@ -758,7 +758,7 @@ impl LinearityAnalyzer {
                     ExprClass::time_varying()
                 }
             }
-            SigMatch::FFun(_, largs) => {
+            SigMatch::FFun(_, largs) | SigMatch::NFFun(_, _, largs) => {
                 let Some(args) = list_to_vec(arena, largs) else {
                     return ExprClass::time_varying();
                 };

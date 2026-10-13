@@ -104,6 +104,11 @@ pub const EVAL_EVALUATION_CYCLE: DiagnosticCode = DiagnosticCode("FRS-EVAL-0013"
 /// `SignalChecker::checkScale` (`compiler/transform/sigPromotion.cpp`, Faust
 /// `master-dev` `0fc389b66`), printed under `-wall`.
 pub const EVAL_SLIDER_SCALE_NOT_FOLLOWED: DiagnosticCode = DiagnosticCode("FRS-EVAL-0014");
+/// An `nffunction` signature that evaluation rejects: a group size of 0, a
+/// count past the `i32` range, or a list mixing `int` and `float` groups
+/// (only homogeneous lists are supported). faust-rs extension, no C++
+/// equivalent.
+pub const EVAL_NFFUNCTION_SIGNATURE_INVALID: DiagnosticCode = DiagnosticCode("FRS-EVAL-0015");
 /// Generic eval failure fallback code.
 pub const EVAL_GENERIC_FAILURE: DiagnosticCode = DiagnosticCode("FRS-EVAL-0099");
 
@@ -236,6 +241,7 @@ pub fn all_codes() -> &'static [DiagnosticCode] {
         EVAL_CASE_ARGUMENT_NOT_CONSTANT,
         EVAL_EVALUATION_CYCLE,
         EVAL_SLIDER_SCALE_NOT_FOLLOWED,
+        EVAL_NFFUNCTION_SIGNATURE_INVALID,
         EVAL_GENERIC_FAILURE,
         PROP_UNSUPPORTED_BOX,
         PROP_ARITY_MISMATCH,

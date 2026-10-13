@@ -223,6 +223,13 @@ fn box_arity_flat_inner(
                 outputs: 1,
             })
         }
+        FlatNodeKind::NFFun => {
+            let BoxMatch::NFFun(ff) = match_box(arena, box_tree.as_tree_id()) else {
+                unreachable!("flat nffun node must decode to BoxMatch::NFFun")
+            };
+            let (inputs, outputs) = nffunction_arity(arena, ff)?;
+            Ok(BoxArity { inputs, outputs })
+        }
         FlatNodeKind::Button
         | FlatNodeKind::Checkbox
         | FlatNodeKind::VSlider

@@ -143,6 +143,7 @@ mod bra;
 mod build;
 mod clocked;
 mod core_lowering;
+mod nffunction;
 mod rad_formula_builder;
 mod region;
 mod serialize_out;
@@ -421,6 +422,9 @@ struct SignalToFirLower<'a> {
     state_name_by_node: HashMap<(SigId, Option<u32>), String>,
     /// `serializeout` ring and cursor names per `(node, clock_context)`.
     serialize_out_state: HashMap<(SigId, Option<u32>), (String, String)>,
+    /// `nffunction` calls already emitted, per `(descriptor, arguments,
+    /// clock_context)`, with their output storage.
+    nffun_calls: HashMap<(SigId, SigId, Option<u32>), nffunction::NfCallStorage>,
     /// Owned recursion-group state: canonical carriers plus active-group stack.
     ///
     /// Kept separate from `state_name_by_node` so a delay-node `SigId` and a

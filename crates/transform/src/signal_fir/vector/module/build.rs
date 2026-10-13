@@ -276,10 +276,22 @@ pub(super) fn build_verified_vector_module_with_evidence(
 
     // Version 1 of `serializeout` is scalar only: its ring and the
     // writer-before-reader order of its lanes are not in the certificate.
-    if contains_serialize_out(prepared.arena(), prepared.outputs()) {
+    if contains_signal(prepared.arena(), prepared.outputs(), |sig| {
+        matches!(sig, signals::SigMatch::SerializeOut(_))
+    }) {
         return Err(VectorModuleFailure::new(
             VectorFallbackReason::SerializeOut,
             "serializeout is lowered by the scalar path",
+        ));
+    }
+    // Version 1 of `nffunction` is scalar only: its call and its argument
+    // and result arrays are not in the certificate.
+    if contains_signal(prepared.arena(), prepared.outputs(), |sig| {
+        matches!(sig, signals::SigMatch::NFFun(..))
+    }) {
+        return Err(VectorModuleFailure::new(
+            VectorFallbackReason::NFFunction,
+            "nffunction is lowered by the scalar path",
         ));
     }
     let clocks = crate::clk_env::annotate(prepared.arena(), domains, prepared.outputs()).map_err(
@@ -448,18 +460,19 @@ pub(super) fn reject_cross_loop_delay_read_transports(
     Ok(())
 }
 
-/// Whether any signal reachable from `outputs` is a `serializeout` node.
-fn contains_serialize_out(arena: &tlib::TreeArena, outputs: &[signals::SigId]) -> bool {
+/// Whether any signal reachable from `outputs` satisfies `is_match`.
+fn contains_signal(
+    arena: &tlib::TreeArena,
+    outputs: &[signals::SigId],
+    is_match: impl Fn(signals::SigMatch<'_>) -> bool,
+) -> bool {
     let mut visited = std::collections::HashSet::new();
     let mut stack = outputs.to_vec();
     while let Some(sig) = stack.pop() {
         if !visited.insert(sig) {
             continue;
         }
-        if matches!(
-            signals::match_sig(arena, sig),
-            signals::SigMatch::SerializeOut(_)
-        ) {
+        if is_match(signals::match_sig(arena, sig)) {
             return true;
         }
         if let Some(children) = arena.children(sig) {

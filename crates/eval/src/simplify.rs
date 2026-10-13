@@ -580,6 +580,7 @@ pub(crate) fn inside_box_simplification_in(
         | BoxMatch::Exp  | BoxMatch::Exp10 | BoxMatch::Log  | BoxMatch::Log10 | BoxMatch::Sqrt
         // Foreign function / constant / variable
         | BoxMatch::FFun(_)
+        | BoxMatch::NFFun(_)
         | BoxMatch::FConst(_, _, _)
         | BoxMatch::FVar(_, _, _)
         // UI widgets (C++ isBoxVSlider / HSlider / NumEntry / Bargraph …)

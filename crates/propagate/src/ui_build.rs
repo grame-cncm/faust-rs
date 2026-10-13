@@ -795,6 +795,7 @@ fn collect_ui_nodes(
         | FlatNodeKind::Prim5
         | FlatNodeKind::SerializeOut
         | FlatNodeKind::FFun
+        | FlatNodeKind::NFFun
         | FlatNodeKind::FConst
         | FlatNodeKind::FVar
         | FlatNodeKind::Waveform

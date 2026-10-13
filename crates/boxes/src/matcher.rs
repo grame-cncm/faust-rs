@@ -111,6 +111,11 @@ pub enum BoxMatch<'a> {
     Route(BoxId, BoxId, BoxId),
     Ffunction(BoxId, BoxId, BoxId),
     FFun(BoxId),
+    /// faust-rs extension: `nffunction` descriptor
+    /// `NFFUN([outputs, names4, inputs], incfile, libfile)`.
+    NFfunction(BoxId, BoxId, BoxId),
+    /// faust-rs extension: the `nffunction` box over its descriptor.
+    NFFun(BoxId),
     FConst(BoxId, BoxId, BoxId),
     FVar(BoxId, BoxId, BoxId),
     Case(BoxId),
@@ -282,6 +287,7 @@ pub fn match_box<'a>(arena: &'a TreeArena, b: BoxId) -> BoxMatch<'a> {
                         IMPORT_FILE_TAG => BoxMatch::ImportFile(c0),
                         BOX_WAVEFORM_TAG => BoxMatch::Waveform(c0),
                         BOX_FFUN_TAG => BoxMatch::FFun(c0),
+                        BOX_NFFUN_TAG => BoxMatch::NFFun(c0),
                         BOX_CASE_TAG => BoxMatch::Case(c0),
                         BOX_PATTERN_MATCHER_TAG => BoxMatch::PatternMatcher(c0),
                         BOX_CLOSURE_TAG => BoxMatch::Closure(c0),
@@ -357,6 +363,7 @@ pub fn match_box<'a>(arena: &'a TreeArena, b: BoxId) -> BoxMatch<'a> {
                         BOX_WITH_REC_DEF_TAG => BoxMatch::WithRecDef(c0, c1, c2),
                         BOX_ROUTE_TAG => BoxMatch::Route(c0, c1, c2),
                         FFUN_TAG => BoxMatch::Ffunction(c0, c1, c2),
+                        NFFUN_TAG => BoxMatch::NFfunction(c0, c1, c2),
                         BOX_FCONST_TAG => BoxMatch::FConst(c0, c1, c2),
                         BOX_FVAR_TAG => BoxMatch::FVar(c0, c1, c2),
                         BOX_VBARGRAPH_TAG => BoxMatch::VBargraph(c0, c1, c2),

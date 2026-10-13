@@ -1210,6 +1210,7 @@ impl<'a> TypeAnnotator<'a> {
 
             // ── Foreign ─────────────────────────────────────────────────────
             SigMatch::FFun(ff, args) => self.infer_foreign_fun_type(ff, args),
+            SigMatch::NFFun(index, ff, args) => self.infer_nffun_output_type(index, ff, args),
             // C++: makeSimpleType(tree2int(type), kKonst, kInit, kVect, kNum, interval())
             SigMatch::FConst(kind, _, _) => self.infer_foreign_const_type(kind),
             // C++: makeSimpleType(tree2int(type), kBlock, kExec, kVect, kNum, interval())
@@ -1909,12 +1910,39 @@ impl<'a> TypeAnnotator<'a> {
         ))
     }
 
+    /// Output `index` of an `nffunction` call: the nature of its port, and
+    /// the variability, computability and vectorability of the arguments
+    /// joined as for `ffunction`. No range is known.
+    fn infer_nffun_output_type(
+        &mut self,
+        index: i32,
+        ff: SigId,
+        args: SigId,
+    ) -> Result<SigType, InferenceError> {
+        let nature = usize::try_from(index)
+            .ok()
+            .and_then(|index| signals::decode_nffunction(self.arena, ff)?.output_type(index))
+            .map_or(Nature::Real, |code| {
+                if code == 0 { Nature::Int } else { Nature::Real }
+            });
+        self.infer_foreign_call_type(nature, args)
+    }
+
     fn infer_foreign_fun_type(
         &mut self,
         ff: SigId,
         args: SigId,
     ) -> Result<SigType, InferenceError> {
         let ret_nature = self.foreign_fun_return_nature(ff);
+        self.infer_foreign_call_type(ret_nature, args)
+    }
+
+    /// Type of a foreign call result of nature `ret_nature` over `args`.
+    fn infer_foreign_call_type(
+        &mut self,
+        ret_nature: Nature,
+        args: SigId,
+    ) -> Result<SigType, InferenceError> {
         let arg_types = self.infer_list_items(args)?;
         let variability = arg_types
             .iter()

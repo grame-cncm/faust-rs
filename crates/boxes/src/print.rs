@@ -832,6 +832,15 @@ impl Printer<'_> {
                 ChildRef::new(max, PRIORITY_TOP),
             ],
             BoxMatch::Soundfile(_, chan) => vec![ChildRef::new(chan, PRIORITY_TOP)],
+            // The group sizes, outputs first: expressions until evaluation.
+            BoxMatch::NFFun(descriptor) => {
+                let (outputs, inputs) = self.nforeign_groups(descriptor)?;
+                outputs
+                    .into_iter()
+                    .chain(inputs)
+                    .map(|(_, size)| ChildRef::new(size, PRIORITY_TOP))
+                    .collect()
+            }
             BoxMatch::Waveform(values) => list_elements(self.arena, values)
                 .into_iter()
                 // Waveform samples print through the unshared path in C++
@@ -966,6 +975,7 @@ impl Printer<'_> {
                 self.raw_text(file)?
             ),
             BoxMatch::FFun(descriptor) => self.foreign_function_text(descriptor)?,
+            BoxMatch::NFFun(descriptor) => self.nforeign_function_text(descriptor, parts)?,
             BoxMatch::Case(rules) => self.case_text(rules)?,
             other => return Err(unprintable(node, other)),
         };
@@ -1051,6 +1061,7 @@ fn unprintable(node: BoxId, shape: BoxMatch<'_>) -> BoxPrintError {
         BoxMatch::PatternMatcher(_) => "partially applied pattern matcher",
         BoxMatch::PatternVar(_) => "pattern variable",
         BoxMatch::Ffunction(_, _, _) => "bare foreign-function descriptor",
+        BoxMatch::NFfunction(_, _, _) => "bare nffunction descriptor",
         BoxMatch::Unknown => "unrecognized node",
         _ => "unsupported box",
     };
@@ -1168,6 +1179,77 @@ impl Printer<'_> {
         let _ = write!(
             out,
             ",{},{})",
+            self.raw_text(incfile)?,
+            self.raw_text(libfile)?
+        );
+        Ok(out)
+    }
+
+    /// Splits an `nffunction` descriptor into its output and input groups,
+    /// each a `(type, size)` pair in declaration order.
+    #[allow(clippy::type_complexity)]
+    fn nforeign_groups(
+        &self,
+        descriptor: BoxId,
+    ) -> Result<(Vec<(BoxId, BoxId)>, Vec<(BoxId, BoxId)>), BoxPrintError> {
+        let malformed = || BoxPrintError::MalformedNode {
+            node: descriptor,
+            expected: "an nffunction descriptor",
+        };
+        let BoxMatch::NFfunction(signature, _, _) = match_box(self.arena, descriptor) else {
+            return Err(malformed());
+        };
+        let [outputs, _, inputs] = list_elements(self.arena, signature)[..] else {
+            return Err(malformed());
+        };
+        let groups = |list: BoxId| -> Result<Vec<(BoxId, BoxId)>, BoxPrintError> {
+            list_elements(self.arena, list)
+                .into_iter()
+                .map(|group| match list_elements(self.arena, group)[..] {
+                    [kind, size] => Ok((kind, size)),
+                    _ => Err(malformed()),
+                })
+                .collect()
+        };
+        Ok((groups(outputs)?, groups(inputs)?))
+    }
+
+    /// Renders one `nffunction` from its descriptor; `sizes` are the printed
+    /// group sizes, outputs first. A group of size 1 prints as its type alone.
+    fn nforeign_function_text(
+        &self,
+        descriptor: BoxId,
+        sizes: &[String],
+    ) -> Result<String, BoxPrintError> {
+        let (outputs, inputs) = self.nforeign_groups(descriptor)?;
+        let BoxMatch::NFfunction(signature, incfile, libfile) = match_box(self.arena, descriptor)
+        else {
+            unreachable!("checked by nforeign_groups");
+        };
+        let names = list_elements(self.arena, signature)[1];
+        let mut sizes = sizes.iter();
+        let mut groups_text = |groups: &[(BoxId, BoxId)]| -> Result<String, BoxPrintError> {
+            let mut text = Vec::with_capacity(groups.len());
+            for (kind, _) in groups {
+                let kind = self.foreign_type_text(*kind)?;
+                match sizes.next().map(String::as_str) {
+                    Some("1") | None => text.push(kind.to_owned()),
+                    Some(size) => text.push(format!("{kind}[{size}]")),
+                }
+            }
+            Ok(text.join(","))
+        };
+        let mut out = format!("nffunction(({})", groups_text(&outputs)?);
+        let name_slots = list_elements(self.arena, names);
+        let mut separator = ' ';
+        for slot in name_slots.iter().take(self.float_size.foreign_name_count()) {
+            let _ = write!(out, "{separator}{}", self.raw_text(*slot)?);
+            separator = '|';
+        }
+        let _ = write!(
+            out,
+            "({}),{},{})",
+            groups_text(&inputs)?,
             self.raw_text(incfile)?,
             self.raw_text(libfile)?
         );

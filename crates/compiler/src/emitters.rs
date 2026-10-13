@@ -1052,6 +1052,7 @@ impl Compiler {
         lane: SignalFirLane,
     ) -> Result<WasmModule, CompilerError> {
         let signals = self.compile_source_to_signals(source_name, source)?;
+        reject_nffunction_for_wasm(source_name, &signals)?;
         let lowered = self.lower_to_fir(source_name, &signals, lane)?;
         let json_context = wasm_json_context_for_memory_source(
             source_name,
@@ -1089,6 +1090,7 @@ impl Compiler {
     ) -> Result<WasmModule, CompilerError> {
         let source = path.display().to_string();
         let signals = self.compile_file_to_signals(path, search_paths)?;
+        reject_nffunction_for_wasm(&source, &signals)?;
         let lowered = self.lower_to_fir(&source, &signals, lane)?;
         let json_context = wasm_json_context_for_file(
             path,
@@ -1149,6 +1151,7 @@ impl Compiler {
             &request.virtual_sources,
         )?;
         let warnings = signals.warnings.clone();
+        reject_nffunction_for_wasm(&request.source_name, &signals)?;
         let lowered = self.lower_to_fir(&request.source_name, &signals, request.lane)?;
         let mut json_context = wasm_json_context_for_memory_source(
             &request.source_name,
@@ -1211,6 +1214,7 @@ impl Compiler {
         let source = path.display().to_string();
         let signals = self.compile_file_to_signals(path, search_paths)?;
         let warnings = signals.warnings.clone();
+        reject_nffunction_for_wasm(&source, &signals)?;
         let lowered = self.lower_to_fir(&source, &signals, lane)?;
         let json_context =
             wasm_json_context_for_file(path, search_paths, &signals, compile_options.clone());
@@ -1480,4 +1484,17 @@ impl Compiler {
             memory_flavor,
         )
     }
+}
+
+/// The wasm backend has no ABI for the two array pointers of an `nffunction`.
+fn reject_nffunction_for_wasm(
+    source: &str,
+    signals: &SignalCompileOutput,
+) -> Result<(), CompilerError> {
+    crate::execution::validate_backend_primitives(
+        "wasm",
+        &signals.parse.state.arena,
+        &signals.signals,
+    )
+    .map_err(|error| crate::error_mapping::execution_error_to_compiler(source, "wasm", error))
 }

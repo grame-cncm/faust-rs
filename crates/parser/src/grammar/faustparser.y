@@ -41,7 +41,7 @@
 %token ASSERTBOUNDS LOWEST HIGHEST
 %token FLOATMODE DOUBLEMODE QUADMODE FIXEDPOINTMODE
 %token LAMBDA
-%token FFUNCTION FCONSTANT FVARIABLE
+%token FFUNCTION NFFUNCTION FCONSTANT FVARIABLE
 %token BDOC EDOC BEQN EEQN BDGM EDGM BLST ELST BMETADATA EMETADATA
 %token DOCCHAR NOTICE
 %token LSTTRUE LSTFALSE LSTDEPENDENCIES LSTMDOCTAGS LSTDISTRIBUTED LSTEQ LSTQ
@@ -607,6 +607,9 @@ Primitive -> tlib::TreeId:
     | FFUNCTION LPAR Signature PAR FString PAR RawString RPAR {
           crate::with_state(state, |state| state.node_foreign_function($3, $5, $7))
       }
+    | NFFUNCTION LPAR NSignature PAR FString PAR RawString RPAR {
+          crate::with_state(state, |state| state.node_nforeign_function($3, $5, $7))
+      }
     | FCONSTANT LPAR Type Name PAR FString RPAR {
           crate::with_state(state, |state| state.node_builder().fconst($3, $4, $6))
       }
@@ -813,6 +816,53 @@ Signature -> tlib::TreeId:
               let nil = state.nil();
               state.foreign_signature($1, names, nil)
           })
+      }
+    ;
+
+NSignature -> tlib::TreeId:
+      LPAR NGroupList RPAR NFunNames LPAR NGroupList RPAR {
+          crate::with_state(state, |state| state.nforeign_signature($2, $4, $6))
+      }
+    ;
+
+NFunNames -> tlib::TreeId:
+      FunName {
+          crate::with_state(state, |state| state.foreign_name_slots($1, None, None, None))
+      }
+    | FunName OR FunName {
+          crate::with_state(state, |state| state.foreign_name_slots($1, Some($3), None, None))
+      }
+    | FunName OR FunName OR FunName {
+          crate::with_state(state, |state| state.foreign_name_slots($1, Some($3), Some($5), None))
+      }
+    | FunName OR FunName OR FunName OR FunName {
+          crate::with_state(state, |state| {
+              state.foreign_name_slots($1, Some($3), Some($5), Some($7))
+          })
+      }
+    ;
+
+NGroupList -> tlib::TreeId:
+      NGroup {
+          crate::with_state(state, |state| {
+              let nil = state.nil();
+              state.cons($1, nil)
+          })
+      }
+    | NGroup PAR NGroupList {
+          crate::with_state(state, |state| state.cons($1, $3))
+      }
+    ;
+
+NGroup -> tlib::TreeId:
+      ScalarType {
+          crate::with_state(state, |state| {
+              let one = state.node_builder().int(1);
+              state.nforeign_group($1, one)
+          })
+      }
+    | ScalarType LCROC Expression RCROC {
+          crate::with_state(state, |state| state.nforeign_group($1, $3))
       }
     ;
 

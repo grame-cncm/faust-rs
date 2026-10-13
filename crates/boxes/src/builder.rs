@@ -571,6 +571,19 @@ impl<'a> BoxBuilder<'a> {
     }
 
     #[must_use]
+    /// Builds the `nffunction` descriptor
+    /// `NFFUN([outputs, names4, inputs], incfile, libfile)`.
+    pub fn nffunction(&mut self, signature: BoxId, incfile: BoxId, libfile: BoxId) -> BoxId {
+        nffunction(self.arena, signature, incfile, libfile)
+    }
+
+    #[must_use]
+    /// Builds the `nffunction` box over its descriptor.
+    pub fn nffun(&mut self, ff: BoxId) -> BoxId {
+        node_nffun(self.arena, ff)
+    }
+
+    #[must_use]
     /// Builds one box node for `fconst` and returns its `BoxId`.
     pub fn fconst(&mut self, ty: BoxId, name: BoxId, file: BoxId) -> BoxId {
         node_fconst(self.arena, ty, name, file)

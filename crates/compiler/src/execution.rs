@@ -282,6 +282,12 @@ pub enum ExecutionOptionsError {
         /// The rejected backend identifier.
         backend: String,
     },
+    /// The program calls an `nffunction`, which only the C and C++ backends
+    /// can emit: the others have no ABI for its two array pointers.
+    NFFunctionUnsupportedBackend {
+        /// The rejected backend identifier.
+        backend: String,
+    },
     /// The combination is accepted by the capability table but its lowering
     /// has not landed yet (execution-options port phases 2+). Emitting the
     /// classic block output would silently ignore the flag, which the plan
@@ -312,6 +318,7 @@ impl ExecutionOptionsError {
             Self::VectorModeUnsupportedBackend { .. } => "FRS-EXEC-VEC-BACKEND",
             Self::NotYetImplemented { .. } => "FRS-EXEC-UNIMPLEMENTED",
             Self::FlushToZeroMaskUnsupportedBackend { .. } => "FRS-EXEC-FTZ2-BACKEND",
+            Self::NFFunctionUnsupportedBackend { .. } => "FRS-EXEC-NFFUNCTION-BACKEND",
         }
     }
 }
@@ -336,6 +343,10 @@ impl fmt::Display for ExecutionOptionsError {
                 f,
                 "'-vec' option cannot be used with the '{backend}' backend, \
                  which emits one sample at a time"
+            ),
+            Self::NFFunctionUnsupportedBackend { backend } => write!(
+                f,
+                "'nffunction' can only be compiled with the 'c' and 'cpp' backends (got '{backend}')"
             ),
             Self::NotYetImplemented { backend, options } => write!(
                 f,
@@ -400,6 +411,34 @@ pub fn validate_ftz_mode(
     Err(ExecutionOptionsError::FlushToZeroMaskUnsupportedBackend {
         backend: backend.to_owned(),
     })
+}
+
+/// Rejects a program that calls an `nffunction` for a backend other than C
+/// and C++ (and the FIR dump, which emits nothing executable).
+pub fn validate_backend_primitives(
+    backend: &str,
+    arena: &tlib::TreeArena,
+    signals: &[signals::SigId],
+) -> Result<(), ExecutionOptionsError> {
+    if matches!(backend, "c" | "cpp" | "fir") {
+        return Ok(());
+    }
+    let mut visited = std::collections::HashSet::new();
+    let mut stack = signals.to_vec();
+    while let Some(sig) = stack.pop() {
+        if !visited.insert(sig) {
+            continue;
+        }
+        if matches!(signals::match_sig(arena, sig), signals::SigMatch::NFFun(..)) {
+            return Err(ExecutionOptionsError::NFFunctionUnsupportedBackend {
+                backend: backend.to_owned(),
+            });
+        }
+        if let Some(children) = arena.children(sig) {
+            stack.extend(children.iter().copied());
+        }
+    }
+    Ok(())
 }
 
 /// Validates one execution-option request against the capability table.

@@ -109,6 +109,12 @@ pub enum PropagateError {
         node: TreeId,
         kind: &'static str,
     },
+    /// `fad` reached a primitive without a derivative rule whose arguments
+    /// depend on a seed (`nffunction`): its tangent would be silently zero.
+    FadUnsupportedPrimitive {
+        node: TreeId,
+        kind: &'static str,
+    },
     /// The augmented twin `fad` built for a clocked block still reaches a
     /// `Clocked` wrapper of the original block's domain, or of a domain
     /// nested in it: a signal of the twin would live in two sibling domains,
@@ -220,6 +226,11 @@ impl Display for PropagateError {
             Self::RadUnsupportedNode { node, kind } => write!(
                 f,
                 "rad cannot differentiate signal node {} ({kind})",
+                node.as_u32()
+            ),
+            Self::FadUnsupportedPrimitive { node, kind } => write!(
+                f,
+                "fad cannot differentiate signal node {} ({kind}): it has no derivative rule",
                 node.as_u32()
             ),
             Self::FadUnsupportedNode { node, kind } => write!(
@@ -608,6 +619,11 @@ impl ToDiagnostic for PropagateError {
                             .with_note("cause: rad does not differentiate through soundfile content or accessors")
                             .with_help("treat soundfile reads as constants in the differentiated expression");
                     }
+                    "nffunction" => {
+                        diag = diag
+                            .with_note("cause: an nffunction is an external call without an adjoint rule")
+                            .with_help("move the nffunction out of the differentiated expression, or differentiate a pure Faust version of it");
+                    }
                     "serializeout" => {
                         diag = diag
                             .with_note("cause: the adjoint of serializeout reads the output adjoint up to N - 1 samples ahead (a gather), which rad does not provide in this phase")
@@ -639,6 +655,15 @@ impl ToDiagnostic for PropagateError {
                 }
                 diag
             }
+            Self::FadUnsupportedPrimitive { .. } => Diagnostic::new(
+                Severity::Error,
+                Stage::Propagate,
+                codes::PROP_UNSUPPORTED_BOX,
+                message,
+            )
+            .with_note("cause: an nffunction is an external call without a derivative rule, and its arguments depend on a differentiation seed")
+            .with_note("rule: fad rejects the program rather than return a tangent that is silently zero")
+            .with_help("move the nffunction out of the differentiated expression, or differentiate a pure Faust version of it"),
             Self::FadUnsupportedNode { kind, .. } => Diagnostic::new(
                 Severity::Error,
                 Stage::Propagate,

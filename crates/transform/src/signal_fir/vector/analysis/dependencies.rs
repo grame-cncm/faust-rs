@@ -503,7 +503,7 @@ pub fn signal_dependencies(
                 }
             }
         }
-        SigMatch::FFun(_, args) => {
+        SigMatch::FFun(_, args) | SigMatch::NFFun(_, _, args) => {
             let args = list_to_vec(arena, args).ok_or_else(|| AnalysisError::Malformed {
                 sig,
                 detail: "malformed FFUN argument list".to_owned(),

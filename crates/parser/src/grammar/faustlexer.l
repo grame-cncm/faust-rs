@@ -86,6 +86,7 @@ rwtable 'RWTBL'
 select2 'SELECT2'
 select3 'SELECT3'
 ffunction 'FFUNCTION'
+nffunction 'NFFUNCTION'
 fconstant 'FCONSTANT'
 fvariable 'FVARIABLE'
 

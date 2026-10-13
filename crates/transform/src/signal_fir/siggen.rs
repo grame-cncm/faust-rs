@@ -350,12 +350,13 @@ impl<'a> GeneratorInterpreter<'a> {
                     )),
                 }
             }
-            SigMatch::FConst(_, _, _) | SigMatch::FVar(_, _, _) | SigMatch::FFun(_, _) => {
-                Err(SignalFirError::new(
-                    SignalFirErrorCode::UnsupportedSignalNode,
-                    "SIGGEN interpreter: foreign functions/constants/variables not supported",
-                ))
-            }
+            SigMatch::FConst(_, _, _)
+            | SigMatch::FVar(_, _, _)
+            | SigMatch::FFun(_, _)
+            | SigMatch::NFFun(..) => Err(SignalFirError::new(
+                SignalFirErrorCode::UnsupportedSignalNode,
+                "SIGGEN interpreter: foreign functions/constants/variables not supported",
+            )),
             _ => Err(SignalFirError::new(
                 SignalFirErrorCode::UnsupportedSignalNode,
                 format!(
