@@ -441,7 +441,7 @@ These commands describe the intended use; they are not evidence of an executed
 | Frame transfer | O(N+M) per activation, excluding external computation. |
 | Graph size at boundaries | N inputs and M projections remain represented; at least O(N+M) cost. |
 | Audio history | Still required outside `ondemand`. |
-| `serialize_out` reconstruction | Unchanged by this primitive. |
+| `serialize_out` reconstruction | Unchanged by this primitive; now the `serializeout` circular accumulator (2026-10-13). |
 
 The `float[N]` notation reduces source and descriptor size, but does not make
 total compilation cost constant. The compiler should be able to emit copy loops
@@ -450,13 +450,99 @@ expressions into a single array read.
 
 Removing scalar ports at the boundaries as well would require a buffer
 representation in the graph, with collection and reconstruction operators. The
-OLA work described in the performance plan remains applicable to replacing
-reconstruction with a circular accumulator.
+OLA work of the performance plan replaced reconstruction with a circular
+accumulator, the `serializeout` primitive (2026-10-13).
 
 A function that modifies observable persistent state, uses a per-instance
 context, or can fail requires a separate extension: a lifecycle contract,
 initialization, reset, destruction, and error policy. These behaviors must not
 be hidden inside the pure `nffunction` MVP.
+
+### 6.1 Hand-written prototype (2026-10-13)
+
+Not an implementation: the C++ that `faust-rs` (`serializeout`, scalar,
+single precision) generates for `interleave(N, si.bus(N))` was edited by hand
+to insert what `nffunction` would emit, and compared with the pure Faust
+program `interleave(N, par(i, N, (_, 0)) : an.fft(N) : an.ifft(N) : par(i, N, (_, !)))`.
+In the block guarded by the frame clock, the N held lanes are copied into
+`fNfArg[N]`, one adapter call fills `fNfRes[N]`, and the `serializeout`
+scatter reads `fNfRes[j]`. The adapter calls Apple's vDSP, with its plans and
+work buffers created once in function-local statics (shared by every instance,
+so outside the §4.3 contract):
+
+```cpp
+#include <Accelerate/Accelerate.h>
+
+// an.fft(N) on (x_j, 0), then an.ifft(N) (scaled by 1/N), real parts kept.
+template <int N>
+static void nf_fft_ifft_complex(const float* in, float* out)
+{
+    static vDSP_DFT_Setup fwd = vDSP_DFT_zop_CreateSetup(nullptr, N, vDSP_DFT_FORWARD);
+    static vDSP_DFT_Setup inv = vDSP_DFT_zop_CreateSetup(fwd, N, vDSP_DFT_INVERSE);
+    alignas(64) static float zi[N], br[N], bi[N], cr[N], ci[N];
+    vDSP_DFT_Execute(fwd, in, zi, br, bi);
+    vDSP_DFT_Execute(inv, br, bi, cr, ci);
+    const float s = 1.0f / N;
+    vDSP_vsmul(cr, 1, &s, out, 1, N);
+}
+```
+
+The guarded block of the generated `compute` then reads:
+
+```cpp
+if (iTemp0 != 0) {
+    float fNfArg[1024];
+    float fNfRes[1024];
+    fNfArg[0] = fPerm0;            // ... one copy per lane, fPerm* hold the frame
+    fNfArg[1023] = fPerm1023;
+    nf_fft_ifft_complex<1024>(fNfArg, fNfRes);
+    int iTemp1 = (faust_wrap_add(iOlaCursor0, 0) & 1023);
+    fOla0[iTemp1] = (fOla0[iTemp1] + fNfRes[0]);   // serializeout scatter, unrolled
+    // ...
+}
+```
+
+Three adapters were measured: `complex` (above, `vDSP_DFT_zop`), and two real
+transforms, `real` (`vDSP_fft_zrip`) and `rdft` (`vDSP_DFT_zrop`), all three
+unpacking to the same N real outputs.
+
+**Accuracy.** Over 96,000 samples of uniform noise, every adapter differs
+from the pure Faust FFT by at most 7.7·10⁻⁷ (signal RMS 0.57), the order of
+the pure Faust round trip's own distance to the identity (4.2·10⁻⁷).
+
+**Run time** (ns/sample, median of 9 runs of 20 × 96,000 samples, block 256,
+`clang -O3`, Apple Silicon, load average about 2.8; only figures within a row
+compare):
+
+| N | `interleave(N, identity)` | pure Faust FFT + IFFT | vDSP `complex` | vDSP `real` | vDSP `rdft` |
+|---|---|---|---|---|---|
+| 256 | 1.2 | 10.4 | 4.1 | 1.9 | 1.8 |
+| 1024 | 1.2 | 40.0 | 2.8 | 3.3 | 2.7 |
+| 4096 | 2.0 | not compiled | 4.5 | 4.3 | 4.0 |
+
+At N = 1024 the program runs about 15 times faster (5.7 times at N = 256).
+Isolated, one FFT + IFFT pair costs 0.15 to 0.3 µs at N = 256, 0.7 to 1.5 µs
+at N = 1024 and 3.4 to 4.1 µs at N = 4096: about 1.5 ns/sample at N = 1024
+once spread over the frame, copies included. The transform is no longer the
+dominant cost; the boundaries (the N held copies, the N argument copies, the
+unrolled scatter) now weigh as much. A real transform gains about 2× at
+N = 256 and nothing measurable at N = 1024.
+
+**Compilation** (N = 1024):
+
+| Program | Generated C++ | `faust-rs` | `clang -O3` |
+|---|---|---|---|
+| pure Faust FFT + IFFT | 73,480 lines | 2.8 s | 40 s |
+| prototype (identity harness + call) | 6,345 lines | 0.7 s (harness) | 2.0 s |
+
+At N = 4096 the prototype compiles in 8 s with `clang`, entirely spent on the
+O(N) boundaries, in line with the "graph size at boundaries" row above.
+
+What the prototype does not settle: plans shared by every instance and every
+thread (a real adapter needs the lifecycle extension or per-instance state),
+vDSP exists only on Apple platforms (pffft or FFTW elsewhere, behind the same
+two-pointer ABI), and the argument copies duplicate the held lanes: an ABI
+that reads the frame where `serialize_in` already holds it would save them.
 
 ## 7. Proposed implementation scope
 
@@ -521,6 +607,7 @@ note does not declare any new syntax as already supported.
 - [`interleave`, clock, and serialization definitions](../libraries/interleave.lib).
 - [`interleave` semantics and phase convention](interleave-spectral-primitive-2026-07-07-en.md).
 - [FFT scalability, CSE in guarded blocks, and reconstruction cost](fft-scalability-cse-in-clocked-blocks-2026-07-09-en.md).
+- [`serializein` and `serializeout` specification](serializein-serializeout-spec-2026-10-13-en.md).
 - [Pure Faust frame-based FFT tests](../crates/compiler/tests/interleave_fft.rs).
 - [Current `ffunction` decoding and lowering](../crates/transform/src/signal_fir/module/core_lowering.rs).
 - [Registry of differences from Faust C++](faust-rs-vs-faust-cpp-differences-en.md).
