@@ -1446,6 +1446,7 @@ impl<'a> ForwardADTransform<'a> {
                 }
             }
             SigMatch::FFun(ff, largs) => self.transform_ffun(sig, ff, largs),
+            SigMatch::NFFun(index, ff, largs) => self.transform_nffun(sig, index, ff, largs),
             // ── FAD Phase B (roadmap P5), boundary wrappers ──
             // Differentiation commutes with every boundary operator as long as
             // the clock does not depend on the seed (cohabitation §5): the
@@ -1774,6 +1775,37 @@ impl<'a> ForwardADTransform<'a> {
     /// rules (hyperbolic and inverse-hyperbolic trig). Non-unary calls and
     /// unrecognized names fall back to a zero tangent with the primal
     /// unchanged, matching the module-level zero-tangent boundary.
+    /// `nffunction` has no derivative rule (proposal §5.3): an output whose
+    /// arguments all carry zero tangents keeps a zero tangent, which is
+    /// exact; one argument that depends on a seed makes the program fail
+    /// with `FadUnsupportedPrimitive` rather than return a silently zero
+    /// derivative.
+    fn transform_nffun(&mut self, sig: SigId, index: i32, ff: SigId, largs: SigId) -> Dual {
+        let args = list_to_vec(self.arena, largs).unwrap_or_default();
+        let duals = args
+            .iter()
+            .map(|&arg| self.transform(arg))
+            .collect::<Vec<_>>();
+        let mut b = SigBuilder::new(self.arena);
+        let zeros = [b.real(0.0), b.int(0)];
+        let depends_on_seed = duals
+            .iter()
+            .any(|dual| dual.tangents.iter().any(|tangent| !zeros.contains(tangent)));
+        if depends_on_seed && self.boundary_error.is_none() {
+            self.boundary_error = Some(PropagateError::FadUnsupportedPrimitive {
+                node: sig,
+                kind: "nffunction",
+            });
+        }
+        let primals = duals.iter().map(|dual| dual.primal).collect::<Vec<_>>();
+        let largs = vec_to_list(self.arena, &primals);
+        let primal = SigBuilder::new(self.arena).nffun_output(index, ff, largs);
+        Dual {
+            primal,
+            tangents: self.zero_tangent_lanes_real(),
+        }
+    }
+
     fn transform_ffun(&mut self, sig: SigId, ff: SigId, largs: SigId) -> Dual {
         let args = list_to_vec(self.arena, largs).unwrap_or_default();
         if args.len() != 1 {

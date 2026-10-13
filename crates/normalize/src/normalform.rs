@@ -515,6 +515,7 @@ impl<'a> SignalPromoter<'a> {
             SigMatch::Rint(inner) => self.promote_real_unary(|b, x| b.rint(x), inner)?,
             SigMatch::Round(inner) => self.promote_real_unary(|b, x| b.round(x), inner)?,
             SigMatch::FFun(ff, largs) => self.promote_ffun(ff, largs)?,
+            SigMatch::NFFun(index, ff, largs) => self.promote_nffun(index, ff, largs)?,
             SigMatch::FConst(ty, name, file) => SigBuilder::new(self.arena).fconst(ty, name, file),
             SigMatch::FVar(ty, name, file) => SigBuilder::new(self.arena).fvar(ty, name, file),
             SigMatch::Proj(index, group) => {
@@ -966,6 +967,33 @@ impl<'a> SignalPromoter<'a> {
         }
         let largs = tlib::vec_to_list(self.arena, &promoted);
         Ok(SigBuilder::new(self.arena).ffun(ff, largs))
+    }
+
+    /// Promotes the arguments of an `nffunction` output, each cast to the
+    /// type of its port, as `promote_ffun` does.
+    fn promote_nffun(
+        &mut self,
+        index: i32,
+        ff: SigId,
+        largs: SigId,
+    ) -> Result<SigId, NormalFormError> {
+        let args = tlib::list_to_vec(self.arena, largs).ok_or_else(|| {
+            NormalFormError::Type("malformed nffunction argument list".to_owned())
+        })?;
+        let descriptor = signals::decode_nffunction(self.arena, ff)
+            .filter(|descriptor| descriptor.input_count() == args.len())
+            .ok_or_else(|| NormalFormError::Type("malformed nffunction descriptor".to_owned()))?;
+        let mut promoted = Vec::with_capacity(args.len());
+        for (i, arg) in args.into_iter().enumerate() {
+            let value = self.promote(arg)?;
+            let kind = match descriptor.input_type(i) {
+                Some(0) => ReducedSigKind::Int,
+                _ => ReducedSigKind::Real,
+            };
+            promoted.push(self.cast_to_kind(kind, arg, value)?);
+        }
+        let largs = tlib::vec_to_list(self.arena, &promoted);
+        Ok(SigBuilder::new(self.arena).nffun_output(index, ff, largs))
     }
 
     /// Rebuilds `source` in the numeric domain expected by `target`.

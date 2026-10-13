@@ -747,6 +747,25 @@ pub(crate) fn node_ffun(arena: &mut TreeArena, ff: BoxId) -> BoxId {
     intern_tag(arena, BOX_FFUN_TAG, &[ff])
 }
 
+/// faust-rs extension `nffunction`: the descriptor
+/// `NFFUN([outputs, names4, inputs], incfile, libfile)`, each group list a
+/// list of `[type, size]` pairs in declaration order.
+#[must_use]
+pub(crate) fn nffunction(
+    arena: &mut TreeArena,
+    signature: BoxId,
+    incfile: BoxId,
+    libfile: BoxId,
+) -> BoxId {
+    intern_tag(arena, NFFUN_TAG, &[signature, incfile, libfile])
+}
+
+/// faust-rs extension: the `nffunction` box wrapping its descriptor.
+#[must_use]
+pub(crate) fn node_nffun(arena: &mut TreeArena, ff: BoxId) -> BoxId {
+    intern_tag(arena, BOX_NFFUN_TAG, &[ff])
+}
+
 /// Equivalent to C++ `boxFConst`.
 #[must_use]
 pub(crate) fn node_fconst(arena: &mut TreeArena, ty: BoxId, name: BoxId, file: BoxId) -> BoxId {

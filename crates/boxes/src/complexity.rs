@@ -151,9 +151,12 @@ fn node_complexity(arena: &TreeArena, b: BoxId, child: &mut dyn FnMut(BoxId) -> 
         | BoxMatch::Soundfile(..) => 1,
 
         // foreign
-        BoxMatch::FFun(_) | BoxMatch::Ffunction(..) | BoxMatch::FConst(..) | BoxMatch::FVar(..) => {
-            1
-        }
+        BoxMatch::FFun(_)
+        | BoxMatch::Ffunction(..)
+        | BoxMatch::NFFun(_)
+        | BoxMatch::NFfunction(..)
+        | BoxMatch::FConst(..)
+        | BoxMatch::FVar(..) => 1,
 
         // named ident (unresolved reference)
         BoxMatch::Ident(_) => 1,

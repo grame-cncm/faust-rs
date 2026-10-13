@@ -286,6 +286,8 @@ pub enum VectorFallbackReason {
     /// does not certify yet (decision D3 of
     /// `porting/serializein-serializeout-spec-2026-10-13-en.md`).
     SerializeOut,
+    /// Version 1 of `nffunction` is lowered by the scalar path only.
+    NFFunction,
     /// Pure signal lowering failed.
     PureLowering,
     /// Building or verifying the event-order certificate failed.
@@ -311,6 +313,7 @@ impl VectorFallbackReason {
             Self::ClockAdPlan => "FRS-VEC-FALLBACK-CLOCK-AD",
             Self::ReverseAd => "FRS-VEC-RAD-SCALAR",
             Self::SerializeOut => "FRS-VEC-FALLBACK-SERIALIZEOUT",
+            Self::NFFunction => "FRS-VEC-FALLBACK-NFFUNCTION",
             Self::PureLowering => "FRS-VEC-FALLBACK-PURE",
             Self::EventCertificate => "FRS-VEC-FALLBACK-EVENTS",
             Self::FirAssembly => "FRS-VEC-FALLBACK-ASSEMBLY",

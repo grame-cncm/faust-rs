@@ -15,7 +15,10 @@
 
 use super::*;
 
-use crate::execution::{ExecutionOptionsError, validate_execution_options, validate_ftz_mode};
+use crate::execution::{
+    ExecutionOptionsError, validate_backend_primitives, validate_execution_options,
+    validate_ftz_mode,
+};
 
 // ─── Signal-to-FIR lower errors ───────────────────────────────────────────────
 
@@ -348,6 +351,8 @@ pub(crate) fn lower_signals_to_cranelift_report(
     ctx: SignalLoweringContext,
 ) -> Result<String, LowerToCraneliftError> {
     validate_backend_options("cranelift", &ctx).map_err(LowerToCraneliftError::ExecutionOptions)?;
+    validate_backend_primitives("cranelift", &output.parse.state.arena, &output.signals)
+        .map_err(LowerToCraneliftError::ExecutionOptions)?;
     // Same derivation as `lower_signals_to_fir`, not `resolve_module_name`
     // (which is the class-name path and defaults to "mydsp"): the report names
     // the FIR module, so it must match what the FIR dump would show for the
@@ -480,6 +485,7 @@ where
     E: From<ExecutionOptionsError>,
 {
     validate_backend_options(backend, &ctx)?;
+    validate_backend_primitives(backend, &output.parse.state.arena, &output.signals)?;
     fastlane(source_name, output, options, &ctx)
 }
 
@@ -592,6 +598,7 @@ pub(crate) fn lower_signals_to_codebox(
     ctx.control_rate_mode = ControlRateMode::External;
     ctx.processing_api = ProcessingApi::OneSample;
     validate_backend_options("codebox", &ctx)?;
+    validate_backend_primitives("codebox", &output.parse.state.arena, &output.signals)?;
     lower_signals_to_codebox_transform_fastlane(source_name, output, options, &ctx)
 }
 
@@ -610,6 +617,7 @@ pub(crate) fn lower_signals_to_cmajor(
     ctx.control_rate_mode = ControlRateMode::External;
     ctx.processing_api = ProcessingApi::OneSample;
     validate_backend_options("cmajor", &ctx)?;
+    validate_backend_primitives("cmajor", &output.parse.state.arena, &output.signals)?;
     lower_signals_to_cmajor_transform_fastlane(source_name, output, options, &ctx)
 }
 

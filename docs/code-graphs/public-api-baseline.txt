@@ -101,6 +101,8 @@ fn BoxBuilder::modulation
 fn BoxBuilder::mul
 fn BoxBuilder::ne
 fn BoxBuilder::new
+fn BoxBuilder::nffun
+fn BoxBuilder::nffunction
 fn BoxBuilder::num_entry
 fn BoxBuilder::ondemand
 fn BoxBuilder::or
@@ -797,6 +799,7 @@ fn stream_copy_until
 fn stream_copy_until_end
 fn strip_end
 fn table_init_name
+fn validate_backend_primitives
 fn validate_execution_options
 fn validate_ftz_mode
 fn wrap_backend_with_architecture
@@ -1139,6 +1142,7 @@ const EVAL_ITERATION_INVALID
 const EVAL_MISSING_PROCESS
 const EVAL_MODULATION_NO_MATCH
 const EVAL_MODULATION_WILDCARD_NO_MATCH
+const EVAL_NFFUNCTION_SIGNATURE_INVALID
 const EVAL_REDEFINED_SYMBOL
 const EVAL_SLIDER_INIT_OUT_OF_RANGE
 const EVAL_SLIDER_SCALE_NOT_FOLLOWED
@@ -2135,10 +2139,13 @@ fn ParseState::modif_local_def_box
 fn ParseState::new
 fn ParseState::new_with_origins
 fn ParseState::new_with_origins_and_metadata
+fn ParseState::nforeign_group
+fn ParseState::nforeign_signature
 fn ParseState::nil
 fn ParseState::node_case_checked
 fn ParseState::node_foreign_function
 fn ParseState::node_lambda
+fn ParseState::node_nforeign_function
 fn ParseState::note_definition_name
 fn ParseState::note_doc_char
 fn ParseState::note_doc_listing
@@ -2386,6 +2393,7 @@ use flat
 
 ## signals
 const CRATE_NAME
+const NFFUN_DESCRIPTOR_TAG
 enum BinOp
 enum BlockRevPolicy
 enum FilterStateSpaceError
@@ -2401,6 +2409,10 @@ fn BlockRevPolicy::to_raw
 fn DerivativeZeroFolder::fold
 fn DerivativeZeroFolder::keep
 fn DerivativeZeroFolder::new
+fn NfFunDescriptor::input_count
+fn NfFunDescriptor::input_type
+fn NfFunDescriptor::output_count
+fn NfFunDescriptor::output_type
 fn SigBuilder::abs
 fn SigBuilder::acos
 fn SigBuilder::add
@@ -2460,6 +2472,7 @@ fn SigBuilder::min
 fn SigBuilder::mul
 fn SigBuilder::ne
 fn SigBuilder::new
+fn SigBuilder::nffun_output
 fn SigBuilder::numentry
 fn SigBuilder::on_demand
 fn SigBuilder::or
@@ -2504,6 +2517,7 @@ fn add_sig_iir
 fn concerned_iir
 fn convert_fir_to_sig
 fn crate_id
+fn decode_nffunction
 fn delay_sig_fir
 fn delay_sig_iir
 fn div_sig_iir
@@ -2517,9 +2531,11 @@ fn extract_iir_filter
 fn iir_filter_to_state_space
 fn is_literal_zero
 fn make_sig_fir
+fn match_nffunction_node
 fn match_sig
 fn mul_sig_iir
 fn neg_sig_fir
+fn nffunction_group_trees
 fn proj_to_sig_iir
 fn rad_binary_contributions
 fn rad_binary_math_rule
@@ -2535,11 +2551,15 @@ struct DerivativeZeroFolder
 struct FirFilter
 struct IirFilter
 struct LinearTerm
+struct NfFunDescriptor
+struct NfGroup
 struct SigBuilder
 struct StateSpace
 trait RadFormulaBuilder
+type NfGroupTrees
 type SigId
 use filter_algebra
+use nffunction
 
 ## sigtype
 const fn

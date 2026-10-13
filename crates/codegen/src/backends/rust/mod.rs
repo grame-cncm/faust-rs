@@ -2108,6 +2108,19 @@ fn emit_fun_call(
         _ => base,
     };
 
+    // An `nffunction` call passes the addresses of its argument and result
+    // arrays: only the C and C++ backends have that ABI.
+    if *typ == FirType::Void
+        && args
+            .iter()
+            .any(|&arg| matches!(match_fir(store, arg), FirMatch::LoadVarAddress { .. }))
+    {
+        return Err(CodegenError::new(
+            CodegenErrorCode::UnsupportedNode,
+            format!("'nffunction' `{name}` can only be compiled with the 'c' and 'cpp' backends"),
+        ));
+    }
+
     if matches!(base, "min_i" | "max_i") {
         let rendered = render_args(store, options, locked, args, None)?;
         let method = if base == "min_i" { "min" } else { "max" };

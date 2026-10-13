@@ -82,6 +82,7 @@ fn lowering_coverage(m: &SigMatch<'_>) -> LoweringCoverage {
         | SigMatch::FConst(..)
         | SigMatch::FVar(..)
         | SigMatch::FFun(..)
+        | SigMatch::NFFun(..)
         | SigMatch::RdTbl(..)
         | SigMatch::WrTbl(..)
         | SigMatch::Waveform(_)

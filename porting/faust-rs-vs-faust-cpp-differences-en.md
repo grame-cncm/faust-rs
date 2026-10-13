@@ -234,6 +234,39 @@ verified Rust extension must not be presented as a proof of C++ parity.
   `interleave` anchor, `instanceClear`, non-finite lanes, vector fallback,
   FAD, RAD, `N = 0`).
 
+### DIFF-SRC-006 — `nffunction`, an external call with N inputs and M outputs
+
+- Status: `extension`.
+- Rust surface: `nffunction((outputs) name_f|name_d|...(inputs), header,
+  library)` (new keyword), each list a comma-separated list of groups `int`,
+  `float`, `int[K]` or `float[K]`, `K` a constant expression, at least 1. A
+  box with the sum of the input sizes as inputs and the sum of the output
+  sizes as outputs. Version 1 accepts homogeneous lists only (all `int` or
+  all `float` on each side) and rejects the others with `FRS-EVAL-0015`, as
+  a size of 0 or past the `i32` range; a size that is not constant is
+  `FRS-EVAL-0004`.
+- Difference: one call `name(const T* in, U* out)` shared by every output,
+  the arguments copied into a per-instance array `{i|f}NfIn{k}`, the results
+  read from `{i|f}NfOut{k}`. The call is placed by the variability of its
+  arguments, as an `ffunction` is: in `instanceConstants` when they are
+  constant, before the sample loop at block rate, in the sample loop (or the
+  guarded block of its `ondemand` domain) otherwise. The name variant follows
+  the precision (`-single` the first, `-double` the second); quad and fixed
+  point are rejected. Only the C and C++ backends emit it: the others reject
+  the program (`FRS-EXEC-NFFUNCTION-BACKEND`, `FRS-CGEN-RUST-0003` for the
+  Rust CLI path). FAD rejects a call whose arguments depend on a seed
+  (`FRS-PROP-0001`, no derivative rule) and keeps the exact zero tangent
+  otherwise; RAD rejects it (`FRS-PROP-0001`, unsupported node
+  `nffunction`). Vector mode falls back to the scalar path
+  (`FRS-VEC-FALLBACK-NFFUNCTION`).
+- Compatibility impact: `nffunction` becomes a reserved word. The C++
+  compiler rejects it as an unknown identifier; `ffunction` is unchanged.
+- Evidence: [proposal](nffunction-multiple-outputs-proposal-2026-10-08-en.md),
+  [`nffunction.rs`](../crates/compiler/tests/nffunction.rs) (outputs equal to
+  a pure Faust program in C, C++ and `-double`, placement by variability,
+  one call per `ondemand` activation, `int` lists, signature errors, backend
+  rejections, FAD and RAD diagnostics, vector fallback, `-e` round trip).
+
 ## 4. Command-line additions and differences
 
 ### 4.1 Rust-only code-generation options

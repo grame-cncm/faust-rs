@@ -171,6 +171,7 @@ mod iteration;
 mod label;
 pub(crate) mod loop_detector;
 mod modulation;
+mod nffunction;
 mod normal_form;
 mod pattern_matcher;
 mod simplify;
@@ -1269,6 +1270,10 @@ fn eval_value_uncached(
             let mut bld = BoxBuilder::new(arena);
             let lanes = bld.int(n);
             Ok(EvalValue::Box(bld.serializeout(lanes)))
+        }
+        // faust-rs extension: `nffunction` group sizes become constants.
+        BoxMatch::NFFun(ff) => {
+            nffunction::eval_nffunction(arena, expr, ff, env, loop_detector).map(EvalValue::Box)
         }
         BoxMatch::Inputs(inner) => {
             let inner_val = eval_box(arena, inner, env, loop_detector)?;

@@ -216,6 +216,7 @@ const EXPECTED_DIVERGENCE_SYMBOLS: &[&str] = &[
     "coutputs",
     "coutput",
     "serializeout",
+    "nffunction",
 ];
 
 /// Detects whether a C++ reference failure is a known, deliberate

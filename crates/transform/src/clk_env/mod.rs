@@ -671,7 +671,7 @@ impl<'a> Inference<'a> {
 
             SigMatch::SoundfileBuffer(a, b, c, d) => self.composite(sig, &[a, b, c, d]),
             // Not a clock domain: the domain of its fire signal and lanes.
-            SigMatch::SerializeOut(items) => self.composite(sig, &items.to_vec()),
+            SigMatch::SerializeOut(items) => self.composite(sig, items),
 
             // Tables: `max` of size/generator/write envs (read index is one
             // of the RdTbl children above).
@@ -686,7 +686,7 @@ impl<'a> Inference<'a> {
                 self.composite(sig, &children)
             }
 
-            SigMatch::FFun(_, largs) => {
+            SigMatch::FFun(_, largs) | SigMatch::NFFun(_, _, largs) => {
                 let args = list_children(self.arena, sig, largs, "FFUN argument list")?;
                 self.composite(sig, &args)
             }

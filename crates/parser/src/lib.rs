@@ -446,6 +446,42 @@ impl ParseState {
         self.node_builder().ffun(ff)
     }
 
+    /// Builds one `nffunction` port group `[type, size]`: `size` stays an
+    /// expression until evaluation reduces it to a constant.
+    #[must_use]
+    pub fn nforeign_group(&mut self, type_code: TreeId, size: TreeId) -> TreeId {
+        let nil = self.nil();
+        let tail = self.cons(size, nil);
+        self.cons(type_code, tail)
+    }
+
+    /// Builds one `nffunction` signature `[outputs, names4, inputs]`, both
+    /// group lists in declaration order.
+    #[must_use]
+    pub fn nforeign_signature(
+        &mut self,
+        outputs: TreeId,
+        names4: TreeId,
+        inputs: TreeId,
+    ) -> TreeId {
+        let nil = self.nil();
+        let tail = self.cons(inputs, nil);
+        let middle = self.cons(names4, tail);
+        self.cons(outputs, middle)
+    }
+
+    /// Builds the `nffunction` descriptor and wraps it as its box.
+    #[must_use]
+    pub fn node_nforeign_function(
+        &mut self,
+        signature: TreeId,
+        incfile: TreeId,
+        libfile: TreeId,
+    ) -> TreeId {
+        let ff = self.node_builder().nffunction(signature, incfile, libfile);
+        self.node_builder().nffun(ff)
+    }
+
     /// Builds one `boxCase` after C++-style rule checks and pattern preparation.
     ///
     /// Checks:
@@ -2604,6 +2640,7 @@ fn normalize_expected_token(token: &str) -> Box<str> {
         "SELECT2" => "select2",
         "SELECT3" => "select3",
         "FFUNCTION" => "ffunction",
+        "NFFUNCTION" => "nffunction",
         "FCONSTANT" => "fconstant",
         "FVARIABLE" => "fvariable",
         "BUTTON" => "button",

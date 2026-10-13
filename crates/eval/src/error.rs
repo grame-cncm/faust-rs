@@ -367,6 +367,11 @@ pub enum EvalError {
     SerializeOutNoLanes {
         node: TreeId,
     },
+    /// An `nffunction` signature rejected by evaluation.
+    NFFunctionSignatureInvalid {
+        node: TreeId,
+        reason: String,
+    },
     PatternArityMismatch {
         /// Case-rules root node used to evaluate matching.
         node: TreeId,
@@ -772,6 +777,9 @@ impl Display for EvalError {
             }
             Self::SerializeOutNoLanes { .. } => {
                 write!(f, "serializeout needs at least one lane: N is 0")
+            }
+            Self::NFFunctionSignatureInvalid { reason, .. } => {
+                write!(f, "invalid nffunction signature: {reason}")
             }
             Self::PatternArityMismatch { expected, got, .. } => {
                 write!(f, "pattern arity mismatch: expected {expected}, got {got}")
@@ -1323,6 +1331,15 @@ impl ToDiagnostic for EvalError {
             .with_note("cause: `serializeout(N)` was given N = 0")
             .with_note("rule: the lane count N of `serializeout(N)` is a constant integer, at least 1")
             .with_help("give `serializeout` the number of lanes of the frame, N >= 1"),
+            Self::NFFunctionSignatureInvalid { .. } => Diagnostic::new(
+                Severity::Error,
+                Stage::Eval,
+                codes::EVAL_NFFUNCTION_SIGNATURE_INVALID,
+                message,
+            )
+            .with_note("cause: the signature of this `nffunction` has a group of size 0, a port count past the i32 range, or a list mixing int and float groups")
+            .with_note("rule: each `T[K]` group of an `nffunction` has a constant size K >= 1, and each list (outputs, inputs) uses one type")
+            .with_help("write sizes that evaluate to positive integers, and split a mixed list into separate nffunctions"),
             Self::LoopDetected { cycle, .. } => {
                 let definitions = cycle.len().saturating_sub(1);
                 let diagnostic = Diagnostic::new(

@@ -747,6 +747,11 @@ fn infer_box_arity_uncached(
             let inputs = list_to_vec(arena, signature).ok()?.len().checked_sub(2)?;
             Some((inputs, 1))
         }
+        // faust-rs extension: the sums of the evaluated group sizes.
+        BoxMatch::NFFun(ff) => {
+            let descriptor = signals::decode_nffunction(arena, ff)?;
+            Some((descriptor.input_count(), descriptor.output_count()))
+        }
         BoxMatch::Button(_)
         | BoxMatch::Checkbox(_)
         | BoxMatch::VSlider(_, _, _, _, _)

@@ -2,9 +2,9 @@
 
 Date : 2026-10-08
 
-Statut : **proposition de langage et de compilation, non implémentée**. Les
-exemples utilisant `nffunction` ne compilent pas encore avec `faust-rs` ni avec
-le compilateur Faust C++ de référence. Le nom proposé est `nffunction` ;
+Statut : **proposition de langage et de compilation ; version 1 implémentée
+dans `faust-rs` le 2026-10-13** (§10 : listes homogènes, backends C et C++).
+Le compilateur Faust C++ de référence ne connaît pas `nffunction`.
 `ffunction` conserve son contrat actuel.
 
 Version anglaise : [nffunction-multiple-outputs-proposal-2026-10-08-en.md](nffunction-multiple-outputs-proposal-2026-10-08-en.md).
@@ -629,3 +629,45 @@ La présente note ne déclare aucune nouvelle syntaxe comme déjà prise en char
 - [Décodage et lowering actuels de `ffunction`](../crates/transform/src/signal_fir/module/core_lowering.rs).
 - [Registre des différences avec Faust C++](faust-rs-vs-faust-cpp-differences-en.md).
 - [Règles du projet](../AGENTS.md).
+
+## 10. Implémentation de la version 1 (2026-10-13)
+
+Décidé avec l'utilisateur avant l'implémentation :
+
+| Question | Décision |
+|---|---|
+| ABI | Listes homogènes seulement : `void name(const T* in, U* out)`. Une liste mêlant `int` et `float` est rejetée (`FRS-EVAL-0015`) ; les structures du §4.2 sont reportées. |
+| Backends | C et C++ seulement. Tout autre backend rejette le programme en le nommant (`FRS-EXEC-NFFUNCTION-BACKEND`, `FRS-CGEN-RUST-0003` sur le chemin CLI Rust). |
+| Tailles des groupes | Expressions constantes (`float[N+2]`), évaluées comme les autres comptes de compilation : 0 ou au-delà d'`i32` donne `FRS-EVAL-0015`, une taille non constante `FRS-EVAL-0004`. |
+| Placement | Selon la variabilité des arguments, comme `ffunction` : `instanceConstants` pour des arguments constants (résultats non effacés par `instanceClear`, qui s'exécute après), une fois par bloc avant la boucle d'échantillons au taux de bloc, dans la boucle ou le bloc gardé de son domaine `ondemand` sinon. |
+
+Représentation. Le descripteur `NFFUN([sorties, noms4, entrées], en-tête,
+bibliothèque)` garde chaque groupe sous la forme d'une paire `[type, taille]` ;
+l'évaluation réduit les tailles à des entiers. La propagation construit M
+signaux `SIGNFFUN(k, descripteur, arguments)` sur une même liste d'arguments,
+sans porteur de tuple : le lowering émet l'appel une fois par `(descripteur,
+arguments, contexte d'horloge)` et chaque sortie lit sa case. La
+normalisation convertit chaque argument au type de son port.
+L'ordonnanceur scalaire traite les sorties comme des effets externes, comme
+les appels `ffunction`.
+
+Différentiation : la FAD garde la tangente nulle exacte quand aucun argument
+ne dépend d'une graine, et rejette le programme sinon (pas de règle de
+dérivée, §5.3) ; la RAD le rejette. Le mode vectoriel retombe sur le chemin
+scalaire (`FRS-VEC-FALLBACK-NFFUNCTION`).
+
+Mesuré avec l'adaptateur du §6.1 derrière une vraie `nffunction`
+(`interleave(N, nffunction((float[N]) fftifft…(float[N]), "nffft.h", "-framework Accelerate"))`,
+même machine et même protocole, charge environ 4) : sorties à au plus
+6,6·10⁻⁷ de la FFT en pur Faust ; 4,7 ns/échantillon à N = 256 (pur Faust
+10,4) et 4,0 à N = 1024 (pur Faust 40,1, prototype écrit à la main 2,9) ; à
+N = 1024, 6 347 lignes de C++, `faust-rs` 0,6 s, `clang -O3` 2,2 s. Le code
+généré écrit la fenêtre directement dans le tableau d'arguments ; la copie
+restante est le maintien par `ondemand` des M résultats (`fPerm*`), qui
+pourrait lire directement le tableau de résultats.
+
+Hors version 1 : les structures hétérogènes du §4.2, l'extension de cycle de
+vie du §4.3 (un plan de FFT reste l'affaire de l'adaptateur), quad et virgule
+fixe, les autres backends, et un certificat pour le mode vectoriel.
+
+Tests : [`nffunction.rs`](../crates/compiler/tests/nffunction.rs).

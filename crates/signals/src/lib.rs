@@ -56,8 +56,14 @@ use tlib::{NodeKind, TreeArena, TreeId};
 use ui::ControlId;
 
 mod filter_algebra;
+mod nffunction;
 
 pub mod ad_rules;
+
+pub use nffunction::{
+    NFFUN_DESCRIPTOR_TAG, NfFunDescriptor, NfGroup, NfGroupTrees, decode_nffunction,
+    match_nffunction_node, nffunction_group_trees,
+};
 
 pub use filter_algebra::{
     FilterStateSpaceError, FirFilter, IirFilter, LinearTerm, StateSpace, add_sig_fir, add_sig_iir,
@@ -110,6 +116,7 @@ const SIG_CEIL_TAG: &str = "SIGCEIL";
 const SIG_RINT_TAG: &str = "SIGRINT";
 const SIG_ROUND_TAG: &str = "SIGROUND";
 const SIG_FFUN_TAG: &str = "SIGFFUN";
+const SIG_NFFUN_TAG: &str = "SIGNFFUN";
 const SIG_FCONST_TAG: &str = "SIGFCONST";
 const SIG_FVAR_TAG: &str = "SIGFVAR";
 const SIG_PROJ_TAG: &str = "SIGPROJ";
@@ -735,6 +742,17 @@ impl<'a> SigBuilder<'a> {
     }
 
     #[must_use]
+    /// Builds output `index` of an `nffunction` call: `ff` is the evaluated
+    /// `NFFUN` descriptor, `largs` the argument list in port order. The M
+    /// outputs of one call share `ff` and `largs`; lowering emits the call
+    /// once and each output reads its slot.
+    pub fn nffun_output(&mut self, index: i32, ff: SigId, largs: SigId) -> SigId {
+        Self::debug_assert_non_negative_index("SIGNFFUN", index);
+        let idx = self.arena.int(i64::from(index));
+        intern_tag(self.arena, SIG_NFFUN_TAG, &[idx, ff, largs])
+    }
+
+    #[must_use]
     /// Builds one signal node for `fconst` and returns its `SigId`.
     pub fn fconst(&mut self, ty: SigId, name: SigId, file: SigId) -> SigId {
         intern_tag(self.arena, SIG_FCONST_TAG, &[ty, name, file])
@@ -1195,6 +1213,8 @@ pub enum SigMatch<'a> {
     Rint(SigId),
     Round(SigId),
     FFun(SigId, SigId),
+    /// Output `index` of an `nffunction` call: `(index, descriptor, args)`.
+    NFFun(i32, SigId, SigId),
     FConst(SigId, SigId, SigId),
     FVar(SigId, SigId, SigId),
     Proj(i32, SigId),
@@ -1327,6 +1347,13 @@ pub fn match_sig<'a>(arena: &'a TreeArena, id: SigId) -> SigMatch<'a> {
                 (SIG_RINT_TAG, [x]) => SigMatch::Rint(*x),
                 (SIG_ROUND_TAG, [x]) => SigMatch::Round(*x),
                 (SIG_FFUN_TAG, [ff, largs]) => SigMatch::FFun(*ff, *largs),
+                (SIG_NFFUN_TAG, [idx, ff, largs]) => match arena.kind(*idx) {
+                    Some(NodeKind::Int(i)) => match i32::try_from(*i) {
+                        Ok(i) => SigMatch::NFFun(i, *ff, *largs),
+                        Err(_) => SigMatch::Unknown,
+                    },
+                    _ => SigMatch::Unknown,
+                },
                 (SIG_FCONST_TAG, [ty, name, file]) => SigMatch::FConst(*ty, *name, *file),
                 (SIG_FVAR_TAG, [ty, name, file]) => SigMatch::FVar(*ty, *name, *file),
                 (SIG_PROJ_TAG, [idx, group]) => match arena.kind(*idx) {

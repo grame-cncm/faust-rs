@@ -984,6 +984,22 @@ fn propagate_inner(
             let mut b = SigBuilder::new(arena);
             Ok(vec![b.ffun(ff, args)])
         }
+        // faust-rs extension: M output nodes over one argument list; the
+        // lowering emits the call once and each output reads its slot.
+        FlatNodeKind::NFFun => {
+            let BoxMatch::NFFun(ff) = match_box(arena, box_tree.as_tree_id()) else {
+                unreachable!("flat nffun node must decode to BoxMatch::NFFun")
+            };
+            let (expected, outputs) = nffunction_arity(arena, ff)?;
+            expect_input_arity(box_tree.as_tree_id(), inputs, expected)?;
+            let args = vec_to_list(arena, inputs);
+            (0..outputs)
+                .map(|index| {
+                    let index = i32_from_usize(index, "nffunction output")?;
+                    Ok(SigBuilder::new(arena).nffun_output(index, ff, args))
+                })
+                .collect()
+        }
         FlatNodeKind::Soundfile => {
             let BoxMatch::Soundfile(_, chan) = match_box(arena, box_tree.as_tree_id()) else {
                 unreachable!("flat soundfile node must decode to BoxMatch::Soundfile")
@@ -1421,6 +1437,19 @@ pub(crate) fn ffunction_arity(arena: &TreeArena, ff: TreeId) -> Result<usize, Pr
             node: signature,
             kind: "ffunction-signature",
         })
+}
+
+/// Input and output counts of an evaluated `nffunction` descriptor.
+pub(crate) fn nffunction_arity(
+    arena: &TreeArena,
+    ff: TreeId,
+) -> Result<(usize, usize), PropagateError> {
+    let descriptor =
+        signals::decode_nffunction(arena, ff).ok_or(PropagateError::UnsupportedBox {
+            node: ff,
+            kind: "nffunction",
+        })?;
+    Ok((descriptor.input_count(), descriptor.output_count()))
 }
 
 /// Fallible `usize -> i32` conversion used for stable signal-index nodes.

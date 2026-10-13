@@ -267,7 +267,7 @@ impl PreparedSignalWalk<'_> {
             SigMatch::WrTbl(size, generator, write_index, write_signal) => {
                 self.verify_wrtbl(sig, size, generator, write_index, write_signal)?;
             }
-            SigMatch::FFun(_, arg_list) => {
+            SigMatch::FFun(_, arg_list) | SigMatch::NFFun(_, _, arg_list) => {
                 let args = list_to_vec(self.arena, arg_list).ok_or_else(|| {
                     SignalPrepareError::Validation(
                         "malformed foreign-function argument list in prepared signals".to_owned(),

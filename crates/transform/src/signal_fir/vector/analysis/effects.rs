@@ -237,6 +237,36 @@ fn decode_foreign_signature(
         arguments,
     })
 }
+/// The foreign identity of an `nffunction` call: its names, the type of its
+/// first output as return type, and its input types.
+fn decode_nffunction_signature(
+    arena: &TreeArena,
+    owner: SigId,
+    descriptor: SigId,
+) -> Result<ForeignSignature, AnalysisError> {
+    let malformed = || AnalysisError::Malformed {
+        sig: owner,
+        detail: "NFFUN call has a malformed descriptor".to_owned(),
+    };
+    let decoded = signals::decode_nffunction(arena, descriptor).ok_or_else(malformed)?;
+    let names = decoded
+        .names
+        .iter()
+        .map(|&name| tree_to_str(arena, name).map(str::to_owned))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(malformed)?;
+    let return_type = decoded.output_type(0).ok_or_else(malformed)?;
+    let arguments = (0..decoded.input_count())
+        .map(|index| decoded.input_type(index).map(ForeignTypeCode))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(malformed)?;
+    Ok(ForeignSignature {
+        names,
+        return_type: ForeignTypeCode(return_type),
+        arguments,
+    })
+}
+
 pub(super) fn direct_effects(
     analysis: &SignalAnalysisContext<'_>,
     sig: SigId,
@@ -316,6 +346,12 @@ pub(super) fn direct_effects(
         }
         SigMatch::FFun(descriptor, _) => BTreeSet::from([EffectAtom::Foreign {
             resource: ForeignResource::Function(decode_foreign_signature(arena, sig, descriptor)?),
+            purity: ForeignPurity::Unknown,
+        }]),
+        SigMatch::NFFun(_, descriptor, _) => BTreeSet::from([EffectAtom::Foreign {
+            resource: ForeignResource::Function(decode_nffunction_signature(
+                arena, sig, descriptor,
+            )?),
             purity: ForeignPurity::Unknown,
         }]),
         SigMatch::FVar(value_type, name, _) => {

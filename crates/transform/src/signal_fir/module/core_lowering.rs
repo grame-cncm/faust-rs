@@ -357,6 +357,7 @@ impl<'a> SignalToFirLower<'a> {
                 let children = children.to_vec();
                 self.lower_serialize_out(sig, &children)?
             }
+            SigMatch::NFFun(index, ff, largs) => self.lower_nffun_output(sig, index, ff, largs)?,
             other => {
                 return Err(SignalFirError::new(
                     SignalFirErrorCode::UnsupportedSignalNode,

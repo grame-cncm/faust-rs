@@ -672,6 +672,10 @@ fn generate_inside(arena: &TreeArena, b: BoxId, config: &DrawConfig) -> Box<dyn 
             let (arity, name) = foreign_function(arena, descriptor, config.float_size);
             make_block(arity, 1, tn(name), COLOR_NORMAL, "")
         }
+        BoxMatch::NFFun(ff) => {
+            let (ins, outs, name) = nffunction_shape(arena, ff);
+            make_block(ins, outs, tn(name), COLOR_NORMAL, "")
+        }
         BoxMatch::Ffunction(..) => {
             let (arity, name) = foreign_function(arena, b, config.float_size);
             make_block(arity, 1, tn(name), COLOR_NORMAL, "")
@@ -987,4 +991,31 @@ fn add_schema_outputs(n: usize, x: Box<dyn Schema>) -> Box<dyn Schema> {
         });
     }
     make_seq(x, y.unwrap())
+}
+
+/// Input count, output count and first name of an evaluated `nffunction`
+/// descriptor `NFFUN([outputs, names4, inputs], header, library)`.
+fn nffunction_shape(arena: &TreeArena, ff: BoxId) -> (usize, usize, String) {
+    let fallback = (1, 1, "nffunction".to_owned());
+    let BoxMatch::NFfunction(signature, _, _) = match_box(arena, ff) else {
+        return fallback;
+    };
+    let Some([outputs, names, inputs]) =
+        tlib::list_to_vec(arena, signature).and_then(|items| <[BoxId; 3]>::try_from(items).ok())
+    else {
+        return fallback;
+    };
+    let count = |list: BoxId| -> usize {
+        tlib::list_to_vec(arena, list)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|group| tlib::list_to_vec(arena, group)?.get(1).copied())
+            .filter_map(|size| tlib::tree_to_int(arena, size))
+            .map(|size| usize::try_from(size).unwrap_or(0))
+            .sum()
+    };
+    let name = tlib::list_to_vec(arena, names)
+        .and_then(|names| names.first().copied())
+        .map_or_else(|| "nffunction".to_owned(), |name| extract_name(arena, name));
+    (count(inputs).max(1), count(outputs).max(1), name)
 }

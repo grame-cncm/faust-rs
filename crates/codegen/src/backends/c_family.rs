@@ -1039,10 +1039,15 @@ pub(crate) fn emit_stmt_common<E>(
                 ref args,
                 typ: FirType::Void,
             } = match_fir(store, value)
-                && let Some(rendered) = (ctx.render_void_call)(name, args)
             {
-                let _ = writeln!(out, "{tab}{rendered};");
-                return Some(Ok(()));
+                let rendered = match (ctx.render_void_call)(name, args) {
+                    Some(rendered) => Ok(rendered),
+                    // An external void call (`nffunction`) is spelled as is.
+                    None => (ctx.render_value)(value),
+                };
+                return Some(rendered.map(|rendered| {
+                    let _ = writeln!(out, "{tab}{rendered};");
+                }));
             }
             match (ctx.render_value)(value) {
                 Ok(value) => {
