@@ -90,9 +90,11 @@ alongside it.
   environments.
 - [`interleave-fft-guide-en.md`](interleave-fft-guide-en.md) /
   [`-fr.md`](interleave-fft-guide-fr.md) — frame-based FFT processing with
-  `interleave.lib`: the computation model of `serialize_in`, `ondemand` and
-  `serializeout`, the real-FFT spectrum layout and the STFT for users, then
-  the `serializeout` ring, the FFT adapter contract and the support matrix.
+  `interleave.lib` and `spectral.lib`: the computation model of
+  `serialize_in`, `ondemand` and `serializeout`, the real-FFT spectrum layout,
+  effects in `(re, im)` and in magnitude/phase, and the STFT for users, then
+  the `serializeout` ring, the FFT adapter and `spectral.lib` contracts and
+  the support matrix.
 - [`signal-to-fir-recent-progress-en.md`](signal-to-fir-recent-progress-en.md)
   — compact summary of Signal → FIR fast-lane work (placement, CSE, delays,
   recursion extraction).

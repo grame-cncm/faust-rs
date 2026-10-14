@@ -1,5 +1,5 @@
 ---
-title: "Traitement FFT par trames avec interleave.lib : serialize_in, ondemand, serializeout"
+title: "Traitement FFT par trames avec interleave.lib et spectral.lib"
 author: "Claude Opus 5.5"
 date: "2026-10-14"
 ---
@@ -10,16 +10,21 @@ Version anglaise : [interleave-fft-guide-en.md](interleave-fft-guide-en.md)
 (même contenu ; garder les deux versions synchronisées en cas de modification).
 
 Ce guide explique comment un programme Faust applique une FFT, un effet
-spectral et une FFT inverse une fois par bloc de N échantillons, avec le
-harnais de `interleave.lib` : `serialize_in`, un bloc `ondemand` et la
-primitive `serializeout`.
+spectral et une FFT inverse une fois par bloc de N échantillons. Deux
+bibliothèques du projet se partagent le travail :
+
+- `interleave.lib` (préfixe `il`), le harnais de trames : `serialize_in`, un
+  bloc `ondemand` et la primitive `serializeout`. Elle ne contient pas de FFT
+  et n'importe rien ;
+- `spectral.lib` (préfixe `sp`), construite dessus : la paire de FFT réelle,
+  les conversions entre `(re, im)` et module/phase, et des enveloppes STFT.
 
 - La **partie I** s'adresse au programmeur Faust : le modèle de calcul, la
   disposition du spectre, l'écriture d'un effet spectral et les pièges. Elle ne
   suppose aucune connaissance du compilateur.
 - La **partie II** est la référence technique : définitions exactes,
   algorithme de `serializeout`, contrat de l'adaptateur FFT et de
-  `il.rfft`/`il.irfft`, matrice de support et coûts.
+  `spectral.lib`, matrice de support et coûts.
 
 Tout ce qui est décrit ici est une extension de `faust-rs`. `ondemand`,
 `serializeout` et `nffunction` sont inconnus du compilateur Faust C++ (entrées
@@ -209,9 +214,98 @@ process = il.interleave(N, rfft : mask : irfft);
 - `rfft` et `irfft` appellent une fois par trame les fonctions C de l'en-tête
   d'adaptation [`nffft.h`](../tests/corpus/nffunction/nffft.h). `float[N]`
   signifie N fils `float` consécutifs (§15). Pour tous les backends, utiliser
-  plutôt `il.rfft(N)` et `il.irfft(N)`, avec le même `mask` (§8).
+  plutôt `sp.rfft(N)` et `sp.irfft(N)`, avec le même `mask` (§8).
 - La coupure en Hz vaut kc · SR / N.
 - Un contrôle lu dans `FX` prend effet à la trame suivante.
+
+### 6.1 En module et phase
+
+`(re, im)` convient aux opérations linéaires : un gain, un filtre (un produit
+complexe), une somme de spectres. Les effets qui agissent sur le **niveau**
+d'un bin, ou sur la façon dont sa **phase** évolue d'une trame à l'autre, sont
+plus simples en forme polaire : module `mag = sqrt(re² + im²)` et phase
+`ph = atan2(im, re)`. `spectral.lib` convertit dans les deux sens :
+
+```faust
+sp = library("spectral.lib");
+sp.polar           // un bin : (re, im) -> (mag, ph), ph dans (-π, π]
+sp.cart            // un bin : (mag, ph) -> (re, im)
+sp.topolar(N)      // les N/2 + 1 bins d'un demi-spectre, N + 2 signaux
+sp.tocart(N)
+sp.polarfx(N, f)   // le bin k passe par polar : f(k) : cart
+```
+
+`f(k)` reçoit l'indice du bin, puis la paire `(mag, ph)`, et rend la nouvelle
+paire. Dans l'opérateur de trame, `x'` est la valeur de la **trame
+précédente** et `~` boucle une fois par trame : un état par bin au fil du
+temps s'écrit comme d'habitude en Faust.
+
+Le cas le plus net en faveur de la forme polaire est le lissage d'un bin au
+fil des trames. Lisser `(re, im)` moyenne des vecteurs qui tournent d'une
+trame à l'autre, et un sinus stable s'annule ; lisser le module le laisse
+intact. Mesuré sur un sinus à 1 kHz, N = 256 :
+
+| | niveau RMS |
+|---|---|
+| entrée | 0,7071 |
+| module lissé | 0,7070 |
+| `(re, im)` lissés | 0,043, soit −24 dB |
+
+### 6.2 Six effets en module et phase
+
+Six programmes de `tests/corpus`, à N = 1024, de quelques lignes chacun
+au-dessus de `sp.stft` (§7.1) :
+
+| programme | par bin | ce qu'il fait |
+|---|---|---|
+| [`spectral_gate_1024`](../tests/corpus/spectral_gate_1024.dsp) | `mag * (mag > level), ph` | les partiels au-dessus d'un seuil passent, le bruit large bande disparaît |
+| [`spectral_blur_1024`](../tests/corpus/spectral_blur_1024.dsp) | `smooth(mag), ph`, un pôle par trame | attaques étalées, partiels stables conservés |
+| [`spectral_robot_1024`](../tests/corpus/spectral_robot_1024.dsp) | `mag, PI * k` | hauteur forcée à la cadence des trames SR / pas |
+| [`spectral_whisper_1024`](../tests/corpus/spectral_whisper_1024.dsp) | `mag, PI * rnd(k)`, une nouvelle phase aléatoire par trame | enveloppe spectrale conservée, hauteur perdue |
+| [`spectral_freeze_1024`](../tests/corpus/spectral_freeze_1024.dsp) | module et avance de phase maintenus, phase qui continue d'avancer | le son au moment du gel tient indéfiniment |
+| [`spectral_cross_1024`](../tests/corpus/spectral_cross_1024.dsp) | module de l'entrée 1, phase de l'entrée 2 (`sp.stft2`) | les partiels de la porteuse sonnent là où le modulateur a de l'énergie |
+
+Mesures à N = 256, 48 kHz, double précision :
+
+- **gate** : sur un sinus d'amplitude 0,5 plus un bruit à 0,01, le sinus
+  passe à son niveau (RMS 0,3535) et le bruit résiduel baisse de 17 dB ;
+- **robot** : un sinus à 440 Hz ressort à 749 Hz, soit 48000 / 64 ;
+- **chuchotement** : 24 % de l'énergie reste à ±50 Hz d'un sinus à 1 kHz
+  (100 % en entrée). Le niveau baisse d'environ 6 dB : des trames qui se
+  chevauchent avec des phases sans rapport s'additionnent en puissance, pas en
+  amplitude ;
+- **gel** : gelé, puis entrée coupée, un sinus à 1 kHz continue de sonner à
+  999 Hz, RMS 0,685 ; sans gel, la sortie devient silencieuse ;
+- **synthèse croisée** : un sinus à 880 Hz appliqué à une dent de scie à
+  110 Hz laisse les partiels à 770, 880 et 990 Hz.
+
+Le gel est l'effet qui a le plus besoin de la forme polaire. Il mesure de
+combien la phase de chaque bin avance par pas puis, une fois gelé, maintient
+le module et cette avance, et continue de faire tourner la phase :
+
+```faust
+frz = checkbox("freeze");
+hold(c) = holdf ~ _ with { holdf(p, x) = select2(c, x, p); };
+
+freeze(k, mag, ph) = (mag : hold(frz)), psi
+with {
+    adv = sp.bin_advance(N, k);                     // avance attendue par pas
+    incr = adv + sp.princarg(ph - ph' - adv);       // avance mesurée
+    step(p, x, inc) = select2(frz, x, sp.princarg(p + inc));
+    psi = (ph, (incr : hold(frz))) : (step ~ _);
+};
+
+process = sp.stft(N, sp.polarfx(N, freeze));
+```
+
+Deux détails des exemples :
+
+- Le robot utilise la phase `PI * k`, pas 0. Une phase nulle place
+  l'impulsion de chaque trame sur son premier échantillon, là où la fenêtre de
+  synthèse de `sp.stft` vaut 0, et l'essentiel du son est perdu ; `PI * k`
+  place l'impulsion au milieu de la trame (+4 dB mesurés).
+- En Faust, `,` lie plus fort que `:` : `mag : hold(frz), psi` se lit
+  `mag : (hold(frz), psi)`. Écrire `(mag : hold(frz)), psi`.
 
 ## 7. Trames qui se chevauchent : la STFT
 
@@ -257,6 +351,37 @@ plus d'exécutions qu'avec `interleave` pour hop = N/2. D'autres couples
 fenêtre et pas conviennent, tant que les fenêtres décalées somment à une
 constante.
 
+### 7.1 Modifier la phase : `sp.stft`
+
+La fenêtre ci-dessus n'est appliquée qu'avant la FFT. Tant que l'effet garde
+la phase, chaque trame s'éteint encore en bord après la FFT inverse. Dès que
+la phase change (robot, chuchotement, gel), ce n'est plus le cas, et les bords
+de trame claquent. Le remède est une seconde fenêtre après la FFT inverse.
+
+`sp.stft(N, FX)` fait les deux : une fenêtre de Hann périodique avant la FFT
+et après l'inverse, et un pas de N/4. Les fenêtres au carré somment à 3/2 en
+chaque échantillon, d'où un facteur 2/3 en sortie. Avec un effet identité, la
+sortie est l'entrée retardée de N − 1.
+
+```faust
+sp = library("spectral.lib");
+process = sp.stft(1024, sp.polarfx(1024, f));            // une entrée
+process = sp.stft2(1024, FX);                            // deux entrées
+```
+
+`sp.stft2(N, FX)` découpe deux flux ensemble et donne à `FX` leurs bins côte à
+côte, `(re_a, im_a, re_b, im_b)` pour chaque bin, pour la synthèse croisée, le
+masquage d'un signal par un autre ou le mixage spectral. `FX` rend un seul
+demi-spectre.
+
+Coût. Un pas de N/4 exécute la paire de FFT quatre fois tous les N
+échantillons. À N = 1024 en Faust pur, les exemples compilent en 9 à 23 s
+(`faustprobe`, release) et le gel calcule 77 fois plus vite que le temps réel.
+Mais la FFT de chaque trame s'exécute d'un coup : le pire bloc de 64
+échantillons a pris 59 % de son budget temps réel. `sp.stft` utilise
+`sp.rfft` ; pour la FFT C, écrire la même chaîne avec la paire `nffunction`,
+sans changer l'effet.
+
 ## 8. Choisir la FFT
 
 ### 8.1 Une disposition du spectre, deux FFT
@@ -267,9 +392,10 @@ consomment cette disposition :
 
 ```faust
 il = library("interleave.lib");
+sp = library("spectral.lib");
 
-// Faust pur, tous les backends : il.rfft / il.irfft, construites sur an.fft / an.ifft
-process = il.interleave(N, il.rfft(N) : effet : il.irfft(N));
+// Faust pur, tous les backends : sp.rfft / sp.irfft, construites sur an.fft / an.ifft
+process = il.interleave(N, sp.rfft(N) : effet : sp.irfft(N));
 
 // C, via nffunction : l'adaptateur de nffft.h (§15)
 rfft  = nffunction((float[N + 2]) nf_rfft1024f|nf_rfft1024d(float[N]),  "nffft.h", "");
@@ -281,7 +407,7 @@ Le même `effet` s'insère dans les deux sans modification, et les deux donnent
 les mêmes échantillons à l'arrondi près. Le choix se fait selon la cible et la
 taille :
 
-| | `il.rfft` / `il.irfft` | `nffunction` + adaptateur C (`nffft.h`) |
+| | `sp.rfft` / `sp.irfft` | `nffunction` + adaptateur C (`nffft.h`) |
 |---|---|---|
 | écrite en | Faust : les papillons de `an.fft` déroulés à la compilation | C : radix-2 portable, ou Apple vDSP |
 | nécessite | `analyzers.lib` dans le chemin d'import | l'en-tête d'adaptation pour compiler la sortie C/C++ |
@@ -292,7 +418,7 @@ taille :
 | adaptée à | petits N, tous les backends, dérivation | grands N, cibles C/C++ |
 
 \* Aller-retour FFT dans `il.interleave` avec `an.fft`, qu'enveloppe
-`il.rfft`, faust-rs en mode scalaire, `clang -O3`, Apple M5, 2026-10-13, une
+`sp.rfft`, faust-rs en mode scalaire, `clang -O3`, Apple M5, 2026-10-13, une
 seule machine
 ([proposition `nffunction`](../porting/nffunction-multiple-outputs-proposal-2026-10-08-fr.md)
 §10). Valeurs indicatives.
@@ -302,7 +428,7 @@ seule machine
 `an.fft` et la FFT réelle en C ne présentent pas le spectre de la même façon :
 `an.fft` donne les N bins (2N fils), la FFT réelle seulement les bins 0 … N/2
 (N + 2 fils). Il faut que l'une des deux dispositions soit celle pour laquelle
-on écrit les effets, et adapter l'autre FFT à celle-ci. `il.rfft`/`il.irfft`
+on écrit les effets, et adapter l'autre FFT à celle-ci. `sp.rfft`/`sp.irfft`
 adaptent `an.fft` à la disposition en demi-spectre de `nffunction`, et non
 l'inverse, pour une raison principale et trois raisons secondaires.
 
@@ -349,7 +475,7 @@ demi-spectre suffit toujours.
 
 ### 8.3 Utiliser `an.fft` directement
 
-Sans `il.rfft`, l'entrée de la FFT est complexe : on associe à chaque
+Sans `sp.rfft`, l'entrée de la FFT est complexe : on associe à chaque
 échantillon une partie imaginaire nulle, et on ne garde que les parties
 réelles après l'inverse :
 
@@ -362,7 +488,7 @@ L'effet voit alors les N bins et doit lui-même garder le spectre symétrique.
 Un gain réel g(k) doit vérifier g(k) = g(N − k) : pour un passe-bas, écrire
 `float(min(k, N - k) <= kc)`, comme dans
 [`ondemand_fft_lowpass_016.dsp`](../tests/corpus/ondemand_fft_lowpass_016.dsp).
-C'est la forme des exemples `ondemand_fft_*` ; `il.rfft`/`il.irfft` rendent la
+C'est la forme des exemples `ondemand_fft_*` ; `sp.rfft`/`sp.irfft` rendent la
 symétrie automatique.
 
 ## 9. Pièges
@@ -394,9 +520,10 @@ symétrie automatique.
 | [`nffunction_stft_cola_1024.dsp`](../tests/corpus/nffunction_stft_cola_1024.dsp) | fenêtre de Hann, pas N/2 : les fenêtres somment à 1 |
 | [`nffunction_stft_robot_ola_1024.dsp`](../tests/corpus/nffunction_stft_robot_ola_1024.dsp) | voix de robot sur une STFT |
 | `ondemand_fft_*_016.dsp`, `ondemand_stft_*_016.dsp` | les mêmes programmes avec `an.fft` utilisée directement (§8.3), à N = 16 |
+| `spectral_*_1024.dsp` | six effets en module et phase sur `sp.stft` (§6.2) |
 
 Pour faire tourner un programme `nffunction_*` sur tous les backends,
-remplacer son `rfft` et son `irfft` par `il.rfft(N)` et `il.irfft(N)` :
+remplacer son `rfft` et son `irfft` par `sp.rfft(N)` et `sp.irfft(N)` :
 l'effet ne change pas.
 
 ---
@@ -660,18 +787,18 @@ disposition.
   récent en premier et donne la DFT de la fenêtre retournée dans le temps ; ne
   pas le mélanger avec `serialize_in`.
 
-### 15.4 `il.rfft` et `il.irfft`
+### 15.4 `sp.rfft` et `sp.irfft`
 
-La paire en Faust pur de [`interleave.lib`](../libraries/interleave.lib) donne
+La paire en Faust pur de [`spectral.lib`](../libraries/spectral.lib) donne
 à `an.fft` le contrat de `nffft.h` (§15.2) :
 
 ```faust
-rfft(N) = par(i, N, (_, 0)) : an.fft(N) : an.c_select_pos_freqs(N)
-with { an = library("analyzers.lib"); };
+an = library("analyzers.lib");
+
+rfft(N) = par(i, N, (_, 0)) : an.fft(N) : an.c_select_pos_freqs(N);
 
 irfft(N) = full : an.ifft(N) : par(i, N, (_, !))
 with {
-    an = library("analyzers.lib");
     k(m) = min(m, N - m);
     full = route(N + 2, 2 * N, par(m, N, (2 * k(m) + 1, 2 * m + 1, 2 * k(m) + 2, 2 * m + 2)))
          : par(m, N, (_, *(1 - 2 * (m > N / 2))));
@@ -686,20 +813,58 @@ with {
   N/2 − 1 négations par trame. Les parties imaginaires du DC et de Nyquist
   atteignent `an.ifft` mais ne contribuent qu'à la partie imaginaire du
   résultat, qui est jetée : elles sont donc ignorées, comme par `nf_irfft`.
-- `analyzers.lib` est importée dans la portée `with` de chaque fonction : un
-  programme qui n'utilise que le reste de `interleave.lib` ne la lit jamais.
+- `analyzers.lib` est importée une seule fois, en tête de `spectral.lib`
+  (`an = library("analyzers.lib");`). Une bibliothèque liée ainsi n'est lue
+  que si une définition qui l'utilise l'est : un programme qui n'utilise que
+  les conversions de `spectral.lib`, ou que `interleave.lib`, ne la lit
+  jamais.
 
-[`interleave_rfft.rs`](../crates/compiler/tests/interleave_rfft.rs) vérifie la
+[`spectral_lib.rs`](../crates/compiler/tests/spectral_lib.rs) vérifie la
 disposition contre une DFT directe, la reconstruction d'un demi-spectre
 quelconque (avec des parties imaginaires non nulles sur le DC et Nyquist),
 l'aller-retour, une rotation de phase qui doit donner un retard circulaire (un
 gain ne révèle pas l'oubli d'un conjugué, une rotation si),
-`interleave(N, rfft : irfft) = @(N−1)`, et que `interleave` seul ne lit jamais
-`analyzers.lib`. Les tests tournent avec une `analyzers.lib` locale au test
+`interleave(N, rfft : irfft) = @(N−1)`, et que seules les deux fonctions FFT
+lisent `analyzers.lib`. Les tests tournent avec une `analyzers.lib` locale au test
 (une DFT directe avec les conventions du §15.3) : ils n'ont besoin d'aucun
 Faust installé. Avec la vraie `analyzers.lib`, les mêmes programmes
 concordent avec des références écrites à la main sur le spectre complet à
 1e-15 près.
+
+### 15.5 Le reste de `spectral.lib`
+
+| fonction | entrées → sorties | contrat |
+|---|---|---|
+| `polar` | 2 → 2 | `(re, im)` → `(sqrt(re² + im²), atan2(im, re))`, phase dans (−π, π], 0 pour un bin nul |
+| `cart` | 2 → 2 | `(mag, ph)` → `(mag·cos ph, mag·sin ph)`, toute phase réelle |
+| `topolar(N)`, `tocart(N)` | N+2 → N+2 | `polar`, `cart` sur chacun des N/2 + 1 bins |
+| `polarfx(N, f)` | N+2 → N+2 | le bin k passe par `polar : f(k) : cart` |
+| `princarg` | 1 → 1 | `p − 2π·floor(p/2π + 1/2)`, dans [−π, π) |
+| `stft_hop(N)` | constante | N/4 |
+| `bin_advance(N, k)` | constante | 2π·k·stft_hop(N)/N, l'avance par pas d'une sinusoïde centrée sur le bin k |
+| `hann(N)` | N → N | Hann périodique, `0,5 − 0,5·cos(2πn/N)` sur la voie n |
+| `stft(N, FX)` | 1 → 1 | `il.interleave_hop(N, N/4, hann : rfft : FX : irfft : hann : ×2/3)` |
+| `stft2(N, FX)` | 2 → 1 | les deux flux découpés par la même horloge ; `FX` reçoit `2N+4` voies, le bin k de a en 4k, 4k+1, celui de b en 4k+2, 4k+3, et rend N+2 |
+
+`spectral_lib.rs` vérifie aussi `topolar` contre `hypot`/`atan2` et son
+aller-retour par `tocart`, `princarg` sur des valeurs au-delà de ±π, `stft`
+avec un effet identité en forme polaire égal à `@(N−1)`, l'appariement des
+bins de `stft2` (garder les bins de l'une des entrées rend cette entrée), et
+chaque exemple à N = 32 :
+
+- le gate laisse passer, échantillon par échantillon, un sinus au-dessus du
+  seuil et supprime un sinus en dessous ;
+- le flou garde un sinus dont la phase tourne de 3π/2 par pas, là où le même
+  lissage sur `(re, im)` le ramène sous 20 % ;
+- le robot se répète à chaque pas ;
+- le chuchotement garde de l'énergie et n'est plus corrélé à l'entrée ;
+- le gel fait tenir un sinus, à son niveau et à sa fréquence, après l'arrêt de
+  l'entrée, et devient silencieux sans gel ;
+- la synthèse croisée met plus de 90 % de la puissance autour du bin du
+  modulateur.
+
+Mutations détectées : les bins des deux entrées de `stft2` échangés (2 tests
+échouent), le gel sans maintien de l'avance de phase (il devient silencieux).
 
 ## 16. Matrice de support
 
@@ -712,8 +877,9 @@ concordent avec des références écrites à la main sur le spectre complet à
 | Faust C++ | nécessite `ondemand` (inconnu) | mot-clé inconnu | mot-clé inconnu |
 
 En mode vectoriel, un repli compile le programme par le chemin scalaire et en
-indique la raison. `il.rfft`/`il.irfft` sont du Faust ordinaire (`an.fft`, un
-`route`, des produits) : elles n'ont aucune restriction propre.
+indique la raison. `spectral.lib` est du Faust ordinaire (`an.fft`, `route`,
+arithmétique, `atan2`) : elle n'a pas d'autre restriction que celles de
+`serializeout`.
 
 ## 17. Coûts
 
@@ -739,6 +905,8 @@ Valeurs en ns/échantillon, une seule machine, indicatives.
 ## 18. Références
 
 - [`libraries/interleave.lib`](../libraries/interleave.lib) : le harnais.
+- [`libraries/spectral.lib`](../libraries/spectral.lib) : la paire de FFT, les
+  conversions et les enveloppes STFT.
 - [`serializein-serializeout-spec-2026-10-13-en.md`](../porting/serializein-serializeout-spec-2026-10-13-en.md) :
   spécification de `serializeout`, preuve, décisions, mesures.
 - [`interleave-spectral-primitive-2026-07-07-en.md`](../porting/interleave-spectral-primitive-2026-07-07-en.md) :
@@ -751,4 +919,4 @@ Valeurs en ns/échantillon, une seule machine, indicatives.
 - Tests : [`serializeout.rs`](../crates/compiler/tests/serializeout.rs),
   [`ondemand_pipeline.rs`](../crates/compiler/tests/ondemand_pipeline.rs),
   [`nffunction.rs`](../crates/compiler/tests/nffunction.rs),
-  [`interleave_rfft.rs`](../crates/compiler/tests/interleave_rfft.rs).
+  [`spectral_lib.rs`](../crates/compiler/tests/spectral_lib.rs).
