@@ -670,4 +670,10 @@ Hors version 1 : les structures hétérogènes du §4.2, l'extension de cycle de
 vie du §4.3 (un plan de FFT reste l'affaire de l'adaptateur), quad et virgule
 fixe, les autres backends, et un certificat pour le mode vectoriel.
 
-Tests : [`nffunction.rs`](../crates/compiler/tests/nffunction.rs).
+Tests : [`nffunction.rs`](../crates/compiler/tests/nffunction.rs). Exemples :
+`tests/corpus/nffunction_fft_roundtrip_id_1024.dsp`, `_fft_lowpass_1024`,
+`_stft_cola_1024` et `_stft_robot_ola_1024`, les versions `nffunction` des
+programmes `ondemand_fft_*`/`ondemand_stft_*`, sur la FFT réelle et son
+inverse de `tests/corpus/nffunction/nffft.h` (N valeurs réelles vers les
+N/2 + 1 bins sous forme de N + 2 valeurs entrelacées ; C portable, ou vDSP
+avec `-DNFFFT_USE_VDSP -framework Accelerate`).

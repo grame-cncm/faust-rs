@@ -652,6 +652,32 @@ fn is_expected_divergence_rejects_unrelated_undefined_symbols() {
     assert!(!is_expected_divergence("some.dsp:1 : ERROR : syntax error"));
 }
 
+/// `nffunction` stops the reference parser on a syntax error, which
+/// `cpp_case_status` marks with the keyword the source applies.
+#[test]
+fn is_expected_divergence_detects_marked_extension_syntax() {
+    assert!(is_expected_divergence(
+        "nf.dsp:3 : ERROR : syntax error, unexpected INT (faust-rs extension syntax : nffunction)"
+    ));
+    assert!(!is_expected_divergence(
+        "nf.dsp:3 : ERROR : syntax error, unexpected INT (faust-rs extension syntax : nffunctionx)"
+    ));
+    assert_eq!(
+        crate::corpus_status_query::extension_syntax_keyword(
+            "op = nffunction ((float[2]) f(float), \"h.h\", \"\");"
+        ),
+        Some("nffunction")
+    );
+    assert_eq!(
+        crate::corpus_status_query::extension_syntax_keyword("my_nffunction(x) = x;"),
+        None
+    );
+    assert_eq!(
+        crate::corpus_status_query::extension_syntax_keyword("// nffunction, a comment"),
+        None
+    );
+}
+
 #[test]
 fn classify_divergence_covers_all_four_buckets() {
     assert_eq!(classify_divergence(true, true, "ok"), DivergenceClass::OkOk);

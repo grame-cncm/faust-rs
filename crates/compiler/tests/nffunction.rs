@@ -432,3 +432,148 @@ fn export_prints_the_evaluated_signature() {
             .collect::<Vec<_>>()
     );
 }
+
+/// The `nffunction_*` FFT examples of `tests/corpus` at N = 256 (their
+/// `1024` replaced: the debug build evaluates N = 1024 in about 35 s per
+/// program), generated with the repository's `interleave.lib`, built against
+/// `tests/corpus/nffunction/nffft.h` (portable C FFT, and vDSP on macOS) and
+/// run on 8192 samples of a sine. Returns the outputs per channel; `None`
+/// without a C++ compiler.
+fn run_corpus_example(dir: &Path, stem: &str, vdsp: bool) -> Option<Vec<Vec<f64>>> {
+    let cxx = cxx()?;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = std::fs::read_to_string(root.join(format!("tests/corpus/{stem}.dsp")))
+        .expect("read corpus example");
+    let dsp = dir.join(format!("{stem}.dsp"));
+    std::fs::write(&dsp, source.replace("1024", "256")).expect("write dsp");
+    let generated = dir.join(format!("{stem}.cpp"));
+    let output = Command::new(bin_path())
+        .arg(&dsp)
+        .arg("-I")
+        .arg(root.join("libraries"))
+        .args(["-lang", "cpp", "-o"])
+        .arg(&generated)
+        .output()
+        .expect("run faust-rs");
+    assert!(
+        output.status.success(),
+        "{stem}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let main = dir.join(format!("{stem}_main.cpp"));
+    std::fs::write(
+        &main,
+        "#include <cmath>\n#include <cstdio>\n#include <vector>\n#include \"faust_minimal.h\"\n#include GENERATED\n\
+         int main() {\n  mydsp d; d.init(48000);\n\
+         int ni = d.getNumInputs(), no = d.getNumOutputs(); const int n = 256, total = 8192;\n\
+         std::vector<std::vector<FAUSTFLOAT>> in(ni, std::vector<FAUSTFLOAT>(n)), out(no, std::vector<FAUSTFLOAT>(n));\n\
+         std::vector<FAUSTFLOAT*> ip, op;\n\
+         for (auto& c : in) ip.push_back(c.data());\n\
+         for (auto& c : out) op.push_back(c.data());\n\
+         for (int done = 0; done < total; done += n) {\n\
+           for (auto& c : in) for (int i = 0; i < n; i++) c[i] = FAUSTFLOAT(0.5 * std::sin(0.01 * (done + i)));\n\
+           d.compute(n, ip.data(), op.data());\n\
+           for (int i = 0; i < n; i++) { for (int c = 0; c < no; c++) printf(\"%.9g \", (double)out[c][i]); printf(\"\\n\"); }\n\
+         }\n}\n",
+    )
+    .expect("write driver");
+    let exe = dir.join(format!("{stem}{}.bin", if vdsp { "_vdsp" } else { "" }));
+    let mut build = Command::new(cxx);
+    build
+        .args(["-std=c++14", "-O2", "-I"])
+        .arg(arch_dir())
+        .arg("-I")
+        .arg(root.join("tests/corpus/nffunction"))
+        .arg(format!("-DGENERATED=\"{}\"", generated.display()))
+        .arg(&main)
+        .arg("-o")
+        .arg(&exe);
+    if vdsp {
+        build.args(["-DNFFFT_USE_VDSP", "-framework", "Accelerate"]);
+    }
+    let build = build.output().expect("run c++");
+    assert!(
+        build.status.success(),
+        "{stem} does not build:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&exe).output().expect("run the program");
+    assert!(run.status.success());
+    let rows = String::from_utf8_lossy(&run.stdout)
+        .lines()
+        .map(|line| {
+            line.split_whitespace()
+                .map(|v| v.parse::<f64>().expect("number"))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let channels = rows.first().map_or(0, Vec::len);
+    Some(
+        (0..channels)
+            .map(|c| rows.iter().map(|row| row[c]).collect())
+            .collect(),
+    )
+}
+
+fn rms(values: &[f64]) -> f64 {
+    (values.iter().map(|v| v * v).sum::<f64>() / values.len() as f64).sqrt()
+}
+
+/// The corpus FFT examples behave as their pure Faust counterparts are
+/// specified to: identity round trip delayed by N - 1, COLA identity, a
+/// low-pass that passes a low sine, a finite robot voice; the vDSP build
+/// agrees with the portable one.
+#[test]
+fn corpus_fft_examples_build_and_run() {
+    const N: usize = 256;
+    let dir = work_dir("corpus");
+    let examples = [
+        "nffunction_fft_roundtrip_id_1024",
+        "nffunction_fft_lowpass_1024",
+        "nffunction_stft_cola_1024",
+        "nffunction_stft_robot_ola_1024",
+    ];
+    for stem in examples {
+        let Some(out) = run_corpus_example(&dir, stem, false) else {
+            return;
+        };
+        assert!(
+            out.iter().flatten().all(|v| v.is_finite()),
+            "{stem}: non-finite output"
+        );
+        match stem {
+            "nffunction_fft_roundtrip_id_1024" => {
+                let (dry, wet) = (&out[0], &out[1]);
+                for i in N - 1..wet.len() {
+                    assert!(
+                        (wet[i] - dry[i + 1 - N]).abs() <= 1.0e-5,
+                        "{stem} t={i}: {} != {}",
+                        wet[i],
+                        dry[i + 1 - N]
+                    );
+                }
+            }
+            "nffunction_fft_lowpass_1024" => {
+                let ratio = rms(&out[0][2 * N..]) / 0.5_f64.sqrt() / 0.5;
+                assert!((0.9..1.1).contains(&ratio), "{stem}: gain {ratio}");
+            }
+            "nffunction_stft_cola_1024" => {
+                for (i, &v) in out[1].iter().enumerate().skip(2 * N) {
+                    assert!((v - 1.0).abs() <= 1.0e-5, "{stem} t={i}: {v}");
+                }
+            }
+            _ => assert!(rms(&out[0][2 * N..]) > 0.01, "{stem}: silent"),
+        }
+        if cfg!(target_os = "macos") {
+            let vdsp = run_corpus_example(&dir, stem, true).expect("c++ found above");
+            for (c, (a, b)) in out.iter().zip(&vdsp).enumerate() {
+                let diff = a
+                    .iter()
+                    .zip(b)
+                    .map(|(x, y)| (x - y).abs())
+                    .fold(0.0, f64::max);
+                assert!(diff <= 1.0e-4, "{stem} channel {c}: vDSP differs by {diff}");
+            }
+        }
+    }
+}
