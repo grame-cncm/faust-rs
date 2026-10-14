@@ -16,11 +16,16 @@ and are versioned with this repository:
   `tests/corpus/opt_*.dsp` and `crates/compiler/tests/optimizers_lib.rs`
   exercise it (the tests skip when no faustlibraries checkout is found);
 - `interleave.lib` (prefix `il`) provides frame-rate serialization around
-  `ondemand` blocks (`interleave`, `interleave_hop`) and the real FFT pair
-  `rfft`/`irfft` in the half-spectrum layout of the `nffunction` adapters;
-  `rfft`/`irfft` import `analyzers.lib`, the rest imports nothing.
+  `ondemand` blocks (`interleave`, `interleave_hop`); it imports nothing;
+- `spectral.lib` (prefix `sp`) builds FFT processing on it: the real FFT pair
+  `rfft`/`irfft` in the half-spectrum layout of the `nffunction` adapters,
+  conversions between `(re, im)` and magnitude/phase (`polar`, `cart`,
+  `topolar`, `tocart`, `polarfx`, `princarg`), and Hann/Hann STFT wrappers
+  (`stft`, `stft2`). `rfft`/`irfft` (hence `stft`) import `analyzers.lib`;
+  `tests/corpus/spectral_*.dsp` and `crates/compiler/tests/spectral_lib.rs`
+  exercise it.
   [`../docs/interleave-fft-guide-en.md`](../docs/interleave-fft-guide-en.md)
-  ([`fr`](../docs/interleave-fft-guide-fr.md)) explains the model;
+  ([`fr`](../docs/interleave-fft-guide-fr.md)) explains both libraries;
 - `controls.lib` (prefix `ct`) works on the control inputs of a whole program
   without rewriting it, with the `cinputs`/`cinput` primitives and the `"*"`
   modulation target: readers of each control's default, range and step, a
@@ -42,7 +47,7 @@ cargo run -p compiler -- --check program.dsp -I libraries -I <faustlibraries>
 
 The library source keeps ordinary basename imports, for example
 `op = library("optimizers.lib")`, `import("optimizers.lib")` or
-`il = library("interleave.lib")`.
+`il = library("interleave.lib")` or `sp = library("spectral.lib")`.
 
 Three companion documents introduce `optimizers.lib` to readers new to
 machine learning and differentiable DSP, in English and French:

@@ -13,7 +13,8 @@ use super::*;
 /// Returns `false` for corpus fixtures that cannot be golden-checked:
 ///
 /// - fixtures importing a project-local library from `libraries/`:
-///   `interleave.lib` (the spectral FFT-on-`ondemand` examples) and
+///   `interleave.lib` (the spectral FFT-on-`ondemand` examples),
+///   `spectral.lib` (the `spectral_*` STFT examples) and
 ///   `optimizers.lib` (the `opt_*` in-graph optimization examples). The
 ///   golden import search path contains `tests/corpus` and
 ///   `/usr/local/share/faust` (see `default_import_search_paths`), but not
@@ -23,8 +24,9 @@ use super::*;
 ///
 /// The project-local library examples are exercised by the runtime tests
 /// (`crates/compiler/tests/interleave_fft.rs` and the impulse-runner effect
-/// checks for `interleave.lib`, `crates/compiler/tests/optimizers_lib.rs`
-/// for `optimizers.lib`) instead of by golden snapshots.
+/// checks for `interleave.lib`, `crates/compiler/tests/spectral_lib.rs` for
+/// `spectral.lib`, `crates/compiler/tests/optimizers_lib.rs` for
+/// `optimizers.lib`) instead of by golden snapshots.
 pub(crate) fn is_rust_golden_eligible(source_path: &Path) -> bool {
     match fs::read_to_string(source_path) {
         Ok(text) => {
@@ -40,7 +42,7 @@ pub(crate) fn is_rust_golden_eligible(source_path: &Path) -> bool {
 
 /// Libraries under `libraries/` that a corpus fixture may import; a fixture
 /// that names one of them is outside the golden import search path.
-const PROJECT_LOCAL_LIBRARIES: &[&str] = &["interleave.lib", "optimizers.lib"];
+const PROJECT_LOCAL_LIBRARIES: &[&str] = &["interleave.lib", "optimizers.lib", "spectral.lib"];
 
 /// Enumerates the corpus/golden pairs checked by `golden-check`.
 ///
