@@ -15,7 +15,12 @@ and are versioned with this repository:
   the Faust standard libraries must be on the import path too;
   `tests/corpus/opt_*.dsp` and `crates/compiler/tests/optimizers_lib.rs`
   exercise it (the tests skip when no faustlibraries checkout is found);
-- `interleave.lib` provides frame-rate serialization around `ondemand` blocks;
+- `interleave.lib` (prefix `il`) provides frame-rate serialization around
+  `ondemand` blocks (`interleave`, `interleave_hop`) and the real FFT pair
+  `rfft`/`irfft` in the half-spectrum layout of the `nffunction` adapters;
+  `rfft`/`irfft` import `analyzers.lib`, the rest imports nothing.
+  [`../docs/interleave-fft-guide-en.md`](../docs/interleave-fft-guide-en.md)
+  ([`fr`](../docs/interleave-fft-guide-fr.md)) explains the model;
 - `controls.lib` (prefix `ct`) works on the control inputs of a whole program
   without rewriting it, with the `cinputs`/`cinput` primitives and the `"*"`
   modulation target: readers of each control's default, range and step, a
