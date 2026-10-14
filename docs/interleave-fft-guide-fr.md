@@ -536,16 +536,16 @@ Tirées de [`libraries/interleave.lib`](../libraries/interleave.lib) :
 
 ```faust
 frame_clock(N)          = ((+(1) : %(N)) ~ _) == 0;
-frame_clock_hop(N, hop) = ((+(1) : %(hop)) ~ _) == 0;
+frame_clock_hop(N, HOP) = ((+(1) : %(HOP)) ~ _) == 0;
 serialize_in(N)         = _ <: par(i, N, @(N-1-i));
-serialize_out(N, H)     = (H, par(j, N, _)) : serializeout(N);
+serialize_out(N, clk)   = (clk, par(j, N, _)) : serializeout(N);
 
 interleave(N, FX) = serialize_in(N) : od : serialize_out(N, frame_clock(N))
 with { od = (frame_clock(N), par(i, N, _)) : ondemand(FX); };
 
-interleave_hop(N, hop, FX) =
-    serialize_in(N) : od : serialize_out(N, frame_clock_hop(N, hop))
-with { od = (frame_clock_hop(N, hop), par(i, N, _)) : ondemand(FX); };
+interleave_hop(N, HOP, FX) =
+    serialize_in(N) : od : serialize_out(N, frame_clock_hop(N, HOP))
+with { od = (frame_clock_hop(N, HOP), par(i, N, _)) : ondemand(FX); };
 ```
 
 Tous les signaux valent 0 pour t < 0.

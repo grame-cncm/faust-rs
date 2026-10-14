@@ -635,3 +635,29 @@ fn example_cross_keeps_the_carrier_partials_where_the_modulator_has_energy() {
         near / total
     );
 }
+
+// ----------------------------------------------------- documented examples
+
+/// `tests/corpus/spectral_all_functions.dsp` mirrors the `#### Test` entry of
+/// every documented function (checked in `library_docs.rs`): it compiles and
+/// runs, here over the `analyzers.lib` stand-in.
+#[test]
+fn every_documented_spectral_function_compiles_and_runs() {
+    let source = std::fs::read_to_string(workspace_dir("tests/corpus/spectral_all_functions.dsp"))
+        .expect("read spectral_all_functions.dsp");
+    let out = render("all_functions", &source, &[], 256);
+    // rfft 10, irfft 8, polar 2 + 2, cart 2 + 2, topolar 10, tocart 10,
+    // polarfx 10, princarg 1 + 1, stft_hop 1, bin_advance 1, hann 8, stft 1,
+    // stft2 1.
+    assert_eq!(out.len(), 70, "the outputs of every Test entry");
+    assert!(
+        out.iter().flatten().all(|v| v.is_finite()),
+        "non-finite output"
+    );
+    // stft_hop_test and bin_advance_test: outputs 58 and 59.
+    assert_eq!(out[58][0], 256.0, "stft_hop(1024)");
+    assert!(
+        (f64::from(out[59][0]) - 3.0 * PI / 2.0).abs() < 1e-5,
+        "bin_advance(1024, 3)"
+    );
+}
