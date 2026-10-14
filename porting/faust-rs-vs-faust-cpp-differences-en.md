@@ -265,7 +265,13 @@ verified Rust extension must not be presented as a proof of C++ parity.
   [`nffunction.rs`](../crates/compiler/tests/nffunction.rs) (outputs equal to
   a pure Faust program in C, C++ and `-double`, placement by variability,
   one call per `ondemand` activation, `int` lists, signature errors, backend
-  rejections, FAD and RAD diagnostics, vector fallback, `-e` round trip).
+  rejections, FAD and RAD diagnostics, vector fallback, `-e` round trip),
+  the FFT examples `tests/corpus/nffunction_*.dsp` over
+  `tests/corpus/nffunction/nffft.h` (portable C real FFT, vDSP with
+  `NFFFT_USE_VDSP`). The reference stops on a syntax error
+  (`unexpected INT` or `unexpected ADD` in the group sizes), which the
+  corpus status tools mark as the extension's
+  (`faust-rs extension syntax : nffunction`).
 
 ## 4. Command-line additions and differences
 

@@ -1467,9 +1467,22 @@ pub(crate) fn cpp_case_status(
     }
 
     let output = Command::new(cpp_bin).arg(input).output()?;
-    let reason = first_non_empty_line(&String::from_utf8_lossy(&output.stderr))
+    let mut reason = first_non_empty_line(&String::from_utf8_lossy(&output.stderr))
         .or_else(|| first_non_empty_line(&String::from_utf8_lossy(&output.stdout)))
         .unwrap_or_else(|| format!("failed with status {}", output.status));
+    // An extension the reference cannot even parse (`nffunction`) fails on a
+    // syntax error: name it so the classification sees a by-design gap.
+    if reason.contains("syntax error")
+        && let Some(keyword) = std::fs::read_to_string(input)
+            .ok()
+            .as_deref()
+            .and_then(crate::corpus_status_query::extension_syntax_keyword)
+    {
+        reason = format!(
+            "{reason} ({} {keyword})",
+            crate::corpus_status_query::EXTENSION_SYNTAX_MARKER
+        );
+    }
     Ok(CaseStatus {
         ok: false,
         stage: "error",

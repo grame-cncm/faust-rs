@@ -651,4 +651,10 @@ Not in version 1: the heterogeneous structures of §4.2, the lifecycle
 extension of §4.3 (an FFT plan stays the adapter's business), quad and fixed
 point, the other backends, and a vector-mode certificate.
 
-Tests: [`nffunction.rs`](../crates/compiler/tests/nffunction.rs).
+Tests: [`nffunction.rs`](../crates/compiler/tests/nffunction.rs). Examples:
+`tests/corpus/nffunction_fft_roundtrip_id_1024.dsp`, `_fft_lowpass_1024`,
+`_stft_cola_1024` and `_stft_robot_ola_1024`, the `nffunction` versions of
+the `ondemand_fft_*`/`ondemand_stft_*` programs, over the real FFT and its
+inverse of `tests/corpus/nffunction/nffft.h` (N real values to the N/2 + 1
+bins as N + 2 interleaved values; portable C, or vDSP with
+`-DNFFFT_USE_VDSP -framework Accelerate`).

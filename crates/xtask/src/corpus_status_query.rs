@@ -227,17 +227,46 @@ const EXPECTED_DIVERGENCE_SYMBOLS: &[&str] = &[
 /// stopping at the first non-identifier character — so it does not also
 /// match unrelated symbols that happen to start with the same letters (e.g. a
 /// hypothetical `radius` or `ondemandish`).
+///
+/// A syntax error that [`cpp_case_status`](crate::reports::cpp_case_status)
+/// marked with [`EXTENSION_SYNTAX_MARKER`] is expected too.
 pub(crate) fn is_expected_divergence(cpp_reason: &str) -> bool {
-    const MARKER: &str = "undefined symbol :";
-    let Some(idx) = cpp_reason.find(MARKER) else {
-        return false;
+    let symbol_after = |marker: &str| -> Option<String> {
+        let idx = cpp_reason.find(marker)?;
+        Some(
+            cpp_reason[idx + marker.len()..]
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect(),
+        )
     };
-    let rest = cpp_reason[idx + MARKER.len()..].trim_start();
-    let symbol: String = rest
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || *c == '_')
-        .collect();
-    EXPECTED_DIVERGENCE_SYMBOLS.contains(&symbol.as_str())
+    symbol_after("undefined symbol :")
+        .is_some_and(|symbol| EXPECTED_DIVERGENCE_SYMBOLS.contains(&symbol.as_str()))
+        || symbol_after(EXTENSION_SYNTAX_MARKER)
+            .is_some_and(|symbol| EXTENSION_SYNTAX_KEYWORDS.contains(&symbol.as_str()))
+}
+
+/// `faust-rs` extensions whose syntax the reference parser rejects before it
+/// resolves any name: `nffunction((float[3]) f(float))` stops C++ on
+/// `syntax error, unexpected INT`, never on `undefined symbol : nffunction`.
+/// [`cpp_case_status`](crate::reports::cpp_case_status) appends
+/// [`EXTENSION_SYNTAX_MARKER`] and the keyword to such a syntax error.
+const EXTENSION_SYNTAX_KEYWORDS: &[&str] = &["nffunction"];
+
+/// Marker appended to a C++ syntax error caused by an extension's syntax.
+pub(crate) const EXTENSION_SYNTAX_MARKER: &str = "faust-rs extension syntax :";
+
+/// The first keyword of [`EXTENSION_SYNTAX_KEYWORDS`] that `source` applies,
+/// as a whole identifier followed by `(`.
+pub(crate) fn extension_syntax_keyword(source: &str) -> Option<&'static str> {
+    EXTENSION_SYNTAX_KEYWORDS.iter().copied().find(|keyword| {
+        source.match_indices(keyword).any(|(at, _)| {
+            let before = source[..at].chars().next_back();
+            let after = source[at + keyword.len()..].trim_start().chars().next();
+            !before.is_some_and(|c| c.is_alphanumeric() || c == '_') && after == Some('(')
+        })
+    })
 }
 
 /// Classifies one case's C++/Rust outcome pair.
