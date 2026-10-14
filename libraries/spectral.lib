@@ -1,50 +1,103 @@
-declare name "Faust Spectral Processing Library";
-declare version "1.0.0";
-declare author "faust-rs";
-declare license "MIT/LGPL-3.0";
-
-//==========================[ Spectral Processing Library ]=====================
-// FFT-based processing on the frame-rate harness of `interleave.lib`: the
-// real FFT pair in the half-spectrum layout, conversions between the
-// cartesian `(re, im)` and polar `(mag, phase)` forms of a bin, and windowed
-// overlap-add STFT wrappers for effects that change the phase.
+//################################# spectral.lib ###########################################
+// Spectral processing library. Its official prefix is `sp`.
 //
-// Its official prefix is `sp`.
+// This library builds FFT processing on the frame harness of
+// `interleave.lib`: the real FFT pair in the half-spectrum layout,
+// conversions between the cartesian `(re, im)` and polar `(mag, phase)` forms
+// of a bin, and windowed overlap-add STFT wrappers for spectral effects.
 //
-// The half-spectrum layout: the bins `0 .. N/2` of a real frame as `N+2`
-// interleaved signals, `(re, im)` per bin, or `(mag, phase)` after `topolar`.
-// It is the layout of a C real FFT called through `nffunction` (as
-// `numpy.fft.rfft` or FFTW `r2c` give it), so an effect written for it runs
-// with either FFT. `rfft`/`irfft` are built on `an.fft`/`an.ifft`:
-// `analyzers.lib` must be on the import path for them (and for `stft`,
-// `stft2`), not for the conversions.
+// The half-spectrum layout: the bins `0 .. N/2` of a real frame of `N`
+// samples as `N+2` interleaved signals, `(re, im)` for each bin, or
+// `(mag, phase)` after `topolar`. Bin `k` is the frequency `k*SR/N`. It is
+// the layout of a C real FFT called through `nffunction` (as `numpy.fft.rfft`
+// or FFTW `r2c` give it), so an effect written for it runs with either FFT.
+// Only it is written for: the inverse rebuilds the mirrored upper half of the
+// spectrum, so an effect cannot break its conjugate symmetry and the output
+// stays real.
 //
-// Guide: docs/interleave-fft-guide-en.md. Examples: tests/corpus/spectral_*.dsp.
-//==============================================================================
+// The cartesian form suits linear operations: a gain, a filter (a complex
+// product), a sum of spectra. The polar form suits effects on the level of a
+// bin (gates, smoothing over frames) or on its phase (phase set, randomized,
+// or advanced from frame to frame).
+//
+// `rfft` and `irfft`, hence `stft` and `stft2`, are built on `an.fft` and
+// `an.ifft`: `analyzers.lib` must be on the import path for them. The rest of
+// the library does not read it. It is a `faust-rs` library (it needs
+// `interleave.lib`, hence `ondemand`), not part of `stdfaust.lib`.
+//
+// The Spectral library is organized into 3 sections:
+//
+// * [Real FFT](#real-fft)
+// * [Polar Form](#polar-form)
+// * [STFT](#stft)
+//
+// It should be used using the `sp` environment:
+//
+// ```
+// ma = library("maths.lib");
+// sp = library("spectral.lib");
+// robot(k, mag, ph) = mag, ma.PI * k;
+// process = sp.stft(1024, sp.polarfx(1024, robot));
+// ```
+//
+// Changes in 0.1.1: documentation and tests in the faustlibraries format; no
+// change of behavior.
+//
+// Changes in 0.1.0: first version.
+//
+// #### References
+//
+// * Guide: `docs/interleave-fft-guide-en.md`
+// * Examples: `tests/corpus/spectral_*.dsp`
+//##########################################################################################
 
 an = library("analyzers.lib");
 il = library("interleave.lib");
 
-//=================================[ Real FFT ]=================================
+declare name "Faust Spectral Processing Library";
+declare version "0.1.1";
+declare author "faust-rs";
+declare license "MIT/LGPL-3.0";
 
-//---------`(sp.)rfft`----------
-// Real FFT of an `N`-sample frame: `N` real inputs, oldest first as
-// `il.serialize_in` gives them, and `N+2` outputs, `Re X[k], Im X[k]` for
-// `k = 0 .. N/2`, with `X[k] = sum_n x[n] exp(-2 i pi k n / N)`, unscaled.
-// Bin `k` is the frequency `k * SR / N`. The imaginary parts of bin 0 (DC)
-// and of bin `N/2` (Nyquist) are 0.
+//======================================Real FFT============================================
+// The FFT of a real frame and its inverse, in the half-spectrum layout.
+//==========================================================================================
+
+//------------------------------------`(sp.)rfft`-------------------------------------
+// Real FFT of a frame of `N` samples, oldest first as `il.serialize_in` gives
+// them: `N` real inputs, `N+2` outputs `Re X[k], Im X[k]` for `k = 0 .. N/2`,
+// with `X[k] = sum_n x[n] exp(-2 i pi k n / N)`, unscaled. The imaginary parts
+// of bin 0 (DC) and of bin `N/2` (Nyquist) are 0.
 //
 // #### Usage
+//
 // ```
 // si.bus(N) : rfft(N) : si.bus(N+2)
+// ```
+//
+// Where:
+//
+// * `N`: the frame size, a power of two, at least 2, a constant numerical
+//   expression
+//
+// #### Example
+//
+// ```
 // _ : il.interleave(N, rfft(N) : effect : irfft(N)) : _
 // ```
 //
-// Where `N` is a power of two, at least 2, known at compile time.
-//------------------------------------------------------------------------------
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// rfft_test = par(i, 8, sin(i)) : sp.rfft(8);
+// ```
+//------------------------------------------------------------------------------------------
+declare rfft author "faust-rs";
+declare rfft license "MIT";
+
 rfft(N) = par(i, N, (_, 0)) : an.fft(N) : an.c_select_pos_freqs(N);
 
-//---------`(sp.)irfft`----------
+//-----------------------------------`(sp.)irfft`-------------------------------------
 // Inverse of `rfft`: `N+2` inputs in its layout, `N` real outputs, scaled by
 // `1/N` so that `rfft(N) : irfft(N)` is the identity. Bin `m > N/2` of the
 // full spectrum is rebuilt as the conjugate of bin `N-m`, so the output is
@@ -52,12 +105,25 @@ rfft(N) = par(i, N, (_, 0)) : an.fft(N) : an.c_select_pos_freqs(N);
 // Nyquist are ignored.
 //
 // #### Usage
+//
 // ```
 // si.bus(N+2) : irfft(N) : si.bus(N)
 // ```
 //
-// Where `N` is a power of two, at least 2, known at compile time.
-//------------------------------------------------------------------------------
+// Where:
+//
+// * `N`: the frame size, a power of two, at least 2, a constant numerical
+//   expression
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// irfft_test = par(i, 10, i) : sp.irfft(8);
+// ```
+//------------------------------------------------------------------------------------------
+declare irfft author "faust-rs";
+declare irfft license "MIT";
+
 irfft(N) = full : an.ifft(N) : par(i, N, (_, !))
 with {
     // Full bin m reads half bin min(m, N-m), its imaginary part negated
@@ -67,136 +133,325 @@ with {
          : par(m, N, (_, *(1 - 2 * (m > N / 2))));
 };
 
-//=============================[ Polar conversions ]============================
-// The polar form suits effects on the level of a bin (gates, smoothing of
-// the magnitude over frames) and on its phase (phase set or randomized,
-// phase advanced from frame to frame). The cartesian form suits linear
-// filtering (a complex product) and sums of spectra.
+//=====================================Polar Form===========================================
+// Conversions between the cartesian `(re, im)` and polar `(mag, phase)` forms
+// of a bin, for one bin and for a half spectrum.
+//==========================================================================================
 
-//---------`(sp.)polar`----------
-// One bin from cartesian to polar: `(re, im)` to `(mag, phase)`, the phase in
-// `(-pi, pi]` (`atan2`; 0 for a zero bin).
+//------------------------------------`(sp.)polar`------------------------------------
+// One bin from cartesian to polar: `(re, im)` to `(mag, phase)` with
+// `mag = sqrt(re^2 + im^2)` and `phase = atan2(im, re)` in `(-pi, pi]`
+// (0 for a zero bin).
 //
 // #### Usage
+//
 // ```
-// re, im : polar : mag, phase
+// polar(re, im) : _,_
 // ```
-//------------------------------------------------------------------------------
+//
+// Where:
+//
+// * `re`: the real part of the bin
+// * `im`: the imaginary part of the bin
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// polar_test = sp.polar(1, 1);
+// polar_modulated_test = sp.polar(cos(t), sin(t)) with { t = (+(0.01) ~ _); };
+// ```
+//------------------------------------------------------------------------------------------
+declare polar author "faust-rs";
+declare polar license "MIT";
+
 polar(re, im) = sqrt(re * re + im * im), atan2(im, re);
 
-//---------`(sp.)cart`----------
-// One bin from polar to cartesian: `(mag, phase)` to `(re, im)`. The phase
-// may be any real number.
+//-------------------------------------`(sp.)cart`------------------------------------
+// One bin from polar to cartesian: `(mag, phase)` to
+// `(mag*cos(phase), mag*sin(phase))`. The phase may be any real number.
 //
 // #### Usage
+//
 // ```
-// mag, phase : cart : re, im
+// cart(mag, ph) : _,_
 // ```
-//------------------------------------------------------------------------------
+//
+// Where:
+//
+// * `mag`: the magnitude of the bin
+// * `ph`: the phase of the bin, in radians
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// cart_test = sp.cart(1, 0.5);
+// cart_modulated_test = sp.cart(1, (+(0.01) ~ _));
+// ```
+//------------------------------------------------------------------------------------------
+declare cart author "faust-rs";
+declare cart license "MIT";
+
 cart(mag, ph) = mag * cos(ph), mag * sin(ph);
 
-//---------`(sp.)topolar`----------
-// The `N/2+1` bins of a half spectrum from cartesian to polar (`N+2` signals
-// each side).
+//-----------------------------------`(sp.)topolar`-----------------------------------
+// The `N/2+1` bins of a half spectrum from cartesian to polar.
 //
 // #### Usage
+//
 // ```
-// rfft(N) : topolar(N) : si.bus(N+2)
+// si.bus(N+2) : topolar(N) : si.bus(N+2)
 // ```
-//------------------------------------------------------------------------------
+//
+// Where:
+//
+// * `N`: the frame size, an even constant numerical expression
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// topolar_test = par(i, 10, i) : sp.topolar(8);
+// ```
+//------------------------------------------------------------------------------------------
+declare topolar author "faust-rs";
+declare topolar license "MIT";
+
 topolar(N) = par(k, N / 2 + 1, polar);
 
-//---------`(sp.)tocart`----------
+//-----------------------------------`(sp.)tocart`------------------------------------
 // The `N/2+1` bins of a half spectrum from polar to cartesian.
 //
 // #### Usage
+//
 // ```
-// si.bus(N+2) : tocart(N) : irfft(N)
+// si.bus(N+2) : tocart(N) : si.bus(N+2)
 // ```
-//------------------------------------------------------------------------------
+//
+// Where:
+//
+// * `N`: the frame size, an even constant numerical expression
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// tocart_test = par(i, 10, i) : sp.tocart(8);
+// ```
+//------------------------------------------------------------------------------------------
+declare tocart author "faust-rs";
+declare tocart license "MIT";
+
 tocart(N) = par(k, N / 2 + 1, cart);
 
-//---------`(sp.)polarfx`----------
+//-----------------------------------`(sp.)polarfx`-----------------------------------
 // Applies a per-bin effect written in polar form to a cartesian half
 // spectrum: bin `k` goes through `polar : f(k) : cart`. `f(k)` takes and
-// returns `(mag, phase)`; it may hold state across frames (`x'` is the
-// previous frame inside an `ondemand` block, `~` recurses once per frame).
+// returns `(mag, phase)`. Inside an `ondemand` block (as in `stft`), `f` may
+// hold state across frames: `x'` is the value of the previous frame and `~`
+// recurses once per frame.
 //
 // #### Usage
+//
 // ```
-// rfft(N) : polarfx(N, f) : irfft(N)
+// si.bus(N+2) : polarfx(N, f) : si.bus(N+2)
 // ```
 //
-// Where `f(k)` is a 2-input, 2-output function of the bin index `k`.
-//------------------------------------------------------------------------------
+// Where:
+//
+// * `N`: the frame size, an even constant numerical expression
+// * `f`: a function of the bin index `k`, `0 .. N/2`, returning a circuit
+//   with 2 inputs `(mag, phase)` and 2 outputs
+//
+// #### Example
+//
+// ```
+// gate(k, mag, ph) = mag * (mag > 0.1), ph;
+// process = sp.stft(1024, sp.polarfx(1024, gate));
+// ```
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// polarfx_test = par(i, 10, i) : sp.polarfx(8, \(k, m, p).(m * 0.5, p));
+// ```
+//------------------------------------------------------------------------------------------
+declare polarfx author "faust-rs";
+declare polarfx license "MIT";
+
 polarfx(N, f) = par(k, N / 2 + 1, polar : f(k) : cart);
 
-//---------`(sp.)princarg`----------
-// Principal argument: the phase `p` wrapped to `[-pi, pi)`.
+//----------------------------------`(sp.)princarg`-----------------------------------
+// Principal argument: the phase `p` wrapped to `[-pi, pi)`,
+// `p - 2*pi*floor(p/(2*pi) + 1/2)`.
 //
 // #### Usage
+//
 // ```
-// _ : princarg : _
+// princarg(p) : _
 // ```
-//------------------------------------------------------------------------------
+//
+// Where:
+//
+// * `p`: a phase in radians, any real number
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// princarg_test = sp.princarg(7.0);
+// princarg_modulated_test = sp.princarg((+(0.1) ~ _));
+// ```
+//------------------------------------------------------------------------------------------
+declare princarg author "faust-rs";
+declare princarg license "MIT";
+
 princarg(p) = p - 2.0 * PI * floor(p / (2.0 * PI) + 0.5)
 with { PI = 3.14159265358979323846; };
 
-//===================================[ STFT ]===================================
+//=========================================STFT=============================================
 // Overlap-add with a periodic Hann window at analysis and at synthesis, hop
 // `N/4`: the squared windows add up to 3/2 at every sample, so the output is
-// scaled by 2/3. Windowing the synthesis is needed as soon as the phase is
-// changed: the frame no longer fades out by itself. The identity effect gives
-// the input delayed by `N-1` samples once the first frames are full.
+// scaled by 2/3. Windowing the synthesis is needed as soon as an effect
+// changes the phase: the frame no longer fades out by itself. With an
+// identity effect, the output is the input delayed by `N-1` samples once the
+// first frames are full.
+//==========================================================================================
 
-//---------`(sp.)stft_hop`----------
+//-----------------------------------`(sp.)stft_hop`----------------------------------
 // The hop of `stft` and `stft2`: `N/4` samples.
-//------------------------------------------------------------------------------
-stft_hop(N) = N / 4;
-
-//---------`(sp.)bin_advance`----------
-// The phase advance over one hop of a sinusoid centred on bin `k`:
-// `2 pi k stft_hop(N) / N`. A phase vocoder measures the true advance as
-// `bin_advance(N, k) + princarg(phase - phase' - bin_advance(N, k))`.
-//------------------------------------------------------------------------------
-bin_advance(N, k) = 2.0 * 3.14159265358979323846 * k * stft_hop(N) / N;
-
-//---------`(sp.)hann`----------
-// The periodic Hann window applied to an `N`-sample frame (`N` in, `N` out).
-//------------------------------------------------------------------------------
-hann(N) = par(n, N, *(0.5 - 0.5 * cos(2.0 * 3.14159265358979323846 * n / N)));
-
-//---------`(sp.)stft`----------
-// Runs a spectral effect `FX` (`N+2` in, `N+2` out, cartesian half spectrum)
-// once per hop of `N/4` samples on one stream: Hann, `rfft`, `FX`, `irfft`,
-// Hann, overlap-add. Latency `N-1` samples.
 //
 // #### Usage
+//
 // ```
-// _ : stft(N, FX) : _
-// _ : stft(N, polarfx(N, f)) : _
+// stft_hop(N) : _
 // ```
 //
-// Where `N` is a power of two, at least 4, known at compile time.
-//------------------------------------------------------------------------------
+// Where:
+//
+// * `N`: the frame size, a multiple of 4, a constant numerical expression
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// stft_hop_test = sp.stft_hop(1024);
+// ```
+//------------------------------------------------------------------------------------------
+declare stft_hop author "faust-rs";
+declare stft_hop license "MIT";
+
+stft_hop(N) = N / 4;
+
+//---------------------------------`(sp.)bin_advance`---------------------------------
+// The phase advance over one hop of `stft` of a sinusoid centred on bin `k`:
+// `2*pi*k*stft_hop(N)/N`. A phase vocoder measures the true advance of bin
+// `k` as `bin_advance(N, k) + princarg(phase - phase' - bin_advance(N, k))`.
+//
+// #### Usage
+//
+// ```
+// bin_advance(N, k) : _
+// ```
+//
+// Where:
+//
+// * `N`: the frame size, a multiple of 4, a constant numerical expression
+// * `k`: the bin index, `0 .. N/2`
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// bin_advance_test = sp.bin_advance(1024, 3);
+// ```
+//------------------------------------------------------------------------------------------
+declare bin_advance author "faust-rs";
+declare bin_advance license "MIT";
+
+bin_advance(N, k) = 2.0 * 3.14159265358979323846 * k * stft_hop(N) / N;
+
+//-------------------------------------`(sp.)hann`------------------------------------
+// The periodic Hann window applied to a frame of `N` samples: input `n` is
+// multiplied by `0.5 - 0.5*cos(2*pi*n/N)`.
+//
+// #### Usage
+//
+// ```
+// si.bus(N) : hann(N) : si.bus(N)
+// ```
+//
+// Where:
+//
+// * `N`: the frame size, a constant numerical expression, at least 1
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// hann_test = par(i, 8, 1) : sp.hann(8);
+// ```
+//------------------------------------------------------------------------------------------
+declare hann author "faust-rs";
+declare hann license "MIT";
+
+hann(N) = par(n, N, *(0.5 - 0.5 * cos(2.0 * 3.14159265358979323846 * n / N)));
+
+//-------------------------------------`(sp.)stft`------------------------------------
+// Runs a spectral effect `FX` on one stream, once per hop of `N/4` samples:
+// Hann window, `rfft`, `FX`, `irfft`, Hann window, overlap-add, scaled by
+// 2/3. Latency `N-1` samples.
+//
+// #### Usage
+//
+// ```
+// _ : stft(N, FX) : _
+// ```
+//
+// Where:
+//
+// * `N`: the frame size, a power of two, at least 4, a constant numerical
+//   expression
+// * `FX`: the spectral effect, `N+2` inputs and `N+2` outputs in the
+//   cartesian half-spectrum layout (`polarfx(N, f)` for an effect in polar
+//   form)
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// stft_test = (+(0.05) ~ _) : sin : sp.stft(16, sp.polarfx(16, \(k, m, p).(m, 0)));
+// ```
+//------------------------------------------------------------------------------------------
+declare stft author "faust-rs";
+declare stft license "MIT";
+
 stft(N, FX) = il.interleave_hop(N, stft_hop(N), frame)
 with {
     frame = hann(N) : rfft(N) : FX : irfft(N) : hann(N) : par(n, N, *(2.0 / 3.0));
 };
 
-//---------`(sp.)stft2`----------
-// As `stft`, with two input streams `a` and `b` framed together. `FX` takes
+//-------------------------------------`(sp.)stft2`-----------------------------------
+// As `stft`, with two input streams `a` and `b` framed together. `FX` gets
 // the bins of both side by side, `(re_a, im_a, re_b, im_b)` for each bin
-// `k = 0 .. N/2` (`2N+4` inputs), and returns one half spectrum (`N+2`
-// outputs): cross-synthesis, spectral mixing, masking one signal by another.
+// `k = 0 .. N/2`, and returns one half spectrum: cross-synthesis, masking
+// one signal by another, spectral mixing.
 //
 // #### Usage
+//
 // ```
-// a, b : stft2(N, FX) : _
+// _,_ : stft2(N, FX) : _
 // ```
 //
-// Where `N` is a power of two, at least 4, known at compile time.
-//------------------------------------------------------------------------------
+// Where:
+//
+// * `N`: the frame size, a power of two, at least 4, a constant numerical
+//   expression
+// * `FX`: the spectral effect, `2N+4` inputs (the bins of `a` and `b` side by
+//   side) and `N+2` outputs
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// stft2_test = a, b : sp.stft2(16, par(k, 9, \(ra, ia, rb, ib).(ra, ib)))
+// with { a = (+(0.05) ~ _) : sin; b = (+(0.11) ~ _) : sin; };
+// ```
+//------------------------------------------------------------------------------------------
+declare stft2 author "faust-rs";
+declare stft2 license "MIT";
+
 stft2(N, FX) = (il.serialize_in(N), il.serialize_in(N)) : od
              : il.serialize_out(N, il.frame_clock_hop(N, stft_hop(N)))
 with {

@@ -24,6 +24,12 @@ and are versioned with this repository:
   (`stft`, `stft2`). `rfft`/`irfft` (hence `stft`) import `analyzers.lib`;
   `tests/corpus/spectral_*.dsp` and `crates/compiler/tests/spectral_lib.rs`
   exercise it.
+  Both libraries follow the faustlibraries documentation conventions
+  (<https://faustlibraries.grame.fr/contributing/>): a `#### Usage`, a
+  `Where:` bullet per parameter and a `functionName_test` per function, and
+  `author`/`license` declarations. `crates/compiler/tests/library_docs.rs`
+  enforces them, and checks that `tests/corpus/{interleave,spectral}_all_functions.dsp`
+  mirror the Test entries, which the tests compile and run.
   [`../docs/interleave-fft-guide-en.md`](../docs/interleave-fft-guide-en.md)
   ([`fr`](../docs/interleave-fft-guide-fr.md)) explains both libraries;
 - `controls.lib` (prefix `ct`) works on the control inputs of a whole program

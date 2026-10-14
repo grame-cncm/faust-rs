@@ -1,97 +1,281 @@
+//################################ interleave.lib ##########################################
+// Frame-rate interleave library. Its official prefix is `il`.
+//
+// This library turns an operator `FX` on a frame of `N` samples into a
+// streaming operator that runs `FX` once per frame instead of once per
+// sample. It cuts the stream into frames (`serialize_in`), runs `FX` in an
+// `ondemand` block driven by a frame clock, and plays the processed frames
+// back one sample per tick, adding the frames that overlap (`serialize_out`).
+// The result is the input stream processed frame by frame, `N-1` samples
+// late. It is the harness of frame-based processing: the STFT and the
+// spectral effects of `spectral.lib`, block convolution, filter banks, frame
+// features.
+//
+// The library imports nothing. It is a `faust-rs` library: `ondemand` and the
+// `serializeout` primitive behind `serialize_out` are not known to the C++
+// Faust compiler, and it is not part of `stdfaust.lib`.
+//
+// The Interleave library is organized into 3 sections:
+//
+// * [Frame Clocks](#frame-clocks)
+// * [Serialization](#serialization)
+// * [Frame Processing](#frame-processing)
+//
+// It should be used using the `il` environment:
+//
+// ```
+// il = library("interleave.lib");
+// process = il.interleave(4, par(i, 4, *(0.5)));
+// ```
+//
+// Changes in 1.0.1: documentation and tests in the faustlibraries format,
+// parameters fixed at compile time in capitals (`HOP`); no change of
+// behavior.
+//
+// #### References
+//
+// * Guide: `docs/interleave-fft-guide-en.md`
+// * Semantics: `porting/interleave-spectral-primitive-2026-07-07-en.md`
+// * `serializeout`: `porting/serializein-serializeout-spec-2026-10-13-en.md`
+//##########################################################################################
+
 declare name "Faust Frame-Rate Interleave Library";
-declare version "1.0.0";
+declare version "1.0.1";
 declare author "faust-rs";
 declare license "MIT/LGPL-3.0";
 
-//========================[ Frame-Rate Interleave Library ]=====================
-// `interleave.lib` turns any *spatial* (per-frame, stateless-or-locally-
-// clocked) operator `FX` into a *frame-rate* streaming operator: one
-// application of `FX` per hop of `N` samples instead of one per sample. It is
-// the clocking harness that makes STFT / phase-vocoder / differentiable
-// spectral loss expressible in pure Faust, on top of the `ondemand` block.
-//
-// Its official prefix is `il`.
-//
-// Semantics and the locking N=2 unrolled table:
-//   porting/interleave-spectral-primitive-2026-07-07-en.md
-// The definitions here are mirrored (hermetically) by the `INTERLEAVE_PRELUDE`
-// in crates/compiler/tests/ondemand_pipeline.rs — keep the two in sync.
-//==============================================================================
+// The definitions are mirrored (hermetically) by the `INTERLEAVE_PRELUDE` of
+// crates/compiler/tests/ondemand_pipeline.rs: keep the two in sync.
 
-//---------`(il.)frame_clock`----------
-// Boolean periodic clock of period `N` and phase `N-1`: fires (outputs 1) at
-// instants `t = N-1, 2N-1, 3N-1, …` — exactly when a fresh window of `N`
-// samples has just been filled. Zero otherwise.
+//====================================Frame Clocks==========================================
+// Boolean clocks that fire (output 1) at the ticks where a frame is processed,
+// and output 0 otherwise. They drive the `ondemand` block and `serialize_out`.
+//==========================================================================================
+
+//-------------------------------`(il.)frame_clock`-----------------------------------
+// Periodic clock of period `N` and phase `N-1`: fires at the ticks
+// `t = N-1, 2N-1, 3N-1, ...`, each time a fresh frame of `N` samples has been
+// filled.
 //
 // #### Usage
+//
 // ```
 // frame_clock(N) : _
 // ```
-//------------------------------------------------------------------------------
+//
+// Where:
+//
+// * `N`: the frame size, a constant numerical expression, at least 1
+//
+// #### Test
+// ```
+// il = library("interleave.lib");
+// frame_clock_test = il.frame_clock(4);
+// ```
+//------------------------------------------------------------------------------------------
+declare frame_clock author "faust-rs";
+declare frame_clock license "MIT";
+
 frame_clock(N) = ((+(1) : %(N)) ~ _) == 0;
 
-//---------`(il.)frame_clock_hop`----------
-// Overlapping variant: fires every `hop` samples (period `hop`, phase
-// `hop-1`). With `hop < N` the windows exposed by `serialize_in(N)` overlap
-// and `serialize_out` performs overlap-add. The COLA condition on the
-// analysis window is the caller's responsibility.
-//------------------------------------------------------------------------------
-frame_clock_hop(N, hop) = ((+(1) : %(hop)) ~ _) == 0;
-
-//---------`(il.)serialize_in`----------
-// Splits one stream into the `N` contiguous taps of the current window: at a
-// fire tick `t = kN-1`, line `i` carries `x((k-1)N + i)`. Operates at the full
-// (outer) rate, before the `ondemand` block.
+//-----------------------------`(il.)frame_clock_hop`---------------------------------
+// Periodic clock of period `HOP` and phase `HOP-1`: fires at the ticks
+// `t = HOP-1, 2HOP-1, ...`. With `HOP < N`, the frames of `N` samples that
+// `serialize_in(N)` exposes at these ticks overlap by `N-HOP` samples.
 //
 // #### Usage
+//
+// ```
+// frame_clock_hop(N, HOP) : _
+// ```
+//
+// Where:
+//
+// * `N`: the frame size, a constant numerical expression; it does not change
+//   the clock and keeps the parameters in the order of `interleave_hop`
+// * `HOP`: the distance between two frames in samples, a constant numerical
+//   expression, at least 1
+//
+// #### Test
+// ```
+// il = library("interleave.lib");
+// frame_clock_hop_test = il.frame_clock_hop(8, 2);
+// ```
+//------------------------------------------------------------------------------------------
+declare frame_clock_hop author "faust-rs";
+declare frame_clock_hop license "MIT";
+
+frame_clock_hop(N, HOP) = ((+(1) : %(HOP)) ~ _) == 0;
+
+//===================================Serialization==========================================
+// From a stream to frames and back. `serialize_in` exposes the last `N`
+// samples on `N` signals; `serialize_out` lays the `N` values of each frame
+// on the next `N` ticks and adds the frames that overlap.
+//==========================================================================================
+
+//-------------------------------`(il.)serialize_in`----------------------------------
+// Splits one stream into the `N` samples of the current frame, oldest first:
+// output `i` is the input delayed by `N-1-i` samples. At a tick of
+// `frame_clock(N)`, `t = kN-1`, output `i` carries `x((k-1)N + i)`. It runs at
+// the rate of the stream, before the `ondemand` block, which reads its outputs
+// at the frame ticks only.
+//
+// #### Usage
+//
 // ```
 // _ : serialize_in(N) : si.bus(N)
 // ```
-//------------------------------------------------------------------------------
+//
+// Where:
+//
+// * `N`: the frame size, a constant numerical expression, at least 1
+//
+// #### Test
+// ```
+// il = library("interleave.lib");
+// serialize_in_test = (+(1) ~ _) : il.serialize_in(4);
+// ```
+//------------------------------------------------------------------------------------------
+declare serialize_in author "faust-rs";
+declare serialize_in license "MIT";
+
 serialize_in(N) = _ <: par(i, N, @(N-1-i));
 
-//---------`(il.)up0`----------
-// Zero-stuff upsampling (`↑₀`, option A): passes `y` through on fire ticks
-// (`H != 0`) and emits 0 otherwise. This is the temporal demultiplex that
-// `serialize_out` delays and sums.
-//------------------------------------------------------------------------------
-up0(H, y) = y * (H != 0);
-
-//---------`(il.)serialize_out`----------
-// Reconstructs one temporal stream from the `N` held frame lanes: line `j` is
-// zero-stuffed by the clock, delayed by `@(j)`, and all lanes are summed
-// (overlap-add). `H` must be the same clock that drove the block.
-//
-// Computed by the `serializeout` primitive: a ring the lanes are added into
-// at each fire, read and cleared one sample per tick, so the cost is O(1) per
-// sample plus O(N) per fire instead of O(N) per sample. It is equal to
-// `par(j, N, up0(H) : @(j)) :> _` up to the order of the additions
-// (`porting/serializein-serializeout-spec-2026-10-13-en.md`).
-//------------------------------------------------------------------------------
-serialize_out(N, H) = (H, par(j, N, _)) : serializeout(N);
-
-//---------`(il.)interleave`----------
-// Runs the frame operator `FX` (an `N`-in `N`-out spatial circuit) once per
-// hop of `N` samples. `interleave(N, si.bus(N))` is the identity up to a
-// constant latency of `N-1` samples (for `N=2`, exactly `mem`).
+//-----------------------------------`(il.)up0`---------------------------------------
+// Zero-stuffing: passes `y` on the ticks where `clk` is not 0 and outputs 0
+// otherwise. It is the step before the delays of the reference definition of
+// `serialize_out`, `par(j, N, up0(clk) : @(j)) :> _`.
 //
 // #### Usage
+//
 // ```
-// _ : interleave(N, FX) : _        // FX : N -> N, applied per frame
+// up0(clk, y) : _
 // ```
-//------------------------------------------------------------------------------
+//
+// Where:
+//
+// * `clk`: the clock, a signal; `y` passes when it is not 0
+// * `y`: the signal to zero-stuff
+//
+// #### Test
+// ```
+// il = library("interleave.lib");
+// up0_test = il.up0(il.frame_clock(4), (+(1) ~ _));
+// ```
+//------------------------------------------------------------------------------------------
+declare up0 author "faust-rs";
+declare up0 license "MIT";
+
+up0(clk, y) = y * (clk != 0);
+
+//------------------------------`(il.)serialize_out`----------------------------------
+// Rebuilds one stream from the `N` values of each frame: at a tick where `clk`
+// fires, value `j` is laid out on the output `j` ticks later, value 0 at the
+// fire tick itself, and the frames that overlap are added (overlap-add):
+// `out(t) = sum_j [clk(t-j) != 0] y_j(t-j)`. `clk` must be the clock that
+// drove the block producing the values.
+//
+// Computed by the `serializeout` primitive: a ring of `N` slots (rounded up to
+// a power of two) the values are added into at each fire, read and cleared
+// one sample per tick. The cost is O(1) per sample plus O(N) per fire, where
+// the reference definition `par(j, N, up0(clk) : @(j)) :> _` costs O(N) per
+// sample. The two are equal up to the order of the additions.
+//
+// #### Usage
+//
+// ```
+// si.bus(N) : serialize_out(N, clk) : _
+// ```
+//
+// Where:
+//
+// * `N`: the frame size, a constant numerical expression, at least 1
+// * `clk`: the frame clock, a signal; a frame is laid out where it is not 0
+//
+// #### Test
+// ```
+// il = library("interleave.lib");
+// serialize_out_test = (+(1) ~ _) : il.serialize_in(4) : il.serialize_out(4, il.frame_clock(4));
+// ```
+//
+// #### References
+//
+// * `porting/serializein-serializeout-spec-2026-10-13-en.md`
+//------------------------------------------------------------------------------------------
+declare serialize_out author "faust-rs";
+declare serialize_out license "MIT";
+
+serialize_out(N, clk) = (clk, par(j, N, _)) : serializeout(N);
+
+//=================================Frame Processing=========================================
+// A frame operator `FX` (`N` inputs, `N` outputs, the samples of a frame oldest
+// first) run once per frame on a stream. Inside `FX`, `x'` is the value of the
+// previous frame and `~` recurses once per frame. The latency is `N-1`
+// samples.
+//==========================================================================================
+
+//--------------------------------`(il.)interleave`-----------------------------------
+// Runs the frame operator `FX` once every `N` samples, on frames that follow
+// each other without overlapping. `interleave(N, si.bus(N))` is the input
+// delayed by `N-1` samples (for `N=2`, exactly `mem`).
+//
+// #### Usage
+//
+// ```
+// _ : interleave(N, FX) : _
+// ```
+//
+// Where:
+//
+// * `N`: the frame size, a constant numerical expression, at least 1
+// * `FX`: the frame operator, `N` inputs and `N` outputs
+//
+// #### Test
+// ```
+// il = library("interleave.lib");
+// interleave_test = (+(1) ~ _) : il.interleave(4, par(i, 4, *(i + 1)));
+// ```
+//------------------------------------------------------------------------------------------
+declare interleave author "faust-rs";
+declare interleave license "MIT";
+
 interleave(N, FX) = serialize_in(N) : od : serialize_out(N, frame_clock(N))
 with {
     od = (frame_clock(N), par(i, N, _)) : ondemand(FX);
 };
 
-//---------`(il.)interleave_hop`----------
-// Overlapping (overlap-add) variant: hop `hop < N`. The window width stays
-// `N`; consecutive frames overlap by `N - hop` samples and are summed on
-// output. Provide a COLA analysis window inside `FX` (or around this call).
-//------------------------------------------------------------------------------
-interleave_hop(N, hop, FX) =
-    serialize_in(N) : od : serialize_out(N, frame_clock_hop(N, hop))
+//------------------------------`(il.)interleave_hop`---------------------------------
+// Runs the frame operator `FX` once every `HOP` samples, on frames of `N`
+// samples that overlap by `N-HOP` samples; the overlapping output frames are
+// added. To get the input back with an identity `FX`, the frames must be
+// weighted by a window whose copies shifted by `HOP` add up to 1 (the COLA
+// condition): a periodic Hann window with `HOP = N/2`, for instance. The
+// window goes inside `FX`; `spectral.lib` provides `stft`, which does it.
+//
+// #### Usage
+//
+// ```
+// _ : interleave_hop(N, HOP, FX) : _
+// ```
+//
+// Where:
+//
+// * `N`: the frame size, a constant numerical expression, at least 1
+// * `HOP`: the distance between two frames in samples, a constant numerical
+//   expression, from 1 to `N`
+// * `FX`: the frame operator, `N` inputs and `N` outputs
+//
+// #### Test
+// ```
+// il = library("interleave.lib");
+// interleave_hop_test = (+(1) ~ _) : il.interleave_hop(8, 4, par(i, 8, *(0.5)));
+// ```
+//------------------------------------------------------------------------------------------
+declare interleave_hop author "faust-rs";
+declare interleave_hop license "MIT";
+
+interleave_hop(N, HOP, FX) =
+    serialize_in(N) : od : serialize_out(N, frame_clock_hop(N, HOP))
 with {
-    od = (frame_clock_hop(N, hop), par(i, N, _)) : ondemand(FX);
+    od = (frame_clock_hop(N, HOP), par(i, N, _)) : ondemand(FX);
 };
