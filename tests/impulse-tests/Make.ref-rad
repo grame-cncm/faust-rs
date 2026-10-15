@@ -29,6 +29,13 @@
 #
 # Run from this directory:  make -f Make.ref-rad reference
 #
+# The spectral lane reuses this file unchanged for `dsp-spectral/`
+# (`make spectral-reference`, i.e. `dspdir=dsp-spectral
+# refdir=reference-spectral`): those programs use `ondemand` and
+# `serializeout`, which C++ Faust does not know either. The soundness argument
+# is the same, with the interpreter's frame semantics checked independently
+# in `crates/compiler/tests/{ondemand_pipeline,serializeout,spectral_lib}.rs`.
+#
 
 # Set before the include: `common.mk` defaults these with `?=` and computes
 # `dspfiles` from `dspdir` immediately, so a later assignment would be ignored

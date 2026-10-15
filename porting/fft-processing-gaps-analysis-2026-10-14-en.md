@@ -157,7 +157,11 @@ FFT round trip in `interleave`, against 4.0 for the C FFT; the six
 `spectral_*_1024` examples compile in 9 to 23 s.
 
 **Impact.** About half of the arithmetic, and of the compile time, is spent on
-zeros and on bins that are thrown away. How much the compiler already folds
+zeros and on bins that are thrown away. The faustlibraries revision matters
+too (measured 2026-10-15, 2.7): the CI-pinned `ecf2fdc2` builds
+`an.c_bit_reverse_shuffle` from `<:` and `ba.cselector`, quadratic in N,
+where recent revisions use a `route`; at N = 256 the front-end cost of
+`spectral_freeze_256.dsp` is about 20 % higher with the older one. How much the compiler already folds
 (multiplications by the zero imaginary inputs) is not measured.
 
 **Option.** The standard real-FFT algorithm: pack the frame as N/2 complex
@@ -253,6 +257,40 @@ whose centroid matches numpy within 1e-6 on a known signal.
 - The library tests run at N = 32 over a direct-DFT stand-in for
   `analyzers.lib` (tests may not depend on an installed Faust). The real
   `an.fft` path was checked by hand with `faustprobe` only.
+
+**Status (2026-10-15): done**, with one estimate to replace.
+
+- `compile-budget-check`: a `spectral_freeze` case in both baskets and in
+  `REQUIRED_*_CASES`, on `tests/impulse-tests/dsp-spectral/spectral_freeze_256.dsp`
+  (STFT, polar phase-vocoder freeze, N = 256, over `an.fft`). Its units are
+  an **estimate**: the gate cannot normalize on the author's Mac
+  (calibration under its floor), so the case was measured there with the
+  CI-pinned faustlibraries `ecf2fdc2` in a scratch copy with the floor
+  lowered (front end 463, codegen 445, median of three) and divided by the
+  median local/CI ratio of the comparable recorded cases (0.61, range
+  0.56–0.65): 759 front-end units, 730 codegen units in both modes (vector
+  falls back to scalar). A check run on the scratch copy passes (442 units,
+  ceiling 1063). Replace them with the CI-observed values of the first run.
+- Measuring with the pinned libraries mattered: that revision builds
+  `an.c_bit_reverse_shuffle` with `<:` and `ba.cselector`, quadratic in N,
+  where the installed one uses a `route`. With the newer version the same
+  case measures about 380 local units instead of 463 (see 2.4).
+- impulse-tests: a spectral lane, `dsp-spectral/` with nine programs (the
+  six `spectral_*` effects at N = 256, the `stft` identity, the `rfft`
+  round trip, the phase-vocoder shift at N = 16), each generating its own
+  test signal (two sines, on and between bins, noise, plus the impulse).
+  The reference comes from the faust-rs interpreter (`Make.ref-rad`, reused
+  with `dspdir=dsp-spectral`); `make all-spectral` compares cpp, c, rust,
+  julia, wasm, assemblyscript and cranelift, plus cranelift at
+  `--opt-level 0` and `3` against the opt-level-0 interpreter reference (the
+  `AGENTS.md` optimization parity). All nine programs match on all nine
+  lanes at the default 2e-6; a reference sample moved by 0.001 fails the
+  lane. The references are generated and gitignored, like `reference-rad/`.
+- The real `an.fft` path: covered at compile time in CI by the budget case
+  (pinned libraries), and at run time by the spectral lane and by
+  `faustprobe`, both local, with the real libraries. The cargo tests keep
+  the direct-DFT stand-in, which the rule on installed Faust requires; a
+  radix-2 stand-in would add little over the lane.
 
 **Deliverables and pass criteria.** A codegen and a front-end case in the
 compile-budget baskets (a `spectral_*` program at N = 256 or 1024, chosen for a

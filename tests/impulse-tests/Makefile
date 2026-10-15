@@ -209,6 +209,71 @@ rad-cranelift:
 # would compare the reference against itself and prove nothing.
 all-rad: rad-cpp rad-c rad-rust rad-julia rad-wasm rad-assemblyscript rad-cranelift
 
+# ── Spectral lane ────────────────────────────────────────────────────────────
+#
+# The frame-based FFT programs of `dsp-spectral/` (`spectral.lib` over
+# `interleave.lib`: `ondemand` and the `serializeout` primitive) have no C++
+# oracle either: C++ Faust knows neither primitive. Same arrangement as the
+# RAD lane: the faust-rs interpreter produces the reference
+# (`Make.ref-rad`, which is not RAD-specific beyond its comments), every
+# other backend is compared with it. The interpreter's `ondemand` and
+# `serializeout` semantics are checked independently in
+# `crates/compiler/tests/{ondemand_pipeline,serializeout,spectral_lib}.rs`
+# (against the library definition, against direct DFTs, and on measured
+# spectra), so this lane establishes backend agreement, not correctness.
+#
+# The programs import `spectral.lib` by a path relative to `dsp-spectral/`
+# and take `analyzers.lib` from the Faust libraries.
+#
+# `spectral-reference` must be built first.
+
+SPECTRAL_DIRS := dspdir=dsp-spectral refdir=reference-spectral
+
+.PHONY: spectral-reference spectral-interp spectral-cpp spectral-c spectral-rust \
+        spectral-julia spectral-wasm spectral-assemblyscript spectral-cranelift \
+        spectral-cranelift-o0 spectral-cranelift-o3 all-spectral
+
+spectral-reference:
+	$(MAKE) -f Make.ref-rad reference $(SPECTRAL_DIRS)
+
+spectral-interp:
+	$(MAKE) -f Make.interp all outdir=spectral-interp $(SPECTRAL_DIRS)
+
+spectral-cpp:
+	$(MAKE) -f Make.gcc all outdir=spectral-cpp lang=cpp $(SPECTRAL_DIRS) $(RAD_COMPARE_PREFIX)
+
+spectral-c:
+	$(MAKE) -f Make.gcc all outdir=spectral-c lang=c $(SPECTRAL_DIRS) $(RAD_COMPARE_PREFIX)
+
+spectral-rust:
+	$(MAKE) -f Make.rust all outdir=spectral-rust $(SPECTRAL_DIRS)
+
+spectral-julia:
+	$(MAKE) -f Make.julia all outdir=spectral-julia $(SPECTRAL_DIRS)
+
+spectral-wasm:
+	$(MAKE) -f Make.wasm all outdir=spectral-wasm $(SPECTRAL_DIRS)
+
+spectral-assemblyscript:
+	$(MAKE) -f Make.assemblyscript all outdir=spectral-assemblyscript $(SPECTRAL_DIRS)
+
+spectral-cranelift:
+	$(MAKE) -f Make.cranelift all outdir=spectral-cranelift $(SPECTRAL_DIRS)
+
+# Optimization parity (AGENTS.md): the reference is the interpreter at
+# opt_level 0; the JIT at its lowest and highest levels must match it.
+spectral-cranelift-o0:
+	$(MAKE) -f Make.cranelift all outdir=spectral-cranelift-o0 $(SPECTRAL_DIRS) COMPILER_OPTS="--opt-level 0"
+
+spectral-cranelift-o3:
+	$(MAKE) -f Make.cranelift all outdir=spectral-cranelift-o3 $(SPECTRAL_DIRS) COMPILER_OPTS="--opt-level 3"
+
+# Every backend except the interpreter, which would compare the reference
+# against itself, plus the JIT at both ends of its optimization range.
+all-spectral: spectral-cpp spectral-c spectral-rust spectral-julia spectral-wasm \
+              spectral-assemblyscript spectral-cranelift spectral-cranelift-o0 \
+              spectral-cranelift-o3
+
 interp:
 	$(MAKE) -f Make.interp all outdir=interp
 
@@ -653,6 +718,9 @@ help:
 	@echo "  rad-reference  : build the RAD lane reference (faust-rs interpreter)"
 	@echo "  rad-<backend>  : check RAD gradients against that reference"
 	@echo "  all-rad        : every backend that emits RAD code (needs rad-reference)"
+	@echo "  spectral-reference : build the spectral lane reference (faust-rs interpreter)"
+	@echo "  spectral-<backend> : check the dsp-spectral programs against that reference"
+	@echo "  all-spectral   : every backend but the interpreter (needs spectral-reference)"
 	@echo "  backend-matrix : all-ss + all-vec-ss (full configured corpus)"
 	@echo "  backend-matrix-smoke: backend-matrix on BACKEND_MATRIX_SMOKE_DSPFILES"
 	@echo "  backend-matrix-full : clean matrix outputs, run full matrix, write audited report"

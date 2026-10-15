@@ -51,6 +51,14 @@
       "vector_max_ms": 90000,
       "scalar_units_milli": 72000,
       "vector_units_milli": 884000
+    },
+    {
+      "name": "spectral_freeze",
+      "path": "tests/impulse-tests/dsp-spectral/spectral_freeze_256.dsp",
+      "scalar_max_ms": 20000,
+      "vector_max_ms": 40000,
+      "scalar_units_milli": 730000,
+      "vector_units_milli": 730000
     }
   ],
   "frontend_cases": [
@@ -109,6 +117,12 @@
       "units_milli": 48000,
       "note": "Lowered 2026-10-18 to the largest value observed in CI runs 38148527657, 38317887585 and 38374565145 (the green runs before the 2026-10 front-end speedups, hence an upper bound). Previous baseline: 293.000 units.",
       "enabled": true
+    },
+    {
+      "name": "spectral_freeze",
+      "path": "tests/impulse-tests/dsp-spectral/spectral_freeze_256.dsp",
+      "units_milli": 759000,
+      "note": "Added 2026-10-15 (FFT gap 2.7): spectral.lib STFT with a polar phase-vocoder freeze at N = 256 over an.fft. Estimated, not CI-observed: the gate cannot normalize on the author's Mac (calibration under its floor), so the case was measured there with the CI-pinned faustlibraries ecf2fdc2 and min_calibration_ms lowered in a scratch copy (front end 463, codegen 445 scalar and vector, median of 3 runs), then divided by the median local/CI ratio of the comparable recorded cases (0.61, range 0.56-0.65; ja_smoothed_parameter and dx7_alg5 excluded, 0.01 and 0.13). The codegen entry was derived the same way (730 units both modes; vector equals scalar because serializeout falls back to the scalar path). Replace with the CI-observed values of the first run."
     }
   ]
 }

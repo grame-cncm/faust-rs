@@ -317,6 +317,10 @@ make bench         # compare C++ Faust and faust-rs performance with faustbench 
 make bench-self-test # validate benchmark ordering, statuses, and aggregate calculations
 make vec-bench     # compare scalar/vec0/vec1 C++ throughput under -ss 0..3 for checked vector DSPs
 make compile-bench # compare C++ Faust and faust-rs compile time
+make rad-reference # RAD lane reference (faust-rs interpreter: no C++ oracle)
+make all-rad       # dsp-rad/ on every backend but the interpreter
+make spectral-reference # spectral lane reference (faust-rs interpreter)
+make all-spectral  # dsp-spectral/ on every backend but the interpreter, JIT at -O0 and -O3
 make all           # cpp + c + interp + cranelift + wasm + assemblyscript + rust
 make -k -j8 cpp    # parallel, keep going past failures
 make help          # list targets and variables
@@ -384,6 +388,8 @@ absorb one.
 | `Make.cranelift` | faust-rs Cranelift JIT backend (scalar prefix, 64-bit, `-part`) |
 | `Make.wasm` | faust-rs WASM backend (scalar prefix, 64-bit, Node WebAssembly, `-part`) |
 | `Make.assemblyscript` | faust-rs AssemblyScript backend (scalar prefix, `asc` + Node WebAssembly, `-part`) |
+| `dsp-rad/` | `fad`/`rad` programs: no C++ oracle, reference from the faust-rs interpreter (`Make.ref-rad`) |
+| `dsp-spectral/` | frame-based FFT programs of `spectral.lib` (`ondemand`, `serializeout`): no C++ oracle, reference from the faust-rs interpreter (`Make.ref-rad` with `dspdir=dsp-spectral`); they import `spectral.lib` by a relative path, and `spectral_freeze_256.dsp` is also a `compile-budget-check` case |
 | `dsp-mem0/` | focused import-free memory-manager audit corpus (state/UI, delays, tables) |
 | `Make.mem0` | full-corpus and focused C/C++/Cranelift `-mem0` runtime/JSON gates |
 | `archs/faust_mem0*.h`, `archs/impulsemem0*.cpp` | audited custom-manager contracts and native drivers |
@@ -392,7 +398,7 @@ absorb one.
 | `tools/filesCompare.cpp` | the comparator |
 | `tools/impulsewasm.js` | Node WebAssembly scalar impulse runner |
 | `tools/impulseasc.js` | AssemblyScript/Node scalar impulse runner |
-| `reference/`, `ir/`, `build/` | generated, gitignored |
+| `reference/`, `reference-rad/`, `reference-spectral/`, `ir/`, `build/` | generated, gitignored |
 
 ## Status
 

@@ -166,7 +166,12 @@ pour un aller-retour FFT dans `interleave`, contre 4,0 pour la FFT C ; les six
 exemples `spectral_*_1024` compilent en 9 à 23 s.
 
 **Impact.** Environ la moitié des calculs, et du temps de compilation, porte
-sur des zéros et sur des bins qui sont jetés. La part que le compilateur
+sur des zéros et sur des bins qui sont jetés. La révision de faustlibraries
+compte aussi (mesuré le 2026-10-15, 2.7) : `ecf2fdc2`, figée en CI, construit
+`an.c_bit_reverse_shuffle` avec `<:` et `ba.cselector`, de taille quadratique
+en N, là où les révisions récentes utilisent un `route` ; à N = 256, le coût
+front-end de `spectral_freeze_256.dsp` est environ 20 % plus élevé avec
+l'ancienne. La part que le compilateur
 élimine déjà (multiplications par les entrées imaginaires nulles) n'est pas
 mesurée.
 
@@ -274,6 +279,46 @@ vérification COLA qui refuse à la compilation une paire non COLA ; un exemple
   place de `analyzers.lib` (les tests ne doivent pas dépendre d'un Faust
   installé). Le vrai chemin `an.fft` n'a été vérifié qu'à la main, avec
   `faustprobe`.
+
+**État (2026-10-15) : fait**, avec une estimation à remplacer.
+
+- `compile-budget-check` : un cas `spectral_freeze` dans les deux paniers et
+  dans `REQUIRED_*_CASES`, sur
+  `tests/impulse-tests/dsp-spectral/spectral_freeze_256.dsp` (STFT, gel par
+  vocodeur de phase en forme polaire, N = 256, sur `an.fft`). Ses unités sont
+  une **estimation** : la vérification ne peut pas normaliser sur le Mac de
+  l'auteur (calibration sous son plancher), donc le cas y a été mesuré avec
+  la version figée de faustlibraries utilisée en CI (`ecf2fdc2`), sur une
+  copie où le plancher est abaissé (front-end 463, génération de code 445,
+  médiane de trois mesures), puis divisé par le rapport local/CI médian des
+  cas comparables déjà enregistrés (0,61, de 0,56 à 0,65) : 759 unités
+  front-end, 730 unités de génération de code dans les deux modes (le mode
+  vectoriel retombe sur le scalaire). Une vérification sur la copie passe
+  (442 unités, plafond 1063). À remplacer par les valeurs observées au
+  premier passage en CI.
+- Mesurer avec la version figée importait : cette révision construit
+  `an.c_bit_reverse_shuffle` avec `<:` et `ba.cselector`, de taille
+  quadratique en N, là où la version installée utilise un `route`. Avec la
+  version récente, le même cas mesure environ 380 unités locales au lieu de
+  463 (voir 2.4).
+- impulse-tests : une lane spectrale, `dsp-spectral/` avec neuf programmes
+  (les six effets `spectral_*` à N = 256, l'identité `stft`, l'aller-retour
+  `rfft`, le décalage de fréquence à N = 16), chacun produisant son propre
+  signal de test (deux sinus, sur un bin et entre deux bins, du bruit, plus
+  l'impulsion). La référence vient de l'interpréteur faust-rs
+  (`Make.ref-rad`, réutilisé avec `dspdir=dsp-spectral`) ;
+  `make all-spectral` compare cpp, c, rust, julia, wasm, assemblyscript et
+  cranelift, plus cranelift en `--opt-level 0` et `3` contre la référence de
+  l'interpréteur en niveau 0 (la parité d'optimisation d'`AGENTS.md`). Les
+  neuf programmes concordent sur les neuf lanes à la tolérance par défaut de
+  2e-6 ; un échantillon de référence déplacé de 0,001 fait échouer la lane.
+  Les références sont générées et ignorées par git, comme `reference-rad/`.
+- Le vrai chemin `an.fft` : couvert à la compilation en CI par le cas de
+  budget (bibliothèques figées), et à l'exécution par la lane spectrale et
+  par `faustprobe`, tous deux en local, avec les vraies bibliothèques. Les
+  tests cargo gardent la DFT directe de substitution, qu'impose la règle sur
+  le Faust installé ; une substitution radix-2 n'apporterait guère plus que
+  la lane.
 
 **Livrables et critères.** Un cas de génération de code et un cas front-end
 dans les paniers de compile-budget (un programme `spectral_*` à N = 256 ou

@@ -3,6 +3,7 @@
 /build/
 /reference/
 /reference-rad/
+/reference-spectral/
 # Compiled comparator
 /tools/filesCompare
 /tools/filesCompare.exe

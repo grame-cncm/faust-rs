@@ -57,12 +57,13 @@ const STALE_BASELINE_PERCENT: u64 = 70;
 const CODEGEN_TIMER_NOISE_MS: u64 = 5;
 
 /// Basket entries that must never silently disappear from the codegen budget.
-const REQUIRED_CODEGEN_CASES: [&str; 5] = [
+const REQUIRED_CODEGEN_CASES: [&str; 6] = [
     "APF",
     "karplus",
     "cubic_distortion",
     "spectral_level",
     "reverb_designer",
+    "spectral_freeze",
 ];
 
 /// Basket entries that must never silently disappear from the front-end budget.
@@ -72,7 +73,10 @@ const REQUIRED_CODEGEN_CASES: [&str; 5] = [
 /// `ja_smoothed_parameter` is the separate propagation-sharing sentinel from
 /// `ja-smoothed-parameter-propagation-analysis-and-optimization-plan-2026-08-08-en.md`;
 /// it is required for the same reason: aggregate corpora hid its stage shape.
-const REQUIRED_FRONTEND_CASES: [&str; 7] = [
+/// `spectral_freeze` is the frame-based FFT sentinel (`spectral.lib` over
+/// `an.fft`, `ondemand`, `serializeout`): the only case whose cost grows with
+/// an FFT size, see `porting/fft-processing-gaps-analysis-2026-10-14-en.md` §2.7.
+const REQUIRED_FRONTEND_CASES: [&str; 8] = [
     "bells",
     "ja_smoothed_parameter",
     "parametric_eq",
@@ -80,6 +84,7 @@ const REQUIRED_FRONTEND_CASES: [&str; 7] = [
     "spectral_level",
     "vcf_wah_pedals",
     "virtual_analog_oscillators",
+    "spectral_freeze",
 ];
 
 #[derive(Debug, Deserialize, Serialize)]
