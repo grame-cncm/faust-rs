@@ -277,7 +277,11 @@ Le corpus contient des programmes complets utilisables comme points de départ :
   conservation de la magnitude ;
 - [ondemand_stft_pv_freqshift_016.dsp](../tests/corpus/ondemand_stft_pv_freqshift_016.dsp)
   conserve l'état de phase de chaque bin dans le domaine de trame pour réaliser
-  un décalage fréquentiel par vocodeur de phase ;
+  un décalage fréquentiel en bande latérale unique par vocodeur de phase, sur
+  le demi-spectre de `spectral.lib` (`sp.stft`, `sp.polarfx`) avec un
+  décalage inférieur à la largeur d'un bin (avant le 2026-10-15, elle
+  travaillait sur le spectre complet avec un décalage d'un bin entier et
+  produisait une modulation en anneau) ;
 - [ondemand_stft_denoiser_1024.dsp](../tests/corpus/ondemand_stft_denoiser_1024.dsp)
   est une porte spectrale de type Wiener de plus grande taille.
 

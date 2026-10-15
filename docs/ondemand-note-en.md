@@ -260,7 +260,10 @@ The corpus contains complete programs that can be used as starting points:
   robotization;
 - [ondemand_stft_pv_freqshift_016.dsp](../tests/corpus/ondemand_stft_pv_freqshift_016.dsp)
   keeps per-bin phase state inside the frame domain to implement a
-  phase-vocoder frequency shifter;
+  single-sideband phase-vocoder frequency shifter, on the half spectrum of
+  `spectral.lib` (`sp.stft`, `sp.polarfx`) with a shift below the bin
+  spacing (before 2026-10-15 it ran on the full spectrum with a whole-bin
+  shift and was a ring modulator);
 - [ondemand_stft_denoiser_1024.dsp](../tests/corpus/ondemand_stft_denoiser_1024.dsp)
   is a larger Wiener-style spectral gate.
 

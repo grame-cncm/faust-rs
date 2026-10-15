@@ -327,6 +327,14 @@ mesurée d'un bin miroir est l'opposée de celle de son partenaire modulo 2π, s
 bien que le spectre complet reste symétrique. Les fixtures `robot` sont
 correctes aussi (réelles et symétriques).
 
+**État (2026-10-15) : corrigé.** La fixture tourne désormais sur `sp.stft` et
+`sp.polarfx` avec un décalage d'un huitième de bin : un sinus à 4000 Hz à
+16 kHz ressort à 4125 Hz avec 100,00 % de la puissance, et un sinus à 3700 Hz,
+entre deux bins, à 3825 Hz. `spectral_lib.rs`
+(`the_pv_freqshift_fixture_shifts_single_sideband`) le vérifie et mesure la
+version sur le spectre complet comme une modulation en anneau ; un décalage
+d'un bin entier le fait échouer. La revue des autres fixtures reste ouverte.
+
 **Livrables et critères.** Réécrire la fixture sur `sp.polarfx` (demi-spectre)
 avec un décalage inférieur à la largeur d'un bin, et corriger son en-tête ; un
 test qui distingue un décalage de fréquence d'une modulation en anneau (moins

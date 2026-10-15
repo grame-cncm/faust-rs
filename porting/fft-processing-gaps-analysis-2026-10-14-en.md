@@ -303,6 +303,14 @@ measured advance of a mirrored bin is the opposite of its partner's modulo
 2π, so the full spectrum stays symmetric. The `robot` fixtures are correct
 too (real, symmetric).
 
+**Status (2026-10-15): fixed.** The fixture now runs on `sp.stft` and
+`sp.polarfx` with a shift of an eighth of a bin: a 4000 Hz sine at 16 kHz comes
+out at 4125 Hz with 100.00 % of the power, and a 3700 Hz sine, between bins,
+at 3825 Hz. `spectral_lib.rs`
+(`the_pv_freqshift_fixture_shifts_single_sideband`) checks it and measures
+the full-spectrum version as a ring modulator; a whole-bin shift fails it.
+The review of the other fixtures stays open.
+
 **Deliverables and pass criteria.** Rewrite the fixture on `sp.polarfx` (half
 spectrum) with a shift below the bin spacing, and fix its header; a test that
 tells a frequency shift from a ring modulation (less than 1 % of the power
