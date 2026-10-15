@@ -25,7 +25,10 @@ stft_hop_test = sp.stft_hop(1024);
 bin_advance_test = sp.bin_advance(1024, 3);
 hann_test = par(i, 8, 1) : sp.hann(8);
 stft_test = (+(0.05) ~ _) : sin : sp.stft(16, sp.polarfx(16, \(k, m, p).(m, 0)));
+stft_with_test = (+(0.05) ~ _) : sin : sp.stft_with(16, sp.rfft(16), sp.irfft(16), sp.polarfx(16, \(k, m, p).(m, 0)));
 stft2_test = a, b : sp.stft2(16, par(k, 9, \(ra, ia, rb, ib).(ra, ib)))
 with { a = (+(0.05) ~ _) : sin; b = (+(0.11) ~ _) : sin; };
+stft2_with_test = a, b : sp.stft2_with(16, sp.rfft(16), sp.irfft(16), par(k, 9, \(ra, ia, rb, ib).(ra, ib)))
+with { a = (+(0.05) ~ _) : sin; b = (+(0.11) ~ _) : sin; };
 
-process = rfft_test, irfft_test, polar_test, polar_modulated_test, cart_test, cart_modulated_test, topolar_test, tocart_test, polarfx_test, princarg_test, princarg_modulated_test, stft_hop_test, bin_advance_test, hann_test, stft_test, stft2_test;
+process = rfft_test, irfft_test, polar_test, polar_modulated_test, cart_test, cart_modulated_test, topolar_test, tocart_test, polarfx_test, princarg_test, princarg_modulated_test, stft_hop_test, bin_advance_test, hann_test, stft_test, stft_with_test, stft2_test, stft2_with_test;

@@ -40,6 +40,10 @@
 // process = sp.stft(1024, sp.polarfx(1024, robot));
 // ```
 //
+// Changes in 0.2.0: `stft_with` and `stft2_with`, the STFT wrappers with the
+// FFT pair as a parameter (the C FFT of `nffunction`, for instance); `stft`
+// and `stft2` are defined on them, unchanged.
+//
 // Changes in 0.1.1: documentation and tests in the faustlibraries format; no
 // change of behavior.
 //
@@ -55,7 +59,7 @@ an = library("analyzers.lib");
 il = library("interleave.lib");
 
 declare name "Faust Spectral Processing Library";
-declare version "0.1.1";
+declare version "0.2.0";
 declare author "faust-rs";
 declare license "MIT/LGPL-3.0";
 
@@ -393,7 +397,8 @@ hann(N) = par(n, N, *(0.5 - 0.5 * cos(2.0 * 3.14159265358979323846 * n / N)));
 //-------------------------------------`(sp.)stft`------------------------------------
 // Runs a spectral effect `FX` on one stream, once per hop of `N/4` samples:
 // Hann window, `rfft`, `FX`, `irfft`, Hann window, overlap-add, scaled by
-// 2/3. Latency `N-1` samples.
+// 2/3. Latency `N-1` samples. It is `stft_with(N, rfft(N), irfft(N), FX)`;
+// `stft_with` takes another FFT pair.
 //
 // #### Usage
 //
@@ -418,16 +423,59 @@ hann(N) = par(n, N, *(0.5 - 0.5 * cos(2.0 * 3.14159265358979323846 * n / N)));
 declare stft author "faust-rs";
 declare stft license "MIT";
 
-stft(N, FX) = il.interleave_hop(N, stft_hop(N), frame)
+stft(N, FX) = stft_with(N, rfft(N), irfft(N), FX);
+
+//-----------------------------------`(sp.)stft_with`---------------------------------
+// As `stft`, with the FFT pair as parameters: Hann window, `RFFT`, `FX`,
+// `IRFFT`, Hann window, overlap-add, scaled by 2/3, once per hop of `N/4`
+// samples. `RFFT` and `IRFFT` must have the contract of `rfft(N)` and
+// `irfft(N)`: the half-spectrum layout, an unscaled forward transform, an
+// inverse scaled by `1/N` that ignores the imaginary parts of DC and Nyquist.
+// The same `FX` then runs with either pair; the C real FFT called through
+// `nffunction` is the main use.
+//
+// #### Usage
+//
+// ```
+// _ : stft_with(N, RFFT, IRFFT, FX) : _
+// ```
+//
+// Where:
+//
+// * `N`: the frame size, a power of two, at least 4, a constant numerical
+//   expression
+// * `RFFT`: the forward transform, `N` inputs and `N+2` outputs
+// * `IRFFT`: the inverse transform, `N+2` inputs and `N` outputs
+// * `FX`: the spectral effect, `N+2` inputs and `N+2` outputs
+//
+// #### Example
+//
+// ```
+// rfft = nffunction((float[N + 2]) nf_rfft1024f|nf_rfft1024d(float[N]), "nffft.h", "");
+// irfft = nffunction((float[N]) nf_irfft1024f|nf_irfft1024d(float[N + 2]), "nffft.h", "");
+// process = sp.stft_with(1024, rfft, irfft, sp.polarfx(1024, f));
+// ```
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// stft_with_test = (+(0.05) ~ _) : sin : sp.stft_with(16, sp.rfft(16), sp.irfft(16), sp.polarfx(16, \(k, m, p).(m, 0)));
+// ```
+//------------------------------------------------------------------------------------------
+declare stft_with author "faust-rs";
+declare stft_with license "MIT";
+
+stft_with(N, RFFT, IRFFT, FX) = il.interleave_hop(N, stft_hop(N), frame)
 with {
-    frame = hann(N) : rfft(N) : FX : irfft(N) : hann(N) : par(n, N, *(2.0 / 3.0));
+    frame = hann(N) : RFFT : FX : IRFFT : hann(N) : par(n, N, *(2.0 / 3.0));
 };
 
 //-------------------------------------`(sp.)stft2`-----------------------------------
 // As `stft`, with two input streams `a` and `b` framed together. `FX` gets
 // the bins of both side by side, `(re_a, im_a, re_b, im_b)` for each bin
 // `k = 0 .. N/2`, and returns one half spectrum: cross-synthesis, masking
-// one signal by another, spectral mixing.
+// one signal by another, spectral mixing. It is
+// `stft2_with(N, rfft(N), irfft(N), FX)`.
 //
 // #### Usage
 //
@@ -452,13 +500,44 @@ with {
 declare stft2 author "faust-rs";
 declare stft2 license "MIT";
 
-stft2(N, FX) = (il.serialize_in(N), il.serialize_in(N)) : od
+stft2(N, FX) = stft2_with(N, rfft(N), irfft(N), FX);
+
+//----------------------------------`(sp.)stft2_with`---------------------------------
+// As `stft2`, with the FFT pair as parameters, under the contract of
+// `stft_with`. Each stream gets its own `RFFT`.
+//
+// #### Usage
+//
+// ```
+// _,_ : stft2_with(N, RFFT, IRFFT, FX) : _
+// ```
+//
+// Where:
+//
+// * `N`: the frame size, a power of two, at least 4, a constant numerical
+//   expression
+// * `RFFT`: the forward transform, `N` inputs and `N+2` outputs
+// * `IRFFT`: the inverse transform, `N+2` inputs and `N` outputs
+// * `FX`: the spectral effect, `2N+4` inputs (the bins of `a` and `b` side by
+//   side) and `N+2` outputs
+//
+// #### Test
+// ```
+// sp = library("spectral.lib");
+// stft2_with_test = a, b : sp.stft2_with(16, sp.rfft(16), sp.irfft(16), par(k, 9, \(ra, ia, rb, ib).(ra, ib)))
+// with { a = (+(0.05) ~ _) : sin; b = (+(0.11) ~ _) : sin; };
+// ```
+//------------------------------------------------------------------------------------------
+declare stft2_with author "faust-rs";
+declare stft2_with license "MIT";
+
+stft2_with(N, RFFT, IRFFT, FX) = (il.serialize_in(N), il.serialize_in(N)) : od
              : il.serialize_out(N, il.frame_clock_hop(N, stft_hop(N)))
 with {
     B = N / 2 + 1;
     od = (il.frame_clock_hop(N, stft_hop(N)), par(i, 2 * N, _)) : ondemand(frame);
-    frame = (hann(N) : rfft(N)), (hann(N) : rfft(N)) : pairbins : FX
-          : irfft(N) : hann(N) : par(n, N, *(2.0 / 3.0));
+    frame = (hann(N) : RFFT), (hann(N) : RFFT) : pairbins : FX
+          : IRFFT : hann(N) : par(n, N, *(2.0 / 3.0));
     // bin k of a to lanes 4k, 4k+1, bin k of b to lanes 4k+2, 4k+3
     pairbins = route(4 * B, 4 * B, par(k, B, (2*k+1, 4*k+1, 2*k+2, 4*k+2,
                                               2*B+2*k+1, 4*k+3, 2*B+2*k+2, 4*k+4)));

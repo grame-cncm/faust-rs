@@ -97,6 +97,19 @@ pour les deux FFT, s'arrête à l'enveloppe STFT.
 **Option.** `stft_with(N, RFFT, IRFFT, FX)` et `stft2_with(...)`, avec la paire
 de FFT en paramètres ; `stft(N, FX) = stft_with(N, rfft(N), irfft(N), FX)`.
 
+**État (2026-10-15) : fait.** `spectral.lib` 0.2.0 a les deux, et `stft` et
+`stft2` sont définies dessus. `spectral_lib.rs` fait passer le décalage par
+vocodeur de phase et une synthèse croisée par `stft_with`/`stft2_with` avec
+une paire de FFT en sommes directes écrite dans le test, et retrouve la sortie
+de `stft`/`stft2` à 1e-4 près (une erreur de signe dans l'inverse de cette
+paire le fait échouer). Le nouveau
+`tests/corpus/nffunction_stft_freqshift_1024.dsp` applique le même décalage
+avec la FFT C ; `nffunction.rs` le construit en C++ (portable et vDSP) et
+trouve plus de 95 % de la puissance à f + s, moins de 1 % à f − s (un
+décalage d'un bin entier le fait échouer). Pas fait : une comparaison
+numérique de la version C++ avec le `stft` en Faust pur, qui demanderait
+`analyzers.lib` dans le test (la vérification de propriété la remplace).
+
 **Livrables et critères.** Les deux fonctions dans `spectral.lib`, avec
 documentation et tests au format de la bibliothèque (`library_docs.rs`) ;
 `stft` inchangée bit à bit ; un exemple `nffunction` sur `stft_with`,

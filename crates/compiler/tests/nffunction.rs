@@ -439,7 +439,7 @@ fn export_prints_the_evaluated_signature() {
 /// `tests/corpus/nffunction/nffft.h` (portable C FFT, and vDSP on macOS) and
 /// run on 8192 samples of a sine. Returns the outputs per channel; `None`
 /// without a C++ compiler.
-fn run_corpus_example(dir: &Path, stem: &str, vdsp: bool) -> Option<Vec<Vec<f64>>> {
+fn run_corpus_example(dir: &Path, stem: &str, omega: f64, vdsp: bool) -> Option<Vec<Vec<f64>>> {
     let cxx = cxx()?;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let source = std::fs::read_to_string(root.join(format!("tests/corpus/{stem}.dsp")))
@@ -471,7 +471,7 @@ fn run_corpus_example(dir: &Path, stem: &str, vdsp: bool) -> Option<Vec<Vec<f64>
          for (auto& c : in) ip.push_back(c.data());\n\
          for (auto& c : out) op.push_back(c.data());\n\
          for (int done = 0; done < total; done += n) {\n\
-           for (auto& c : in) for (int i = 0; i < n; i++) c[i] = FAUSTFLOAT(0.5 * std::sin(0.01 * (done + i)));\n\
+           for (auto& c : in) for (int i = 0; i < n; i++) c[i] = FAUSTFLOAT(0.5 * std::sin(OMEGA * (done + i)));\n\
            d.compute(n, ip.data(), op.data());\n\
            for (int i = 0; i < n; i++) { for (int c = 0; c < no; c++) printf(\"%.9g \", (double)out[c][i]); printf(\"\\n\"); }\n\
          }\n}\n",
@@ -485,6 +485,7 @@ fn run_corpus_example(dir: &Path, stem: &str, vdsp: bool) -> Option<Vec<Vec<f64>
         .arg("-I")
         .arg(root.join("tests/corpus/nffunction"))
         .arg(format!("-DGENERATED=\"{}\"", generated.display()))
+        .arg(format!("-DOMEGA={omega:e}"))
         .arg(&main)
         .arg("-o")
         .arg(&exe);
@@ -532,9 +533,18 @@ fn corpus_fft_examples_build_and_run() {
         "nffunction_fft_lowpass_1024",
         "nffunction_stft_cola_1024",
         "nffunction_stft_robot_ola_1024",
+        "nffunction_stft_freqshift_1024",
     ];
     for stem in examples {
-        let Some(out) = run_corpus_example(&dir, stem, false) else {
+        // A sine of 0.01 rad/sample, or on bin 16 of 256 for the shift (near
+        // DC, the shift would meet the DC bin, whose imaginary part the
+        // inverse drops).
+        let omega = if stem == "nffunction_stft_freqshift_1024" {
+            2.0 * std::f64::consts::PI * 16.0 / N as f64
+        } else {
+            0.01
+        };
+        let Some(out) = run_corpus_example(&dir, stem, omega, false) else {
             return;
         };
         assert!(
@@ -562,10 +572,38 @@ fn corpus_fft_examples_build_and_run() {
                     assert!((v - 1.0).abs() <= 1.0e-5, "{stem} t={i}: {v}");
                 }
             }
+            "nffunction_stft_freqshift_1024" => {
+                // 4096 samples: the sine on window bin 256, the shift of an
+                // eighth of a bin (1/2048 cycle per sample) 2 window bins up.
+                let window = &out[0][4096..8192];
+                let power: Vec<f64> = (0..=2048)
+                    .map(|k| {
+                        let (mut re, mut im) = (0.0, 0.0);
+                        for (t, &v) in window.iter().enumerate() {
+                            let w = 2.0 * std::f64::consts::PI * ((k * t) % 4096) as f64 / 4096.0;
+                            re += v * w.cos();
+                            im -= v * w.sin();
+                        }
+                        re * re + im * im
+                    })
+                    .collect();
+                let total: f64 = power.iter().sum();
+                let near = |b: usize| power[b - 1..=b + 1].iter().sum::<f64>() / total;
+                assert!(
+                    near(258) > 0.95,
+                    "{stem}: {:.4} of the power at f + s",
+                    near(258)
+                );
+                assert!(
+                    near(254) < 0.01,
+                    "{stem}: {:.4} of the power at f - s",
+                    near(254)
+                );
+            }
             _ => assert!(rms(&out[0][2 * N..]) > 0.01, "{stem}: silent"),
         }
         if cfg!(target_os = "macos") {
-            let vdsp = run_corpus_example(&dir, stem, true).expect("c++ found above");
+            let vdsp = run_corpus_example(&dir, stem, omega, true).expect("c++ found above");
             for (c, (a, b)) in out.iter().zip(&vdsp).enumerate() {
                 let diff = a
                     .iter()
