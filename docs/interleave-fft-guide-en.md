@@ -365,9 +365,15 @@ spectrum.
 Cost. A hop of N/4 runs the FFT pair four times per N samples. At N = 1024 in
 pure Faust, the examples compile in 9 to 23 s (`faustprobe`, release) and the
 freeze computes 77 times faster than real time. But each frame's FFT runs at
-once: the worst 64-sample block took 59 % of its real-time budget. `sp.stft`
-uses `sp.rfft`; for the C FFT, write the same chain with the `nffunction`
-pair, the effect unchanged.
+once: the worst 64-sample block took 59 % of its real-time budget.
+
+`sp.stft` uses `sp.rfft`. `sp.stft_with(N, RFFT, IRFFT, FX)` and
+`sp.stft2_with` take the FFT pair as parameters, for instance the C FFT of
+`nffunction` (§8.1), with the effect unchanged:
+
+```faust
+process = sp.stft_with(1024, rfft, irfft, sp.polarfx(1024, f));   // rfft, irfft: nffunction
+```
 
 ## 8. Choosing the FFT
 
@@ -388,6 +394,10 @@ process = il.interleave(N, sp.rfft(N) : effect : sp.irfft(N));
 rfft  = nffunction((float[N + 2]) nf_rfft1024f|nf_rfft1024d(float[N]),  "nffft.h", "");
 irfft = nffunction((float[N]) nf_irfft1024f|nf_irfft1024d(float[N + 2]), "nffft.h", "");
 process = il.interleave(N, rfft : effect : irfft);
+
+// and inside the STFT wrappers
+process = sp.stft(N, effect);                       // sp.rfft / sp.irfft
+process = sp.stft_with(N, rfft, irfft, effect);     // the nffunction pair
 ```
 
 The same `effect` goes in both, unchanged, and both give the same samples up
@@ -499,6 +509,7 @@ the symmetry automatic.
 | [`nffunction_stft_robot_ola_1024.dsp`](../tests/corpus/nffunction_stft_robot_ola_1024.dsp) | robot voice over an STFT |
 | `ondemand_fft_*_016.dsp`, `ondemand_stft_*_016.dsp` | the same programs with `an.fft` used directly (§8.3), at N = 16 |
 | `spectral_*_1024.dsp` | six effects in magnitude and phase on `sp.stft` (§6.2) |
+| [`nffunction_stft_freqshift_1024.dsp`](../tests/corpus/nffunction_stft_freqshift_1024.dsp) | a phase-vocoder frequency shift on `sp.stft_with` over the C FFT |
 
 To run an `nffunction_*` program on every backend, replace its `rfft` and
 `irfft` by `sp.rfft(N)` and `sp.irfft(N)`: the effect does not change.
@@ -796,6 +807,7 @@ programs agree with hand-written full-spectrum references to 1e-15.
 | `hann(N)` | N → N | periodic Hann, `0.5 − 0.5·cos(2πn/N)` on lane n |
 | `stft(N, FX)` | 1 → 1 | `il.interleave_hop(N, N/4, hann : rfft : FX : irfft : hann : ×2/3)` |
 | `stft2(N, FX)` | 2 → 1 | both streams framed by one clock; `FX` gets `2N+4` lanes, bin k of a at 4k, 4k+1, of b at 4k+2, 4k+3, and returns N+2 |
+| `stft_with(N, RFFT, IRFFT, FX)`, `stft2_with(...)` | 1 → 1, 2 → 1 | `stft`, `stft2` over another FFT pair with the contract of `rfft`/`irfft`; `stft(N, FX) = stft_with(N, rfft(N), irfft(N), FX)` |
 
 `spectral_lib.rs` also checks `topolar` against `hypot`/`atan2` and its round
 trip through `tocart`, `princarg` on values beyond ±π, `stft` with an identity

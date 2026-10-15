@@ -21,7 +21,9 @@ and are versioned with this repository:
   `rfft`/`irfft` in the half-spectrum layout of the `nffunction` adapters,
   conversions between `(re, im)` and magnitude/phase (`polar`, `cart`,
   `topolar`, `tocart`, `polarfx`, `princarg`), and Hann/Hann STFT wrappers
-  (`stft`, `stft2`). `rfft`/`irfft` (hence `stft`) import `analyzers.lib`;
+  (`stft`, `stft2`, and `stft_with`/`stft2_with` with the FFT pair as a
+  parameter, for the C FFT of `nffunction`). `rfft`/`irfft` (hence `stft`)
+  import `analyzers.lib`;
   `tests/corpus/spectral_*.dsp` and `crates/compiler/tests/spectral_lib.rs`
   exercise it.
   Both libraries follow the faustlibraries documentation conventions

@@ -94,6 +94,18 @@ FFTs, stops at the STFT wrapper.
 **Option.** `stft_with(N, RFFT, IRFFT, FX)` and `stft2_with(...)`, the FFT pair
 as parameters; `stft(N, FX) = stft_with(N, rfft(N), irfft(N), FX)`.
 
+**Status (2026-10-15): done.** `spectral.lib` 0.2.0 has both, with `stft` and
+`stft2` defined on them. `spectral_lib.rs` runs the phase-vocoder shift and a
+cross-synthesis through `stft_with`/`stft2_with` over a direct-sum FFT pair
+written in the test and finds `stft`/`stft2`'s output within 1e-4 (a sign
+error in that pair's inverse fails it). The new
+`tests/corpus/nffunction_stft_freqshift_1024.dsp` runs the same shift over
+the C FFT; `nffunction.rs` builds it in C++ (portable and vDSP) and finds
+more than 95 % of the power at f + s, less than 1 % at f − s (a whole-bin
+shift fails it). Not done: a numeric comparison of the C++ build with the
+pure Faust `stft`, which would need `analyzers.lib` in the test (the property
+check replaces it).
+
 **Deliverables and pass criteria.** The two functions in `spectral.lib`, with
 documentation and tests in the library format (`library_docs.rs`); `stft`
 unchanged bit for bit; one `nffunction` example on `stft_with`, built in C++

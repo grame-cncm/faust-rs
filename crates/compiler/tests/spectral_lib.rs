@@ -648,8 +648,8 @@ fn every_documented_spectral_function_compiles_and_runs() {
     let out = render("all_functions", &source, &[], 256);
     // rfft 10, irfft 8, polar 2 + 2, cart 2 + 2, topolar 10, tocart 10,
     // polarfx 10, princarg 1 + 1, stft_hop 1, bin_advance 1, hann 8, stft 1,
-    // stft2 1.
-    assert_eq!(out.len(), 70, "the outputs of every Test entry");
+    // stft_with 1, stft2 1, stft2_with 1.
+    assert_eq!(out.len(), 72, "the outputs of every Test entry");
     assert!(
         out.iter().flatten().all(|v| v.is_finite()),
         "non-finite output"
@@ -730,4 +730,74 @@ process = il.interleave_hop(N, sp.stft_hop(N), frame);
         p[0],
         p[2]
     );
+}
+
+// ------------------------------------------------------------ stft_with
+
+/// A real FFT pair with the contract of `sp.rfft`/`sp.irfft`, written in the
+/// test as direct sums (not through `analyzers.lib`).
+const OWN_FFT: &str = r#"
+own_rfft(N) = par(i, N, _) <: par(k, N / 2 + 1, (re(k), im(k)))
+with {
+    w(k, n) = 2.0 * 3.14159265358979323846 * k * n / N;
+    re(k) = par(n, N, *(cos(w(k, n)))) :> _;
+    im(k) = par(n, N, *(0.0 - sin(w(k, n)))) :> _;
+};
+own_irfft(N) = par(i, N + 2, _) <: par(n, N, x(n))
+with {
+    w(k, n) = 2.0 * 3.14159265358979323846 * k * n / N;
+    g(k) = 2.0 - (k == 0) - (k == N / 2);
+    x(n) = par(k, N / 2 + 1, (*(g(k) * cos(w(k, n)) / N), *(0.0 - g(k) * sin(w(k, n)) / N))) :> _;
+};
+"#;
+
+/// `stft_with` runs the same effect over another FFT pair: with the test's
+/// own direct-sum pair it gives `stft`'s output, and `stft2_with` gives
+/// `stft2`'s. The effect is the phase-vocoder shift of
+/// `ondemand_stft_pv_freqshift_016.dsp`, which depends on the bin order, the
+/// sign of the imaginary parts and the conjugate rebuilding.
+#[test]
+fn stft_with_runs_the_same_effect_over_another_fft_pair() {
+    let n = 16_usize;
+    let frames = 24 * n;
+    let a = values(1000, frames);
+    let b = values(1100, frames);
+    let source = format!(
+        "sp = library(\"spectral.lib\");
+{OWN_FFT}
+N = {n};
+PI = 3.14159265358979323846;
+shift = 2.0 * PI * 0.125 / N;
+pv(k, mag, ph) = mag, psi
+with {{
+    adv = sp.bin_advance(N, k);
+    incr = adv + sp.princarg(ph - ph' - adv);
+    psi = (incr + shift * sp.stft_hop(N)) : ((+ : sp.princarg) ~ _);
+}};
+xs(ra, ia, rb, ib) = (sp.polar(ra, ia) : (_, !)), (sp.polar(rb, ib) : (!, _)) : sp.cart;
+cross = par(k, N / 2 + 1, xs);
+process = (_ <: sp.stft(N, sp.polarfx(N, pv)),
+                sp.stft_with(N, own_rfft(N), own_irfft(N), sp.polarfx(N, pv))),
+          ((_, _) <: sp.stft2(N, cross), sp.stft2_with(N, own_rfft(N), own_irfft(N), cross))
+        : (_, _, _, _);
+"
+    );
+    // Inputs: a (to the single-stream pair), then a and b (to the pair of
+    // two-stream wrappers).
+    let out = render(
+        "stft_with",
+        &source,
+        &[to_f32(&a), to_f32(&a), to_f32(&b)],
+        frames,
+    );
+    assert!(rms(&out[0][SETTLED..]) > 0.05, "stft is silent");
+    assert!(rms(&out[2][SETTLED..]) > 0.05, "stft2 is silent");
+    for (name, reference, with) in [
+        ("stft_with", &out[0], &out[1]),
+        ("stft2_with", &out[2], &out[3]),
+    ] {
+        for (t, (r, w)) in reference.iter().zip(with).enumerate() {
+            assert!((r - w).abs() <= 1e-4, "{name}, frame {t}: {w} vs {r}");
+        }
+    }
 }
