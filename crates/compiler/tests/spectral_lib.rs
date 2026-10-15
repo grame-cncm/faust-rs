@@ -661,3 +661,73 @@ fn every_documented_spectral_function_compiles_and_runs() {
         "bin_advance(1024, 3)"
     );
 }
+
+// ------------------------------------------- phase-vocoder frequency shift
+
+/// Fraction of the power of `x` within ±2 bins of each of `targets` (bins of
+/// an `x.len()`-point DFT).
+fn power_near(x: &[f32], targets: &[usize]) -> Vec<f64> {
+    let spectrum = power_spectrum(x);
+    let total: f64 = spectrum.iter().sum();
+    targets
+        .iter()
+        .map(|&b| spectrum[b - 2..=b + 2].iter().sum::<f64>() / total)
+        .collect()
+}
+
+/// `tests/corpus/ondemand_stft_pv_freqshift_016.dsp` shifts a sine by an
+/// eighth of a bin, single sideband: the power goes to f + s, none to f - s.
+/// The same phase rate added to the N bins of a full complex FFT (the
+/// fixture before 2026-10-15) is a ring modulator instead: half the power at
+/// f - s, half at f + s. Both are measured, so the test is known to tell the
+/// two apart.
+#[test]
+fn the_pv_freqshift_fixture_shifts_single_sideband() {
+    let n = 16_usize;
+    let frames = 128 * n;
+    // A sine on bin 4 of 16: 256 cycles over the 1024-sample window below;
+    // the shift of an eighth of a bin moves it by 8 window bins.
+    let x: Vec<f64> = (0..frames)
+        .map(|t| 0.5 * (2.0 * PI * (4 * t) as f64 / n as f64).sin())
+        .collect();
+    let (below, at, above) = (248, 256, 264);
+    let window = 32 * n..32 * n + 1024;
+
+    let fixture = std::fs::read_to_string(
+        workspace_dir("tests/corpus").join("ondemand_stft_pv_freqshift_016.dsp"),
+    )
+    .expect("read the fixture");
+    let got = &render("pv_freqshift", &fixture, &[to_f32(&x)], frames)[0];
+    let p = power_near(&got[window.clone()], &[below, at, above]);
+    assert!(p[2] > 0.95, "power at f + s: {:.4}", p[2]);
+    assert!(p[0] < 0.01, "power at f - s: {:.4}", p[0]);
+    assert!(p[1] < 0.01, "power at f: {:.4}", p[1]);
+
+    // The same effect on the N bins of the full complex spectrum.
+    let full = format!(
+        "sp = library(\"spectral.lib\");
+il = library(\"interleave.lib\");
+an = library(\"analyzers.lib\");
+N = {n};
+PI = 3.14159265358979323846;
+shift = 2.0 * PI * 0.125 / N;
+pv(k, mag, ph) = mag, psi
+with {{
+    adv = sp.bin_advance(N, k);
+    incr = adv + sp.princarg(ph - ph' - adv);
+    psi = (incr + shift * sp.stft_hop(N)) : ((+ : sp.princarg) ~ _);
+}};
+frame = sp.hann(N) : par(i, N, (_, 0)) : an.fft(N) : par(m, N, sp.polar : pv(m) : sp.cart)
+      : an.ifft(N) : par(i, N, (_, !)) : sp.hann(N) : par(i, N, *(2.0 / 3.0));
+process = il.interleave_hop(N, sp.stft_hop(N), frame);
+"
+    );
+    let got = &render("pv_freqshift_full", &full, &[to_f32(&x)], frames)[0];
+    let p = power_near(&got[window], &[below, at, above]);
+    assert!(
+        (p[0] - 0.5).abs() < 0.05 && (p[2] - 0.5).abs() < 0.05,
+        "full spectrum: {:.4} at f - s, {:.4} at f + s (a ring modulator)",
+        p[0],
+        p[2]
+    );
+}

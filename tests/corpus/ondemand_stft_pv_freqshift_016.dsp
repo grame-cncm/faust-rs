@@ -1,48 +1,59 @@
-// Phase-vocoder with INTER-FRAME phase accumulation, built on the frame-rate
-// `ondemand` block (il.interleave_hop). This is the piece the earlier spectral
-// fixtures could not express: per-bin state that updates ONCE PER FRAME inside
-// the ondemand block — a one-frame phase memory (ph') and a synthesis phase
-// accumulator (psi = incr : +~_), both running on the per-domain (frame) clock.
+// Phase-vocoder frequency shifter with INTER-FRAME phase accumulation, built
+// on the frame-rate `ondemand` block (`sp.stft`, over il.interleave_hop). This
+// is the piece the earlier spectral fixtures could not express: per-bin state
+// that updates ONCE PER FRAME inside the ondemand block, a one-frame phase
+// memory (ph') and a synthesis phase accumulator (psi), both running on the
+// frame clock.
 //
-// Per bin k, each frame (hop samples):
-//   mag  = |X_k|,  ph = atan2(Im, Re)
-//   incr = expected_k + princarg(ph - ph' - expected_k)   // true per-hop advance
-//   psi += <increment>                                     // frame-rate recursion
+// Per bin k = 0 .. N/2, each frame (hop = N/4 samples):
+//   mag, ph = |X_k|, arg X_k                               // sp.polarfx
+//   incr = adv_k + princarg(ph - ph' - adv_k)             // true per-hop advance
+//   psi  = princarg(psi' + incr + shift * hop)             // frame-rate recursion
 //   bin  = mag * (cos psi, sin psi)
-// with expected_k = 2*pi*k*hop/N and princarg = wrap to (-pi, pi].
+// with adv_k = sp.bin_advance(N, k) = 2*pi*k*hop/N. Adding the same phase rate
+// to every bin moves every partial up by the same frequency: a single-sideband
+// frequency shift (not a transposition: harmonic ratios are not kept).
+//
+// Two conditions make it a shift, and the earlier version of this fixture
+// (2026-07-09 to 2026-10-14) met neither, so it was a ring modulator (half the
+// power at f - s, half at f + s):
+// - the effect runs on the half spectrum (bins 0 .. N/2, `sp.polarfx`). On
+//   the N bins of `an.fft`, the bins above N/2 are negative frequencies: adding
+//   +shift to them too breaks the conjugate symmetry, and taking the real part
+//   after the inverse turns the shift into an amplitude modulation;
+// - the shift is a fraction of the bin spacing SR / N. A phase vocoder moves a
+//   partial within its bins by phase alone; a shift of a whole bin would need
+//   the magnitudes moved to other bins (the earlier SR / 16 at N = 16 was one
+//   bin).
+// The synthesis is windowed too (`sp.stft`: Hann at analysis and synthesis,
+// hop N/4): the phase changes, so a frame no longer fades out by itself.
+//
+// Here the shift is an eighth of the bin spacing, SR / 128 (375 Hz at 48 kHz).
+// Measured (faustprobe --double, 16 kHz): a 4000 Hz sine comes out at 4125 Hz
+// with 100.00 % of the power and 0.00 % at 3875 Hz; a 3700 Hz sine, between
+// bins, at 3825 Hz, 100.00 %. Checked in crates/compiler/tests/spectral_lib.rs.
 //
 // NOTE on time-stretch: changing DURATION (analysis hop != synthesis hop) is not
 // expressible in a synchronous 1-in/1-out Faust process at constant rate. The
-// inter-frame phase machinery itself — the actual gap vs SuperCollider/Csound —
+// inter-frame phase machinery itself, the actual gap vs SuperCollider/Csound,
 // is what these fixtures demonstrate; its correct constant-rate product is a
-// frequency shifter (below). A duration-changing stretch needs an external
+// frequency shifter. A duration-changing stretch needs an external
 // rate-decoupling buffer (out of the synchronous model).
 //
-// Requires -I <faustlibraries> (analyzers, maths, oscillators) and -I libraries (interleave.lib).
+// Requires -I libraries (spectral.lib, interleave.lib) and the Faust libraries
+// (analyzers.lib).
 
-il = library("interleave.lib");
-an = library("analyzers.lib");
-ma = library("maths.lib");
-N = 16; hop = 16/2;
-shift = 2.0*ma.PI/16.0;                             // +fs/16 rad/sample (swap for an hslider in Hz)
+sp = library("spectral.lib");
 
-wa(n) = 0.5 - 0.5*cos(2.0*ma.PI*n/N);
-win   = par(n, N, *(wa(n)));
-tocart(mag, ph) = mag*cos(ph), mag*sin(ph);
-wrap(p) = p - 2.0*ma.PI*floor(p/(2.0*ma.PI) + 0.5);
+N = 16;
+PI = 3.14159265358979323846;
+shift = 2.0 * PI * 0.125 / N;          // an eighth of a bin, in rad/sample
 
-// Add a constant per-sample phase rate to every bin: the whole spectrum's fine
-// structure shifts by a constant frequency (single-sideband frequency shift).
-pvbin(k, re, im) = tocart(mag, psi)
+pv(k, mag, ph) = mag, psi
 with {
-    expc = 2.0*ma.PI*k*hop/N;
-    mag  = sqrt(re*re + im*im);
-    ph   = atan2(im, re);
-    incr = expc + wrap((ph - ph') - expc);
-    psi  = (incr + shift*hop) : (+ ~ _);            // true advance + constant shift
+    adv = sp.bin_advance(N, k);
+    incr = adv + sp.princarg(ph - ph' - adv);
+    psi = (incr + shift * sp.stft_hop(N)) : ((+ : sp.princarg) ~ _);
 };
-pv = par(k, N, pvbin(k));
-pvFX(NN) = win : par(i,NN,(_,0)) : an.fft(NN) : pv : an.ifft(NN) : par(i,NN,(_,!));
 
-// Verified: DC input -> pure tone at exactly the shift frequency (impulse-runner).
-process = il.interleave_hop(N, hop, pvFX(N));
+process = sp.stft(N, sp.polarfx(N, pv));
