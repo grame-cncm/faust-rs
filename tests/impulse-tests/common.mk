@@ -90,7 +90,9 @@ COMPILE_BENCH_CSV ?= $(BENCH_DIR)/compile-summary.csv
 # reference: `rad` and `fad` are faust-rs primitives, and C++ Faust rejects
 # them with `undefined symbol : rad`. Those programs live in `dsp-rad/` and
 # take their reference from the faust-rs interpreter instead (`Make.ref-rad`),
-# which every backend lane then compares against unchanged.
+# which every backend lane then compares against unchanged. The frame-based
+# FFT programs of `dsp-spectral/` (`ondemand`, `serializeout`) are in the same
+# case and use the same lane machinery (`reference-spectral/`).
 dspdir ?= dsp
 refdir ?= reference
 
