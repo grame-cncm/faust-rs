@@ -302,6 +302,20 @@ struct RecGroup {
     defs: Vec<SigId>,
 }
 
+/// The items of the signal list `list`, a child of `sig`, or
+/// [`ClkEnvError::Malformed`] naming `what` when it is not a proper list.
+fn list_children(
+    arena: &TreeArena,
+    sig: SigId,
+    list: SigId,
+    what: &str,
+) -> Result<Vec<SigId>, ClkEnvError> {
+    list_to_vec(arena, list).ok_or_else(|| ClkEnvError::Malformed {
+        sig,
+        detail: format!("malformed {what}"),
+    })
+}
+
 /// Collects every `SYMREC` group reachable from `outputs`, in deterministic
 /// discovery order (C++ `collectRecGroups`).
 fn collect_rec_groups(arena: &TreeArena, outputs: &[SigId]) -> Result<Vec<RecGroup>, ClkEnvError> {
@@ -321,10 +335,7 @@ fn collect_rec_groups(arena: &TreeArena, outputs: &[SigId]) -> Result<Vec<RecGro
             return Ok(());
         }
         if let Some((var, body_list)) = match_sym_rec(arena, sig) {
-            let defs = list_to_vec(arena, body_list).ok_or_else(|| ClkEnvError::Malformed {
-                sig,
-                detail: "malformed SYMREC body list".to_owned(),
-            })?;
+            let defs = list_children(arena, sig, body_list, "SYMREC body list")?;
             groups.push(RecGroup {
                 var,
                 defs: defs.clone(),
@@ -446,10 +457,7 @@ impl<'a> Inference<'a> {
     ) -> Result<ClkEnv, ClkEnvError> {
         // `R_PROJ` core: seed the projections of this group with the
         // hypothesis, infer each definition, join.
-        let defs = list_to_vec(self.arena, body_list).ok_or_else(|| ClkEnvError::Malformed {
-            sig,
-            detail: "malformed SYMREC body list".to_owned(),
-        })?;
+        let defs = list_children(self.arena, sig, body_list, "SYMREC body list")?;
         let seed = self.hypothesis.get(&var).copied().unwrap_or(None);
         // Seed the group node itself so back-edges through `Proj(i, ref)`
         // resolve to the hypothesis while the definitions are inferred.
@@ -677,11 +685,7 @@ impl<'a> Inference<'a> {
             }
 
             SigMatch::FFun(_, largs) => {
-                let args =
-                    list_to_vec(self.arena, largs).ok_or_else(|| ClkEnvError::Malformed {
-                        sig,
-                        detail: "malformed FFUN argument list".to_owned(),
-                    })?;
+                let args = list_children(self.arena, sig, largs, "FFUN argument list")?;
                 self.composite(sig, &args)
             }
 
@@ -700,12 +704,12 @@ impl<'a> Inference<'a> {
             } => {
                 let mut children = Vec::new();
                 for list in [body, seeds, cotangents] {
-                    let items =
-                        list_to_vec(self.arena, list).ok_or_else(|| ClkEnvError::Malformed {
-                            sig,
-                            detail: "malformed BlockReverseAD child list".to_owned(),
-                        })?;
-                    children.extend(items);
+                    children.extend(list_children(
+                        self.arena,
+                        sig,
+                        list,
+                        "BlockReverseAD child list",
+                    )?);
                 }
                 self.composite(sig, &children)
             }
