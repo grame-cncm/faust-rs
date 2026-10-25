@@ -971,15 +971,21 @@ l'approche.
   dérivé (quarante tangentes directes à travers une petite réverbération :
   15 s). Au-delà de quelques dizaines de milliers de nœuds, la
   différentiation à la compilation ne suit plus.
-- *Pas de FFT dans le langage.* La perte spectrale multi-résolution, l'outil
-  de base de la DDSP, n'existe pas telle quelle ; les bancs de filtres
-  l'approchent.
+- *La FFT est une construction à la cadence des trames.* `an.fft` tourne une
+  fois par trame sur les trames que sérialise `interleave.lib`, et
+  `frame_spectral_loss` est une perte spectrale dans un corps `ondemand` ;
+  la perte multi-résolution, l'outil de base de la DDSP, reste des blocs
+  composés à la main (§4.8). Une FFT de 1024 points coûte des secondes de
+  compilation, et seul `fad` traverse la frontière de la trame : `rad`
+  s'y arrête (ci-dessous).
 - *Les bornes de `rad`.* Des bandes proportionnelles au bloc, donc une
   mémoire égale à la longueur du bloc fois les signaux enregistrés ; un
   horizon égal au bloc, adjoint nul à sa fin et rien de transmis d'un bloc au
   suivant, donc exact sur toute une réponse en un `compute` mais tronqué au
-  tampon dans un flux, d'où `fad` pour les apprentissages en flux ; pas de
-  retard variable (`fad` l'a) ; pas de table en écriture ni de fichier son
+  tampon dans un flux, d'où `fad` pour les apprentissages en flux ; un
+  retard de longueur non littérale est dérivé (exactement, la longueur
+  rejouée depuis sa bande), mais un tel retard lu directement sur une sortie
+  de récursion est refusé ; pas de table en écriture ni de fichier son
   (`rdtable` n'est dérivée que par rapport à son index) ; pas de traversée
   d'une frontière de domaine d'horloge ; la dérivée de la branche active à
   `select2`, `min`, `max`, zéro pour les opérations entières et bit à bit ;

@@ -919,14 +919,19 @@ approach.
   thousand signals; compile time and code size grow with the differentiated
   graph (forty forward tangents through a small reverberator: 15 s). Beyond a few
   tens of thousands of nodes, compile-time differentiation stops following.
-- *No FFT in the language.* The multi-resolution spectral loss, the
-  workhorse of DDSP, does not exist as such; filter banks approximate it.
+- *The FFT is a frame-rate construct.* `an.fft` runs once per frame on the
+  frames `interleave.lib` serializes, and `frame_spectral_loss` is a
+  spectral loss inside an `ondemand` body; the multi-resolution loss, the
+  workhorse of DDSP, is still blocks composed by hand (§4.8). An FFT of
+  1024 points costs seconds of compilation, and only `fad` crosses the
+  frame boundary: `rad` stops at it (below).
 - *The bounds of `rad`.* Tapes proportional to the block, so memory is block
   length times recorded signals; a horizon equal to the block, with a zero
   adjoint at its end and nothing carried across blocks, hence exact over a
   whole response in one `compute` but truncated to the buffer in a stream,
-  which is why streaming learners use `fad`; no variable delay (`fad` has
-  it); no writable table nor soundfile (`rdtable` is differentiated with
+  which is why streaming learners use `fad`; a delay with a non-literal
+  amount is differentiated (exactly, the amount replayed from its tape),
+  but one read directly on a recursion output is refused; no writable table nor soundfile (`rdtable` is differentiated with
   respect to its index only); no crossing of a clock-domain boundary; the
   derivative of the active branch at `select2`, `min`, `max`, zero for
   integer and bitwise operations; no second derivative (neither `fad` over

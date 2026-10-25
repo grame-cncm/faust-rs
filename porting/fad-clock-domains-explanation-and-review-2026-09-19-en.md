@@ -3,6 +3,14 @@
 Date: 2026-09-19. Reviewed revision:
 `f18a50c8130684f2988c859d20544fc3b96773f1`, including `21252f16` and `9e5d9320`.
 
+Update 2026-10-25: both defects this review records are fixed. The variable
+`ZeroPad` factor of a nested `upsampling` is rebuilt since `bd1597b6`
+(2026-09-19), and the RAD adjoint passes through a bargraph since
+`c3bec896` (2026-10-18). On the current code the §10 reproducer compiles,
+and its derivative on a DC input of 1 is 1; the RAD bargraph probe gives
+`1,2,3,4`, as FAD does. The text below describes `f18a50c8` and is kept as
+written; the two §10 subsections carry a pointer to their fix.
+
 This document explains the behavior implemented at this revision. It
 complements the [FAD/RAD cohabitation plan](ondemand-fad-rad-cohabitation-2026-06-10-en.md),
 whose initial assumption that the original and augmented blocks could reuse
@@ -385,6 +393,10 @@ compilation cost nor demonstrates a cost regression.
 
 ### Remaining defect: the variable `ZeroPad` factor is not rebuilt
 
+Fixed by `bd1597b6` (2026-09-19): the `ZeroPad(u, h)` arm now takes
+`transform(h).primal`, and this reproducer is a body of the ownership
+matrix in `crates/compiler/tests/ondemand_pipeline.rs`.
+
 At `f18a50c8`, this program is rejected during propagation:
 
 ```faust
@@ -429,6 +441,9 @@ check does not validate derivative formulas, execution counts, recursion
 indices or numerical values either.
 
 ### Correcting FAD bargraphs does not repair all AD
+
+The RAD part of this subsection is fixed by `c3bec896` (2026-10-18): the
+adjoint passes through a bargraph, as the tangent does.
 
 The symbolic traversal in
 [`reverse_ad.rs`](../crates/propagate/src/reverse_ad.rs) still excludes

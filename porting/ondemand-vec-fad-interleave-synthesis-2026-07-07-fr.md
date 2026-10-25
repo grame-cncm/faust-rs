@@ -2,13 +2,41 @@
 
 Date : 2026-07-07
 
-Statut : proposé — remplace le
+Statut : largement implémenté (P0–P7, S1–S4) ; P8, P9 et S5 ouverts — voir
+la mise à jour du 2026-10-25 ci-dessous. Remplace le
 [roadmap du 2026-06-10](ondemand-vec-fad-implementation-roadmap-2026-06-10-en.md)
 comme surface de suivi ; les trois documents d'analyse restent les
 références techniques par sujet.
 
 Version anglaise : [ondemand-vec-fad-interleave-synthesis-2026-07-07-en.md](ondemand-vec-fad-interleave-synthesis-2026-07-07-en.md)
 (même contenu ; maintenir les deux en phase lors des amendements).
+
+## Mise à jour du 2026-10-25 : ce qui a atterri
+
+Le §2 ci-dessous décrit l'état du 2026-07-07 et reste tel quel. Depuis :
+
+| Phase | Statut | Commits |
+|---|---|---|
+| P0 garde-fous | atterri le 2026-07-07 | `407b50fd` |
+| P1 inférence d'horloge, graphe hiérarchique | atterri le 2026-07-07 | `309ba3d7` |
+| P2 régions de calcul, compteurs de domaine | atterri le 2026-07-07 | `a34bbd2d` |
+| P3 abaissement scalaire OD/US/DS | atterri le 2026-07-08, différentiel contre le C++ `8eebea429` | `a174f32f` … `df0d3733` |
+| P4 FAD phase A | atterri le 2026-07-08 | `96b9f51f` |
+| P5 FAD phase B | atterri le 2026-07-10 ; le jumeau possède son domaine depuis `f18a50c8`, le facteur d'un `upsampling` imbriqué depuis `bd1597b6` | `c7cbf852`, `e4181cc6` |
+| P6 / P7 mode vectoriel, îlots D1 | atterri par le chantier d'ordonnancement vectoriel ([synthèse](../docs/vector-scheduling-synthesis-fr.md)) : un bloc cadencé est un îlot sériel ; les fixtures impulse cadencées passent les voies `cpp-vec0`/`cpp-vec1` | `07223abb` et ce chantier |
+| P8 RAD phase C (bande consciente de l'horloge) | **ouvert** : `rad` à travers une frontière est refusé (`FRS-PROP-0001`) ; un `rad` entièrement dans un corps fonctionne depuis `789668d5` | — |
+| P9 optimisations (D2, transposée LPTV, remontée des gardes) | **ouvert** | — |
+| S1–S2 `interleave` | atterri le 2026-07-08 | `c088ced6` |
+| S3 FFT par trame | atterri le 2026-07-08 | `152ac985` |
+| S4 STFT différentiable (fad dans le bloc) | atterri le 2026-07-10 ([état](fad-phase-b-s4-differentiable-stft-status-2026-07-09-en.md)) | `ae6afe45` |
+| S5 performance spectrale sous `-vec`, STFT en `rad` | **ouvert** ; la STFT de 1024 points ne compile pas sous `-vec` (journal du 2026-10-16) | — |
+
+Les commits `S5` du 2026-08-06 appartiennent au chantier des tables
+générées, pas à cette piste. La piste spectrale continue dans
+[`serializein-serializeout-spec-2026-10-13-en.md`](serializein-serializeout-spec-2026-10-13-en.md)
+(la primitive d'overlap-add `serializeout`) et
+[`fft-processing-gaps-analysis-2026-10-14-fr.md`](fft-processing-gaps-analysis-2026-10-14-fr.md),
+qui suit désormais ce qui reste à faire pour le traitement FFT.
 
 Famille de documents (conventions de renvoi inchangées) :
 
@@ -87,7 +115,7 @@ Quatre chantiers, un seul cœur sémantique :
 
 ## 2. État de faust-rs au 2026-07-07 (vérifié sur `main-dev`)
 
-### 2.1 Rien du roadmap P0–P9 n'a atterri
+### 2.1 Rien du roadmap P0–P9 n'a atterri (au 2026-07-07)
 
 Chaque point re-vérifié dans les sources :
 
