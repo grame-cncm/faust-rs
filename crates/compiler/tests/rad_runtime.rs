@@ -2211,7 +2211,6 @@ fn corpus_tbptt_lms_fir3_converges_to_silence() {
 }
 
 #[test]
-#[ignore = "abs backward rule produces NaN at u=0 (sign(0)=0/0); fix pending"]
 fn corpus_tbptt_softclip_drive_converges_to_silence() {
     // Nonlinear soft-clipper: d_star=3.0, starting from d=0.  lr=0.02.
     // The drive travels 3 units before the residual vanishes — needs ~1000

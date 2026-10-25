@@ -2,13 +2,41 @@
 
 Date: 2026-07-07
 
-Status: proposed — supersedes the
+Status: largely implemented (P0–P7, S1–S4); P8, P9 and S5 open — see the
+2026-10-25 update below. Supersedes the
 [2026-06-10 roadmap](ondemand-vec-fad-implementation-roadmap-2026-06-10-en.md)
 as the tracking surface; the three analysis documents remain the
 per-topic technical references.
 
 French version: [ondemand-vec-fad-interleave-synthesis-2026-07-07-fr.md](ondemand-vec-fad-interleave-synthesis-2026-07-07-fr.md)
 (same content; keep both in sync on amendment).
+
+## Update 2026-10-25: what has landed
+
+§2 below is the state on 2026-07-07, kept as written. Since then:
+
+| Phase | Status | Commits |
+|---|---|---|
+| P0 guards | landed 2026-07-07 | `407b50fd` |
+| P1 clock inference, hierarchical graph | landed 2026-07-07 | `309ba3d7` |
+| P2 compute regions, domain counters | landed 2026-07-07 | `a34bbd2d` |
+| P3 scalar OD/US/DS lowering | landed 2026-07-08, differential vs C++ `8eebea429` | `a174f32f` … `df0d3733` |
+| P4 FAD Phase A | landed 2026-07-08 | `96b9f51f` |
+| P5 FAD Phase B | landed 2026-07-10; the twin owns its domain since `f18a50c8`, nested `upsampling` factor since `bd1597b6` | `c7cbf852`, `e4181cc6` |
+| P6 / P7 vector mode, D1 islands | landed through the vector-scheduling stream ([synthesis](../docs/vector-scheduling-synthesis-en.md)): a clocked block is a serial island; the clocked impulse fixtures pass the `cpp-vec0`/`cpp-vec1` lanes | `07223abb` and that stream |
+| P8 RAD Phase C (clock-aware tape) | **open**: `rad` across a boundary is refused (`FRS-PROP-0001`); a `rad` wholly inside one body works since `789668d5` | — |
+| P9 optimizations (D2, LPTV transpose, guard hoisting) | **open** | — |
+| S1–S2 `interleave` | landed 2026-07-08 | `c088ced6` |
+| S3 framed FFT | landed 2026-07-08 | `152ac985` |
+| S4 differentiable STFT (fad in the block) | landed 2026-07-10 ([status](fad-phase-b-s4-differentiable-stft-status-2026-07-09-en.md)) | `ae6afe45` |
+| S5 spectral performance under `-vec`, `rad`-STFT | **open**; the 1024-point STFT does not compile under `-vec` (journal 2026-10-16) | — |
+
+The `S5` commits of 2026-08-06 belong to the generated-table stream, not
+to this track. The spectral track continues in
+[`serializein-serializeout-spec-2026-10-13-en.md`](serializein-serializeout-spec-2026-10-13-en.md)
+(the `serializeout` overlap-add primitive) and
+[`fft-processing-gaps-analysis-2026-10-14-en.md`](fft-processing-gaps-analysis-2026-10-14-en.md),
+which now tracks what remains for FFT processing.
 
 Document family (cross-reference conventions unchanged):
 
@@ -85,7 +113,7 @@ Four workstreams, one semantic core:
 
 ## 2. faust-rs state as of 2026-07-07 (verified on `main-dev`)
 
-### 2.1 Nothing of roadmap P0–P9 has landed
+### 2.1 Nothing of roadmap P0–P9 has landed (as of 2026-07-07)
 
 Every point re-verified in the sources:
 

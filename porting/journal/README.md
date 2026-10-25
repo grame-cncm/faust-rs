@@ -185,7 +185,7 @@ Files are listed chronologically (oldest day first). Inside each file, entries a
 - [2026-10-21](./2026-10-21.md) (2 entries)
 - [2026-10-22](./2026-10-22.md) (2 entries)
 - [2026-10-24](./2026-10-24.md) (5 entries)
-- [2026-10-25](./2026-10-25.md) (3 entries)
+- [2026-10-25](./2026-10-25.md) (4 entries)
 - [2026-10-26](./2026-10-26.md) (5 entries)
 - [2026-10-27](./2026-10-27.md) (2 entries)
 - [2026-10-29](./2026-10-29.md) (6 entries)
