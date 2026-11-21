@@ -201,7 +201,24 @@ impl<'a> GeneratorInterpreter<'a> {
 
         match match_sig(self.arena, sig) {
             SigMatch::Int(v) => Ok(v as f64),
+            SigMatch::Int64(v) => Ok(v as f64),
             SigMatch::Real(v) => Ok(v),
+            // `-ftz 2` in double precision: `bitcast(x) & 0x7FF0000000000000`.
+            // A 64-bit pattern does not survive the `f64` evaluation domain,
+            // so the exponent test is computed on the bits directly; the
+            // result is only ever tested against zero by `select2`.
+            SigMatch::BinOp(BinOp::And, x, y)
+                if matches!(match_sig(self.arena, y), SigMatch::Int64(_))
+                    && matches!(match_sig(self.arena, x), SigMatch::BitCast(_)) =>
+            {
+                let (SigMatch::BitCast(real), SigMatch::Int64(mask)) =
+                    (match_sig(self.arena, x), match_sig(self.arena, y))
+                else {
+                    unreachable!("guarded above");
+                };
+                let bits = self.eval(real)?.to_bits().cast_signed();
+                Ok((bits & mask) as f64)
+            }
             SigMatch::BinOp(op, x, y) => {
                 let lhs = self.eval(x)?;
                 let rhs = self.eval(y)?;
@@ -229,9 +246,10 @@ impl<'a> GeneratorInterpreter<'a> {
             SigMatch::Max(x, y) => Ok(self.eval(x)?.max(self.eval(y)?)),
             SigMatch::FloatCast(x) => self.eval(x),
             SigMatch::IntCast(x) => Ok((self.eval(x)? as i32) as f64),
+            // `-ftz 2` in single precision: the `float` bits, exact in `f64`.
             SigMatch::BitCast(x) => {
                 let v = self.eval(x)?;
-                Ok((v as f32).to_bits() as i32 as f64)
+                Ok((v as f32).to_bits().cast_signed() as f64)
             }
             SigMatch::Sin(x) => Ok(self.eval(x)?.sin()),
             SigMatch::Cos(x) => Ok(self.eval(x)?.cos()),

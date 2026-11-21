@@ -1346,10 +1346,17 @@ fn emit_value(store: &FirStore, value: FirId) -> Result<String, CodegenError> {
             let value = emit_value(store, value)?;
             Ok(format!("(-{value})"))
         }
-        FirMatch::Cast { typ, value } | FirMatch::Bitcast { typ, value } => {
+        FirMatch::Cast { typ, value } => {
             let value = emit_value(store, value)?;
             Ok(emit_cast(&typ, &value))
         }
+        // A bitcast (`-ftz 2`) keeps the bits; rendering it as a cast would
+        // convert the value. `-ftz 2` is refused for Julia before lowering, as
+        // C++ does; this is the backstop for a FIR built by hand.
+        FirMatch::Bitcast { .. } => Err(CodegenError::new(
+            CodegenErrorCode::UnsupportedNode,
+            "bitcast is not supported by the Julia backend",
+        )),
         FirMatch::Select2 {
             cond,
             then_value,

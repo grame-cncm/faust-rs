@@ -1048,9 +1048,19 @@ fn emit_value(
             let value = emit_value(store, options, class_name, value)?;
             Ok(format!("(-{value})"))
         }
-        FirMatch::Cast { typ, value } | FirMatch::Bitcast { typ, value } => {
+        FirMatch::Cast { typ, value } => {
             let value = emit_value(store, options, class_name, value)?;
             Ok(format!("<{}>({value})", emit_type(&typ, options)))
+        }
+        // `-ftz 2` reads the exponent bits of a real: `<i32>(x)` would be a
+        // value conversion (0.5 -> 0, so every signal in (-1, 1) flushed to
+        // zero); `reinterpret<T>` keeps the bits, as upstream since #1407.
+        FirMatch::Bitcast { typ, value } => {
+            let value = emit_value(store, options, class_name, value)?;
+            Ok(format!(
+                "reinterpret<{}>({value})",
+                emit_type(&typ, options)
+            ))
         }
         FirMatch::Select2 {
             cond,

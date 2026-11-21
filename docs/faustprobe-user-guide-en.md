@@ -95,6 +95,7 @@ single-dash spellings, defaults, value checks and help text as `faust-rs`.
 | `-ss N`, `--scheduling-strategy N` | scheduling strategy (0 depth-first, the default) |
 | `-mcd N`, `-dlt N` | delay-line thresholds: shifted copy up to `-mcd` (default 16), exact-size buffer above `-dlt` |
 | `-ct 0\|1`, `--check-table 0\|1` | table index range check (default 1) |
+| `-ftz 0\|1\|2`, `--flush-to-zero 0\|1\|2` | flush subnormal values of the recursive signals to zero (default 0); `2` uses a bitcast of the exponent, `1` a comparison with the smallest normal number |
 | `-table-init runtime\|const`, `--table-init-sample-rate HZ` | how `rdtable`/`rwtable` content is produced |
 | `-bra-tape N` | samples one `rad` reverse tape holds, the largest `--block` over which the gradients of a `rad` through delays and recursions are exact (default 8192, a power of two) |
 

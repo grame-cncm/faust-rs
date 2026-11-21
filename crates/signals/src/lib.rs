@@ -326,6 +326,18 @@ impl<'a> SigBuilder<'a> {
     }
 
     #[must_use]
+    /// Builds one 64-bit integer literal (C++ `sigInt64`).
+    ///
+    /// The arena stores every integer as `i64`, so a value that fits `i32`
+    /// is the same node as [`Self::int`] and decodes as [`SigMatch::Int`];
+    /// only a value outside the `i32` range decodes as [`SigMatch::Int64`].
+    /// Its one producer in the pipeline is the `-ftz 2` exponent mask of
+    /// double precision (`0x7FF0000000000000`).
+    pub fn int64(&mut self, n: i64) -> SigId {
+        self.arena.int(n)
+    }
+
+    #[must_use]
     /// Builds one signal node for `real` and returns its `SigId`.
     pub fn real(&mut self, r: f64) -> SigId {
         self.arena.float(r)
@@ -1131,6 +1143,9 @@ impl<'a> SigBuilder<'a> {
 pub enum SigMatch<'a> {
     Unknown,
     Int(i32),
+    /// An integer literal outside the `i32` range (C++ `sigInt64`); see
+    /// [`SigBuilder::int64`].
+    Int64(i64),
     Real(f64),
     Input(i32),
     Output(i32, SigId),
@@ -1235,7 +1250,7 @@ pub fn match_sig<'a>(arena: &'a TreeArena, id: SigId) -> SigMatch<'a> {
     match &node.kind {
         NodeKind::Int(v) => match i32::try_from(*v) {
             Ok(v) => SigMatch::Int(v),
-            Err(_) => SigMatch::Unknown,
+            Err(_) => SigMatch::Int64(*v),
         },
         NodeKind::FloatBits(bits) => SigMatch::Real(f64::from_bits(*bits)),
         NodeKind::Tag(tag_id) => {

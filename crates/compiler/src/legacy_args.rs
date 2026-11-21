@@ -106,6 +106,13 @@ pub fn normalize_legacy_args(args: impl IntoIterator<Item = String>) -> Vec<Stri
             }
             continue;
         }
+        if arg == "-ftz" {
+            normalized.push("--ftz".to_owned());
+            if let Some(value) = it.next() {
+                normalized.push(value);
+            }
+            continue;
+        }
         if arg == "-ct" {
             normalized.push("--check-table".to_owned());
             if let Some(value) = it.next() {

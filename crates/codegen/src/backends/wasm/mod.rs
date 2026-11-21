@@ -1748,6 +1748,10 @@ impl ComputeSubsetLowerer<'_> {
                 function.instruction(&Instruction::I32Const(value));
                 Ok(())
             }
+            FirMatch::Int64 { value, .. } => {
+                function.instruction(&Instruction::I64Const(value));
+                Ok(())
+            }
             FirMatch::Float32 { value, .. } => {
                 function.instruction(&Instruction::F32Const(value));
                 Ok(())
@@ -1999,6 +2003,34 @@ impl ComputeSubsetLowerer<'_> {
                 )?;
                 Ok(())
             }
+            // `-ftz 2`: the bits of a real as the integer of its width (C++
+            // `WASMInstVisitor::visit(BitcastInst*)`).
+            FirMatch::Bitcast { typ, value } => {
+                let src_ty = self.store.value_type(value).ok_or_else(|| {
+                    WasmBackendError::new(
+                        WasmBackendErrorCode::UnsupportedFirNode,
+                        "missing value type for WASM bitcast",
+                    )
+                })?;
+                let instruction = match (
+                    wasm_val_type_for_fir(&src_ty, self.options)?,
+                    wasm_val_type_for_fir(&typ, self.options)?,
+                ) {
+                    (ValType::F32, ValType::I32) => Instruction::I32ReinterpretF32,
+                    (ValType::F64, ValType::I64) => Instruction::I64ReinterpretF64,
+                    (ValType::I32, ValType::F32) => Instruction::F32ReinterpretI32,
+                    (ValType::I64, ValType::F64) => Instruction::F64ReinterpretI64,
+                    (from, to) => {
+                        return Err(WasmBackendError::new(
+                            WasmBackendErrorCode::UnsupportedFirNode,
+                            format!("unsupported WASM bitcast {from:?} -> {to:?}"),
+                        ));
+                    }
+                };
+                self.lower_expr(value, function)?;
+                function.instruction(&instruction);
+                Ok(())
+            }
             FirMatch::Neg { value, typ } => {
                 match wasm_val_type_for_fir(&typ, self.options)? {
                     ValType::I32 => {
@@ -2066,7 +2098,14 @@ impl ComputeSubsetLowerer<'_> {
                 self.lower_expr(then_value, function)?;
                 self.lower_expr(else_value, function)?;
                 self.lower_expr(cond, function)?;
-                self.emit_cast_if_needed(&FirType::Bool, ValType::I32, function)?;
+                if self.store.value_type(cond) == Some(FirType::Int64) {
+                    // `select` takes an `i32` condition: the `-ftz 2` double
+                    // test `bits & mask` is an `i64`, compared to zero.
+                    function.instruction(&Instruction::I64Const(0));
+                    function.instruction(&Instruction::I64Ne);
+                } else {
+                    self.emit_cast_if_needed(&FirType::Bool, ValType::I32, function)?;
+                }
                 let _ = wasm_val_type_for_fir(&typ, self.options)?;
                 function.instruction(&Instruction::Select);
                 Ok(())
@@ -3141,6 +3180,10 @@ fn binop_instruction(
         (fir::FirBinOp::Le, ValType::I32) => Ok(Instruction::I32LeS),
         (fir::FirBinOp::Gt, ValType::I32) => Ok(Instruction::I32GtS),
         (fir::FirBinOp::Ge, ValType::I32) => Ok(Instruction::I32GeS),
+        // 64-bit integers only appear in the `-ftz 2` double exponent test.
+        (fir::FirBinOp::And, ValType::I64) => Ok(Instruction::I64And),
+        (fir::FirBinOp::Or, ValType::I64) => Ok(Instruction::I64Or),
+        (fir::FirBinOp::Xor, ValType::I64) => Ok(Instruction::I64Xor),
         (fir::FirBinOp::Add, ValType::F32) => Ok(Instruction::F32Add),
         (fir::FirBinOp::Sub, ValType::F32) => Ok(Instruction::F32Sub),
         (fir::FirBinOp::Mul, ValType::F32) => Ok(Instruction::F32Mul),

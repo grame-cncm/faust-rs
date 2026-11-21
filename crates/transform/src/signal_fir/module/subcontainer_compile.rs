@@ -72,6 +72,9 @@ pub(crate) fn compile_generator_sub_module(
         &crate::signal_prepare::PrepareOptions {
             check_table: spec.check_table,
             drop_clock_annotations: true,
+            // The payload comes out of the main forest, whose preparation
+            // already wrapped its recursive definitions under `-ftz`.
+            ..crate::signal_prepare::PrepareOptions::default()
         },
     )
     .map_err(|err| {

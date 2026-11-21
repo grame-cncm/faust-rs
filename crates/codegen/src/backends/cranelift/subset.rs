@@ -255,6 +255,7 @@ pub(crate) fn subset_expr_gap_reason(
 ) -> Option<String> {
     match match_fir(store, id) {
         FirMatch::Int32 { .. }
+        | FirMatch::Int64 { .. }
         | FirMatch::Bool { .. }
         | FirMatch::Float32 { .. }
         | FirMatch::Float64 { .. } => None,
@@ -351,7 +352,7 @@ pub(crate) fn subset_expr_gap_reason(
                     })
                 })
         }
-        FirMatch::Cast { value, .. } => {
+        FirMatch::Cast { value, .. } | FirMatch::Bitcast { value, .. } => {
             subset_expr_gap_reason(store, value, extern_data_symbols, extern_function_symbols)
         }
         FirMatch::LoadSoundfileLength { part, .. } => {

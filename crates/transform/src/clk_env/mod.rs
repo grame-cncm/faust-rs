@@ -544,6 +544,7 @@ impl<'a> Inference<'a> {
         match match_sig(self.arena, sig) {
             // Leaves: audio rate (bottom).
             SigMatch::Int(_)
+            | SigMatch::Int64(_)
             | SigMatch::Real(_)
             | SigMatch::Input(_)
             | SigMatch::Button(_)

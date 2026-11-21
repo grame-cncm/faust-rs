@@ -2,7 +2,7 @@
 
 Status: living compatibility registry
 
-Last reviewed: 2026-11-16 (slider scale warnings checked at evaluation, ported from Faust `master-dev` `0fc389b66`: DIFF-BEH-030 recorded); 2026-11-10 (`--outline` turns locals only passed to outlined methods into members: DIFF-CLI-018 updated); 2026-11-10 (`--outline` for C++, large methods split into methods of their own: DIFF-CLI-018 recorded); 2026-11-10 (`-json` made a C++-style companion and `-O` ported: DIFF-CLI-017 recorded); 2026-11-10 (generated tables shared across clock domains also when their generator has state: DIFF-BEH-029 corrected); 2026-11-09 (Mojo large methods outlined, long straight-line blocks cut into runs, large tables packed: DIFF-BACK-010 extended); 2026-11-08 (Mojo batch `compute` state promoted to locals: DIFF-BACK-010 extension updated); 2026-11-07 (`-lang mojo` from grame-cncm/faust#1293: DIFF-BACK-010 recorded, then extended with the Rust-only batch contract `MojoOptions::batch`); 2026-11-02 (guidance for an evaluation cycle through a delay, an unresolved import and the operator a composition mismatch may have wanted: added to DIFF-BEH-005 and DIFF-BEH-018); 2026-11-01 (guidance for a section of `-`, a name of an imported file and a size beside a `waveform`: added to DIFF-BEH-005); 2026-10-31 (syntax errors in the tokens of the language: DIFF-CLI-016 recorded); 2026-10-30 (`--color` for human diagnostics, `faust-rs` and `faustprobe`: DIFF-CLI-015 recorded); 2026-10-26 (C/C++ helpers guarded as in C++, `faust_wrap_*` under `FAUST_INT_WRAP` with the C++ ones as upstream's, C `faustmaxi`/`faustmini` under `FAUSTMAXI`: DIFF-BEH-028 recorded; one bargraph per bargraph signal: DIFF-BEH-027 recorded, the merged meters of `vumeter.dsp` an unrecorded difference closed; control characters of string literals: C++ `Symbol::get` turns every newline, tab and carriage return of a label, tooltip, `declare` value or foreign-function string into a space, and the parser now does the same, an unrecorded difference closed, test `crates/compiler/tests/string_literal_control_chars.rs`; `-uim` user-interface macros ported for C and C++: DIFF-CLI-014 recorded); 2026-10-18 (codegen factorization, [analysis §9](codegen-factorization-analysis-2026-10-18-en.md#9-outcome-2026-10-18): JSON widget `address` built as C++ `PathBuilder::buildPath` builds it, an unrecorded difference closed; codebox `min`/`max` and cmajor/codebox `>>>` now as upstream; DIFF-BACK-006 extended to rust, julia and asc; DIFF-BEH-005 backend module-shape diagnostics unified; the c, cpp, rust and cmajor banners copy upstream's `author`/`copyright`/`license`/`name`/`version` keys and the rust `metadata()` replays the compilation metadata, unrecorded differences closed); 2026-10-18 (reference spelling of the applied Box constructors: DIFF-API-009 narrowed; RAD through bargraphs: DIFF-SRC-002 gap closed; partial C++ Box/Signal headers: DIFF-API-009 recorded; `freeCMemory` missing from `libfaust-c.h`: DIFF-API-010 recorded, then closed (the header now declares it); `-mdoc` not ported: DIFF-GAP-020 recorded); 2026-10-17 (block-rate work in a boolean `ondemand`: DIFF-BEH-024 recorded; `pow(x, 1)` of an init-local constant: DIFF-BEH-022 updated); 2026-10-16 (shared pattern matchers: DIFF-GAP-018 recorded, then closed; isomorphic recursion merging: DIFF-BEH-021 recorded; small real powers: DIFF-BEH-022 recorded; late state join in sums: DIFF-BEH-023 recorded; reserved-word, unary-minus and arity-location diagnostics added to DIFF-SRC-001/002 and DIFF-BEH-005); full review 2026-08-13
+Last reviewed: 2026-11-21 (`-ftz 0|1|2` ported, with the `-ftz 2` code-generation fixes of Faust 2.95.1 / grame-cncm/faust#1407: DIFF-BEH-031 recorded, the missing option an unrecorded difference closed); 2026-11-16 (slider scale warnings checked at evaluation, ported from Faust `master-dev` `0fc389b66`: DIFF-BEH-030 recorded); 2026-11-10 (`--outline` turns locals only passed to outlined methods into members: DIFF-CLI-018 updated); 2026-11-10 (`--outline` for C++, large methods split into methods of their own: DIFF-CLI-018 recorded); 2026-11-10 (`-json` made a C++-style companion and `-O` ported: DIFF-CLI-017 recorded); 2026-11-10 (generated tables shared across clock domains also when their generator has state: DIFF-BEH-029 corrected); 2026-11-09 (Mojo large methods outlined, long straight-line blocks cut into runs, large tables packed: DIFF-BACK-010 extended); 2026-11-08 (Mojo batch `compute` state promoted to locals: DIFF-BACK-010 extension updated); 2026-11-07 (`-lang mojo` from grame-cncm/faust#1293: DIFF-BACK-010 recorded, then extended with the Rust-only batch contract `MojoOptions::batch`); 2026-11-02 (guidance for an evaluation cycle through a delay, an unresolved import and the operator a composition mismatch may have wanted: added to DIFF-BEH-005 and DIFF-BEH-018); 2026-11-01 (guidance for a section of `-`, a name of an imported file and a size beside a `waveform`: added to DIFF-BEH-005); 2026-10-31 (syntax errors in the tokens of the language: DIFF-CLI-016 recorded); 2026-10-30 (`--color` for human diagnostics, `faust-rs` and `faustprobe`: DIFF-CLI-015 recorded); 2026-10-26 (C/C++ helpers guarded as in C++, `faust_wrap_*` under `FAUST_INT_WRAP` with the C++ ones as upstream's, C `faustmaxi`/`faustmini` under `FAUSTMAXI`: DIFF-BEH-028 recorded; one bargraph per bargraph signal: DIFF-BEH-027 recorded, the merged meters of `vumeter.dsp` an unrecorded difference closed; control characters of string literals: C++ `Symbol::get` turns every newline, tab and carriage return of a label, tooltip, `declare` value or foreign-function string into a space, and the parser now does the same, an unrecorded difference closed, test `crates/compiler/tests/string_literal_control_chars.rs`; `-uim` user-interface macros ported for C and C++: DIFF-CLI-014 recorded); 2026-10-18 (codegen factorization, [analysis §9](codegen-factorization-analysis-2026-10-18-en.md#9-outcome-2026-10-18): JSON widget `address` built as C++ `PathBuilder::buildPath` builds it, an unrecorded difference closed; codebox `min`/`max` and cmajor/codebox `>>>` now as upstream; DIFF-BACK-006 extended to rust, julia and asc; DIFF-BEH-005 backend module-shape diagnostics unified; the c, cpp, rust and cmajor banners copy upstream's `author`/`copyright`/`license`/`name`/`version` keys and the rust `metadata()` replays the compilation metadata, unrecorded differences closed); 2026-10-18 (reference spelling of the applied Box constructors: DIFF-API-009 narrowed; RAD through bargraphs: DIFF-SRC-002 gap closed; partial C++ Box/Signal headers: DIFF-API-009 recorded; `freeCMemory` missing from `libfaust-c.h`: DIFF-API-010 recorded, then closed (the header now declares it); `-mdoc` not ported: DIFF-GAP-020 recorded); 2026-10-17 (block-rate work in a boolean `ondemand`: DIFF-BEH-024 recorded; `pow(x, 1)` of an init-local constant: DIFF-BEH-022 updated); 2026-10-16 (shared pattern matchers: DIFF-GAP-018 recorded, then closed; isomorphic recursion merging: DIFF-BEH-021 recorded; small real powers: DIFF-BEH-022 recorded; late state join in sums: DIFF-BEH-023 recorded; reserved-word, unary-minus and arity-location diagnostics added to DIFF-SRC-001/002 and DIFF-BEH-005); full review 2026-08-13
 
 C++ reference: `master-dev-ocpp-od-fir-2-FIR19` at `8eebea429`
 
@@ -1337,6 +1337,59 @@ to `FaustInstallPaths`. Evidence: `crates/compiler/tests/cli_architecture_paths.
 - Evidence: `crates/compiler/tests/slider_scale_warnings.rs`; the C++
   programs of `tests/warning-tests/scale-*.dsp` (Faust `master-dev`) give the
   same four cases.
+
+### DIFF-BEH-031 — `-ftz`: flush-to-zero of the recursive definitions
+
+- Status: `adapted`, 2026-11-21. Ported from C++ `FTZPromotionAlgebra`
+  (`compiler/transform/sigPromotion.cpp`), with the `-ftz 2` fixes of Faust
+  2.95.1 (commit `6eb72a052`, grame-cncm/faust#1407). Until then faust-rs
+  had no `-ftz` option and refused it as an unknown argument: an unrecorded
+  difference, closed.
+- Same as C++: `-ftz 1` wraps every real-typed recursive definition `x` in
+  `select2(abs(x) > MIN, 0, x)` (`FLT_MIN`, `DBL_MIN`; so `±MIN` itself is
+  flushed too), `-ftz 2` in `select2(bitcast(x) & EXP_MASK, 0, x)` (`int`
+  mask `2139095040`, `int64` mask `9218868437227405312`); integer
+  definitions are not wrapped; the wrapping runs after the first typing and
+  before promotion, and reaches the recursions of table generators. C and
+  C++ read the bits with the `faust_float_bits` / `faust_double_bits` helpers
+  of 2.95.1, token for token under the same `FAUST_FLOAT_BITS` guard, so a
+  faust-rs DSP and a C++ one share a translation unit. On
+  `process = 1-1' : + ~ *(-0.5);` the faust-rs C and C++ outputs give the
+  same samples as C++ 2.95.1, bit for bit, for `-ftz 0/1/2` in single and
+  double precision.
+- Differences:
+  - `-ftz 2` backends: faust-rs accepts `c`, `cpp`, `rust`, `fir`, `asc`,
+    `wasm`, `wast`, `cranelift`, and `interp` with `-single`; C++ accepts c,
+    cpp, ocpp, llvm, rust, fir, wast/wasm, and interp with `-single` (asc in
+    progress there). faust-rs has no ocpp nor LLVM backend (DIFF-GAP-009,
+    DIFF-GAP-010); `julia`, `mojo`, `codebox` and `cmajor` are refused, as
+    C++ refuses its julia, cmajor and codebox backends, with
+    `FRS-EXEC-FTZ2-BACKEND` (`'-ftz 2' can only be used with the ...
+    backends, or 'interp' with -single`), on the command line and at every
+    lowering entry point (`compiler::execution::validate_ftz_mode`).
+  - The C/C++ helpers are declared when the module contains a bitcast, which
+    only `-ftz 2` produces: the C++ test is `gFTZMode == 2`.
+  - The Rust backend writes `(f32::to_bits(x) as i32)` /
+    `(f64::to_bits(x) as i64)` where C++ writes `((x).to_bits().cast_signed())`:
+    the same value (a function argument, so no unary-minus precedence trap),
+    without needing Rust 1.87.
+  - `--table-init const` (Rust-only, DIFF-BEH-001): the generator
+    interpreter evaluates the wrapped definition, the double test on the bits
+    themselves.
+  - The compilation-options text prints `-ftz N` only when it is not 0
+    (DIFF-CLI-006); C++ always prints it.
+- Compatibility impact: none without the option. With it, the generated code
+  has the C++ shape and values; the backends listed above refuse `-ftz 2`
+  instead of emitting wrong code.
+- Evidence: `crates/compiler/tests/flush_to_zero.rs` (interpreter renders:
+  23 subnormal samples out of 1200 without the option, none with it, normal
+  samples unchanged; guard; text backends; option spellings),
+  `crates/cranelift-ffi/tests/flush_to_zero_probe.rs` (JIT, single and
+  double), `crates/normalize/src/ftz_promote.rs` tests (signal shape),
+  `wasm_lowers_the_ftz2_exponent_test_in_both_precisions`, the C, C++, Rust,
+  interpreter and Julia/codebox bitcast unit tests; the impulse suite runs
+  with `COMPILER_OPTS="-ftz 1"` / `"-ftz 2"` against the C++ reference
+  (journal 2026-11-21).
 
 ## 6. Additional backends and delivery forms
 

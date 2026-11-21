@@ -148,16 +148,72 @@ pub(crate) struct CFamilySyntax {
     /// C, `false` in C++ — a pre-existing cosmetic divergence preserved
     /// data-driven; see the plan document §2.8).
     pub switch_default_break: bool,
-    /// Opening token of a `Bitcast` type-punning expression, up to the target
-    /// type (`"*reinterpret_cast<"` in C++ — matching upstream `-ftz 2`
-    /// output; `"*(("` in C).
-    pub bitcast_open: &'static str,
-    /// Middle token of a `Bitcast`, between the target type and the operand
-    /// (`"*>(&"` in C++, `"*)&"` in C).
-    pub bitcast_mid: &'static str,
-    /// Closing token of a `Bitcast` (`")"` in both today, kept as a leaf for
-    /// symmetry with the other two).
-    pub bitcast_close: &'static str,
+}
+
+/// The helper reading the bits of a `float` as an `int` (`-ftz 2`).
+pub(crate) const FLOAT_BITS_HELPER: &str = "faust_float_bits";
+/// The helper reading the bits of a `double` as an `int64_t` (`-ftz 2`).
+pub(crate) const DOUBLE_BITS_HELPER: &str = "faust_double_bits";
+
+/// Whether `module` contains a `Bitcast`, so its C/C++ header must declare
+/// the bit-reading helpers. `-ftz 2` is the one producer of bitcasts, so
+/// this is the C++ `gGlobal->gFTZMode == 2` test of
+/// `CCodeContainer::produceClass` / `CPPCodeContainer::produceClass`, read
+/// from the code itself.
+pub(crate) fn module_uses_bitcast(store: &FirStore, module: FirId) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![module];
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if matches!(match_fir(store, id), FirMatch::Bitcast { .. }) {
+            return true;
+        }
+        stack.extend(fir::fir_match_children(store, id));
+    }
+    false
+}
+
+/// Declares `faust_float_bits` / `faust_double_bits`, which read the bits of
+/// a real through `memcpy`: valid on any expression, without breaking strict
+/// aliasing, and compiled to a register move.
+///
+/// Token for token the block of upstream `CPPCodeContainer::produceClass` /
+/// `CCodeContainer::produceClass` (Faust 2.95.1, commit `6eb72a052`, issue
+/// #1407), with its `FAUST_FLOAT_BITS` guard: several DSPs, from either
+/// compiler, can share one translation unit, and the C++ `inline` bodies stay
+/// one definition across units. `c_style` selects the C spelling (`static
+/// inline`, `<stdint.h>` / `<string.h>`, unqualified `memcpy`).
+pub(crate) fn emit_float_bits_helpers(out: &mut String, c_style: bool) {
+    use std::fmt::Write as _;
+    let _ = writeln!(out, "#ifndef FAUST_FLOAT_BITS");
+    let _ = writeln!(out, "#define FAUST_FLOAT_BITS");
+    if c_style {
+        let _ = writeln!(out, "#include <stdint.h>");
+        let _ = writeln!(out, "#include <string.h>");
+        let _ = writeln!(
+            out,
+            "static inline int {FLOAT_BITS_HELPER}(float x) {{ int r; memcpy(&r, &x, sizeof(r)); return r; }}"
+        );
+        let _ = writeln!(
+            out,
+            "static inline int64_t {DOUBLE_BITS_HELPER}(double x) {{ int64_t r; memcpy(&r, &x, sizeof(r)); return r; }}"
+        );
+    } else {
+        let _ = writeln!(out, "#include <cstdint>");
+        let _ = writeln!(out, "#include <cstring>");
+        let _ = writeln!(
+            out,
+            "inline int {FLOAT_BITS_HELPER}(float x) {{ int r; std::memcpy(&r, &x, sizeof(r)); return r; }}"
+        );
+        let _ = writeln!(
+            out,
+            "inline int64_t {DOUBLE_BITS_HELPER}(double x) {{ int64_t r; std::memcpy(&r, &x, sizeof(r)); return r; }}"
+        );
+    }
+    let _ = writeln!(out, "#endif");
+    let _ = writeln!(out);
 }
 
 /// Rendering mode for statement/expression emission.
@@ -711,10 +767,10 @@ pub(crate) fn allocated_sub_containers(store: &FirStore, block: FirId) -> Vec<(S
 /// This keeps each backend's error behavior and language-only surface exactly
 /// where it was: the shared core owns only the intersection, plus the
 /// per-drift closures decided with their own oracle checks — `Bitcast`
-/// (DRIFT 2, plan §2.2) is shared here with per-language spelling leaves:
-/// `c` gains support it never had, `cpp` replaces its former `bitcast<T>(v)`
-/// spelling (which named a helper neither the backend nor upstream defines)
-/// with the upstream `-ftz 2` form.
+/// (DRIFT 2, plan §2.2) is shared here, as a call of the
+/// `faust_float_bits` / `faust_double_bits` helpers that
+/// [`emit_float_bits_helpers`] declares (the upstream form since Faust
+/// 2.95.1, issue #1407).
 pub(crate) fn emit_value_common<E>(
     store: &FirStore,
     ctx: &CFamilyValueCtx<'_, E>,
@@ -764,22 +820,24 @@ pub(crate) fn emit_value_common<E>(
             Ok(value) => Ok(format!("(({})({value}))", (ctx.render_type)(&typ))),
             Err(err) => Err(err),
         },
-        // Type punning via pointer reinterpretation, matching upstream
-        // `-ftz 2` output (`*reinterpret_cast<int*>(&v)` in C++; C uses the
-        // corrected `*((int*)&v)` spelling of the same intent — upstream C's
-        // own `BitcastInst` visitor is a known-broken TODO). Like upstream,
-        // this requires the operand to render as an addressable expression;
-        // FIR producers cache bitcast operands into named temporaries.
-        FirMatch::Bitcast { typ, value } => match (ctx.recurse)(value) {
-            Ok(value) => Ok(format!(
-                "{}{}{}{value}{}",
-                ctx.syntax.bitcast_open,
-                (ctx.render_type)(&typ),
-                ctx.syntax.bitcast_mid,
-                ctx.syntax.bitcast_close
-            )),
-            Err(err) => Err(err),
-        },
+        // Only `-ftz 2` creates bitcasts: a real of the internal precision
+        // to the integer of its width. The operand is often an expression
+        // (`-fTemp0`), whose address cannot be taken, and a pointer pun
+        // breaks strict aliasing: the bits are copied by the helpers that
+        // `emit_float_bits_helpers` declares in the header (upstream C/C++
+        // since 2.95.1, issue #1407). Any other bitcast is left to the
+        // caller's unsupported-node error.
+        FirMatch::Bitcast { typ, value } => {
+            let helper = match typ {
+                FirType::Int32 => FLOAT_BITS_HELPER,
+                FirType::Int64 => DOUBLE_BITS_HELPER,
+                _ => return None,
+            };
+            match (ctx.recurse)(value) {
+                Ok(value) => Ok(format!("{helper}({value})")),
+                Err(err) => Err(err),
+            }
+        }
         FirMatch::Select2 {
             cond,
             then_value,
@@ -1284,9 +1342,6 @@ mod tests {
         faustfloat_cast_open: "FAUSTFLOAT(",
         faustfloat_cast_close: ")",
         switch_default_break: false,
-        bitcast_open: "*reinterpret_cast<",
-        bitcast_mid: "*>(&",
-        bitcast_close: ")",
     };
 
     #[test]
@@ -1432,9 +1487,6 @@ mod tests {
             faustfloat_cast_open: "(FAUSTFLOAT)",
             faustfloat_cast_close: "",
             switch_default_break: true,
-            bitcast_open: "*((",
-            bitcast_mid: "*)&",
-            bitcast_close: ")",
         };
         assert_eq!(emit_type(&FirType::Bool, &TEST_SYNTAX, "q", "f"), "bool");
         assert_eq!(emit_type(&FirType::Bool, &c_like, "q", "f"), "int");

@@ -97,18 +97,31 @@ impl<R: FbcReal> FirToFbcCompiler<R> {
 
     /// # Source provenance (C++)
     /// - `visit(BitcastInst*)`.
+    ///
+    /// Only `float` <-> `int32` exists: the integer stack is 32-bit, so a
+    /// `double` -> `int64` bitcast (`-ftz 2 -double`) has no opcode, as in
+    /// C++ (an assertion there). Refused here instead of reading the low 32
+    /// bits of the double, which would test the mantissa, not the exponent.
     pub(super) fn compile_bitcast(
         &mut self,
         store: &FirStore,
         typ: &FirType,
         value: FirId,
     ) -> Result<(), CompileError> {
-        self.compile_node(store, value)?;
-        let opcode = if is_int_type(typ) {
-            FbcOpcode::BitcastInt
-        } else {
-            FbcOpcode::BitcastReal
+        let source = store.value_type(value);
+        let opcode = match (source.as_ref(), typ) {
+            (Some(FirType::Float32), FirType::Int32) => FbcOpcode::BitcastInt,
+            (Some(FirType::Int32), FirType::Float32) => FbcOpcode::BitcastReal,
+            _ => {
+                return Err(CompileError::UnsupportedNode {
+                    description: format!(
+                        "bitcast from {source:?} to {typ:?} (the interpreter only reinterprets \
+                         float <-> int32; -ftz 2 needs -single)"
+                    ),
+                });
+            }
         };
+        self.compile_node(store, value)?;
         self.current_block.push(FbcInstruction::new(opcode));
         Ok(())
     }

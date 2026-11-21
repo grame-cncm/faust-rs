@@ -602,7 +602,7 @@ impl LinearityAnalyzer {
         }
 
         match match_sig(arena, sig) {
-            SigMatch::Int(_) | SigMatch::Real(_) => ExprClass::constant(),
+            SigMatch::Int(_) | SigMatch::Int64(_) | SigMatch::Real(_) => ExprClass::constant(),
             SigMatch::Input(_)
             | SigMatch::Button(_)
             | SigMatch::Checkbox(_)

@@ -129,6 +129,21 @@ pub(crate) fn validate_cli_arguments(cli: &CliArgs) -> Option<usize> {
         }
     }
 
+    // `-ftz 2` needs a real-to-integer bitcast only some backends implement:
+    // refuse the others before parsing, as C++ `global::processCmdline`
+    // does. A backend selected without `-lang` is checked again at the
+    // lowering dispatch.
+    if let Some(lang) = cli.lang
+        && let Err(error) = compiler::execution::validate_ftz_mode(
+            cli_backend_id(lang),
+            cli.compile.ftz_mode(),
+            cli.compile.real_type(),
+        )
+    {
+        eprintln!("ERROR : {error}");
+        std::process::exit(1);
+    }
+
     // In source mode `--json` is not a mode: as C++ `-json`, it adds the JSON
     // companion to whatever backend runs (C++ by default). Only the Rust-only
     // `--fir-fixture` mode, which has no DSP input to name a companion after,

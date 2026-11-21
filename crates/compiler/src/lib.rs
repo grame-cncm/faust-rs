@@ -159,6 +159,7 @@ pub use transform::signal_fir::{
     VectorFallbackReason, VectorPipelineStatus,
 };
 use transform::signal_fir::{SignalFirError, SignalFirErrorCode, SignalFirOptions};
+pub use transform::signal_prepare::FtzMode;
 use ui::UiProgram;
 
 /// Parse + eval + propagate output package.
@@ -661,6 +662,9 @@ pub struct Compiler {
     /// reference compiler's `gGlobal->gCheckTable`: unprovable table indexes
     /// are clamped at the signal level; off emits raw accesses (`-ct 0`).
     check_table: bool,
+    /// Flush-to-zero wrapping of the real recursive definitions (`-ftz`,
+    /// default off). Mirrors the reference compiler's `gGlobal->gFTZMode`.
+    ftz: FtzMode,
     /// Codegen strategy for `compute()`: scalar (default) or vector mode
     /// (`-vec`/`-vs`/`-lv`).
     ///
@@ -753,6 +757,7 @@ impl Compiler {
             table_init_mode: TableInitMode::default(),
             table_init_sample_rate: None,
             check_table: true,
+            ftz: FtzMode::Off,
             delay_line_threshold: u32::MAX,
             bra_tape_block_size: transform::signal_fir::DEFAULT_BRA_TAPE_BLOCK_SIZE,
             compute_mode: ComputeMode::Scalar,
@@ -874,6 +879,31 @@ impl Compiler {
     pub fn with_check_table(mut self, enabled: bool) -> Self {
         self.check_table = enabled;
         self
+    }
+
+    #[must_use]
+    /// Sets the flush-to-zero wrapping of the real recursive definitions
+    /// (`-ftz 0|1|2`; default [`FtzMode::Off`]).
+    ///
+    /// `-ftz 2` reads the exponent bits through a real-to-integer bitcast,
+    /// which only some backends implement: [`ftz_mode_backend_error`] is the
+    /// check the command line applies before compiling.
+    pub fn with_ftz(mut self, mode: FtzMode) -> Self {
+        self.ftz = mode;
+        self
+    }
+
+    /// The flush-to-zero mode (`-ftz`) this compiler applies.
+    #[must_use]
+    pub fn ftz(&self) -> FtzMode {
+        self.ftz
+    }
+
+    fn prepare_policy(&self) -> signal_lowering::PreparePolicy {
+        signal_lowering::PreparePolicy {
+            check_table: self.check_table,
+            ftz: self.ftz,
+        }
     }
 
     /// Sets the max-copy-delay threshold (`-mcd N`).
@@ -1005,7 +1035,7 @@ impl Compiler {
             processing_api: self.processing_api,
             table_init_mode: self.table_init_mode,
             table_init_sample_rate: self.table_init_sample_rate,
-            check_table: self.check_table,
+            prepare: self.prepare_policy(),
             timing_sink: self.timing_sink.clone(),
         }
     }
@@ -1049,7 +1079,7 @@ impl Compiler {
             self.processing_api,
             self.table_init_mode,
             self.table_init_sample_rate,
-            self.check_table,
+            self.prepare_policy(),
             module_name,
         )
         .map_err(|error| lower_fir_error_to_compiler(source, signals, error))
@@ -1073,6 +1103,8 @@ impl Compiler {
         let options = transform::signal_prepare::PrepareOptions {
             check_table: true,
             drop_clock_annotations: false,
+            ftz: self.ftz,
+            ftz_precision: self.real_type.ftz_precision(),
         };
         match transform::signal_prepare::prepare_signals_for_fir_verified_with_options(
             &signals.parse.state.arena,

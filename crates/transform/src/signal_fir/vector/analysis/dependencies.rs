@@ -349,6 +349,7 @@ pub fn signal_dependencies(
 
     match match_sig(arena, sig) {
         SigMatch::Int(_)
+        | SigMatch::Int64(_)
         | SigMatch::Real(_)
         | SigMatch::Input(_)
         | SigMatch::Button(_)

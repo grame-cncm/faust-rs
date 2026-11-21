@@ -217,6 +217,7 @@ impl<'a> SignalToFirLower<'a> {
 
         let lowered = match match_sig(self.arena, sig) {
             SigMatch::Int(value) => self.lower_int32_const(value),
+            SigMatch::Int64(value) => FirBuilder::new(&mut self.store).int64(value),
             // Real constant: emitted at internal precision (Float32 or Float64).
             SigMatch::Real(value) => self.float_const(value),
             SigMatch::Input(index) => self.lower_input(index)?,
@@ -241,10 +242,10 @@ impl<'a> SignalToFirLower<'a> {
                 self.lower_delay_state(sig, value, init)?
             }
             SigMatch::IntCast(value) => self.lower_cast(FirType::Int32, value)?,
-            // BitCast and FloatCast convert to the internal real type, not to
-            // FaustFloat: they are integer↔float reinterpretation/coercion
-            // operations used in internal DSP computation.
-            SigMatch::BitCast(value) => self.lower_bitcast(self.real_ty(), value)?,
+            // BitCast reinterprets a real of the internal precision as the
+            // integer of its width (`-ftz 2`); FloatCast converts to the
+            // internal real type, not to FaustFloat.
+            SigMatch::BitCast(value) => self.lower_bitcast(sig, value)?,
             SigMatch::FloatCast(value) => self.lower_cast(self.real_ty(), value)?,
             SigMatch::Select2(cond, else_value, then_value) => {
                 self.lower_select2(sig, cond, then_value, else_value)?

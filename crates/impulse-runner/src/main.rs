@@ -98,6 +98,15 @@ fn real_main(options: Options) -> Result<String, String> {
     import_dirs.reverse();
     let search_paths = merge_import_search_paths(&options.dsp, &import_dirs);
 
+    // This runner compiles to FIR and runs the interpreter itself, past the
+    // `-lang interp` dispatch: apply its `-ftz 2` check here.
+    compiler::execution::validate_ftz_mode(
+        "interp",
+        options.compile.ftz_mode(),
+        options.compile.real_type(),
+    )
+    .map_err(|e| format!("{}: {e}", options.dsp.display()))?;
+
     let compiler = options
         .compile
         .apply(Compiler::new())

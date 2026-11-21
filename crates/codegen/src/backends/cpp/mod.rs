@@ -74,9 +74,6 @@ const SYNTAX: CFamilySyntax = CFamilySyntax {
     faustfloat_cast_open: "FAUSTFLOAT(",
     faustfloat_cast_close: ")",
     switch_default_break: false,
-    bitcast_open: "*reinterpret_cast<",
-    bitcast_mid: "*>(&",
-    bitcast_close: ")",
 };
 
 /// C++ backend options for module-first emission.
@@ -367,6 +364,11 @@ fn generate_cpp_module_step(
         options.compile_options.as_deref(),
         &crate::backends::c_family::ForeignDependencies::of(store, module_id),
     );
+    // `-ftz 2` reads the exponent bits of real values (issue #1407): the
+    // helpers follow the integer-wrap ones, as in C++ `produceClass`.
+    if crate::backends::c_family::module_uses_bitcast(store, module_id) {
+        crate::backends::c_family::emit_float_bits_helpers(&mut out, false);
+    }
     if let Some(namespace) = options.namespace.as_deref() {
         let _ = writeln!(out, "namespace {namespace} {{");
         let _ = writeln!(out);
@@ -1886,12 +1888,10 @@ fn emit_var_ref(name: &str, _access: fir::AccessType) -> String {
 /// Emits one FIR value expression into a C++ expression string.
 ///
 /// The arms shared with the `c` backend live in
-/// [`c_family::emit_value_common`] — including `Bitcast`, which now renders
-/// as `*reinterpret_cast<T*>(&v)` from the [`SYNTAX`] leaves, matching
-/// upstream `-ftz 2` output (DRIFT 2 closure, C-family plan §2.2; the former
-/// `bitcast<T>(v)` spelling named a helper neither this backend nor upstream
-/// defines). Only the C++-specific arms (`Quad`/`FixedPoint`/array literals,
-/// `NewDsp`) remain here.
+/// [`c_family::emit_value_common`] — including `Bitcast` (`-ftz 2`), which
+/// renders as a `faust_float_bits(v)` / `faust_double_bits(v)` call, as
+/// upstream does since 2.95.1 (issue #1407). Only the C++-specific arms
+/// (`Quad`/`FixedPoint`/array literals, `NewDsp`) remain here.
 fn emit_value(
     store: &FirStore,
     options: &CppOptions,
@@ -2186,20 +2186,23 @@ mod tests {
     }
 
     #[test]
-    /// DRIFT 2 regression (C-family plan §2.2): `Bitcast` renders as
-    /// `*reinterpret_cast<T*>(&v)`, byte-matching the upstream C++ compiler's
-    /// `-ftz 2` output (`*reinterpret_cast<int*>(&fTemp0SE)`); the former
-    /// `bitcast<T>(v)` spelling named a template neither this backend's
-    /// header nor upstream defines, so it could not even compile if reached.
-    fn bitcast_renders_upstream_reinterpret_cast_form() {
+    /// `-ftz 2` bitcast (issue #1407): the upstream 2.95.1 helper call, valid
+    /// on an expression operand where `*reinterpret_cast<int*>(&x)` — the
+    /// former spelling — did not compile.
+    fn bitcast_renders_a_bits_helper_call_on_any_operand() {
         let mut store = FirStore::new();
         let mut b = FirBuilder::new(&mut store);
-        let operand = b.load_var("fTemp0", fir::AccessType::Stack, FirType::Float32);
-        let bitcast = b.bitcast(FirType::Int32, operand);
+        let f = b.load_var("fTemp0", fir::AccessType::Stack, FirType::Float32);
+        let neg = b.neg(f, FirType::Float32);
+        let bits32 = b.bitcast(FirType::Int32, neg);
+        let d = b.load_var("fTemp1", fir::AccessType::Stack, FirType::Float64);
+        let bits64 = b.bitcast(FirType::Int64, d);
 
         let options = CppOptions::default();
-        let rendered = emit_value(&store, &options, bitcast).expect("Bitcast renders");
-        assert_eq!(rendered, "*reinterpret_cast<int*>(&fTemp0)");
+        let rendered = emit_value(&store, &options, bits32).expect("Bitcast renders");
+        assert_eq!(rendered, "faust_float_bits((-fTemp0))");
+        let rendered = emit_value(&store, &options, bits64).expect("Bitcast renders");
+        assert_eq!(rendered, "faust_double_bits(fTemp1)");
     }
 
     #[test]

@@ -44,6 +44,12 @@ function parseArgs(argv) {
       doublePrecision = false;
     } else if (arg === "-vec") {
       compilerArgs.push("-vec");
+    } else if (arg === "-ftz" || arg === "--ftz" || arg === "--flush-to-zero") {
+      // Flush-to-zero wrapping of the recursive signals; forwarded verbatim.
+      i += 1;
+      if (i >= argv.length) throw new Error(`${arg} requires a value`);
+      if (!/^[012]$/.test(argv[i])) throw new Error(`invalid -ftz mode: ${argv[i]}`);
+      compilerArgs.push("-ftz", argv[i]);
     } else if (arg === "-vs" || arg === "-lv" || arg === "-ss" || arg === "--scheduling-strategy" || arg === "--table-init") {
       i += 1;
       if (i >= argv.length) throw new Error(`${arg} requires a value`);

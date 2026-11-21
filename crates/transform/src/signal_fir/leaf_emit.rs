@@ -255,12 +255,23 @@ pub(in crate::signal_fir) fn emit_binop(
             expected: typ.clone(),
         })
     })?;
+    // A bitwise operator over two 64-bit integers stays 64-bit: the `-ftz 2`
+    // test of double precision ANDs the `Int64` bitcast of a real with the
+    // `Int64` exponent mask (C++ infers the FIR type from the operands).
+    let typ = if matches!(fir_op, FirBinOp::And | FirBinOp::Or | FirBinOp::Xor)
+        && lhs_ty == FirType::Int64
+        && rhs_ty == FirType::Int64
+    {
+        FirType::Int64
+    } else {
+        typ
+    };
     let operands_ok = match op {
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
             lhs_ty == typ && rhs_ty == typ
         }
         BinOp::And | BinOp::Or | BinOp::Xor | BinOp::Lsh | BinOp::ARsh | BinOp::LRsh => {
-            lhs_ty == FirType::Int32 && rhs_ty == FirType::Int32
+            lhs_ty == typ && rhs_ty == typ
         }
         BinOp::Gt | BinOp::Lt | BinOp::Ge | BinOp::Le | BinOp::Eq | BinOp::Ne => {
             lhs_ty == rhs_ty
@@ -275,6 +286,32 @@ pub(in crate::signal_fir) fn emit_binop(
         }));
     }
     Ok(FirBuilder::new(store).binop(fir_op, lhs, rhs, typ))
+}
+
+/// The integer type a real of the internal precision bitcasts to: `Int32`
+/// for `Float32`, `Int64` for `Float64` (C++
+/// `InstructionsCompiler::generateBitCast`). Only `-ftz 2` produces
+/// `SIGBITCAST`, to test the exponent bits of a recursive definition; the
+/// quad and fixed-point precisions have no integer of their width and are
+/// never wrapped, so `None` there.
+pub(in crate::signal_fir) fn bitcast_int_type(real_ty: &FirType) -> Option<FirType> {
+    match real_ty {
+        FirType::Float32 => Some(FirType::Int32),
+        FirType::Float64 => Some(FirType::Int64),
+        _ => None,
+    }
+}
+
+/// Emits a real-to-integer bitcast of an already-lowered operand at the
+/// internal precision (see [`bitcast_int_type`]); `None` when the precision
+/// has no integer of its width.
+pub(in crate::signal_fir) fn emit_bitcast(
+    store: &mut FirStore,
+    real_ty: &FirType,
+    value: FirId,
+) -> Option<FirId> {
+    let typ = bitcast_int_type(real_ty)?;
+    Some(FirBuilder::new(store).bitcast(typ, value))
 }
 
 /// Emits one unary math intrinsic call at the internal real precision and

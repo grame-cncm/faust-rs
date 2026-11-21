@@ -800,6 +800,7 @@ impl PureVectorLowerer<'_> {
         }
         let value = match match_sig(self.prepared.arena(), sig) {
             SigMatch::Int(value) => FirBuilder::new(&mut self.store).int32(value),
+            SigMatch::Int64(value) => FirBuilder::new(&mut self.store).int64(value),
             SigMatch::Real(value) => self.float_const(value),
             SigMatch::FConst(_, name, _) => self.lower_fconst(signal_id, name)?,
             SigMatch::FVar(kind, name, _) => self.lower_fvar(signal_id, kind, name)?,
@@ -879,7 +880,7 @@ impl PureVectorLowerer<'_> {
             }
             SigMatch::BitCast(value) => {
                 let value = self.lower_dep(scope, value, cur)?;
-                FirBuilder::new(&mut self.store).bitcast(self.real_type.clone(), value)
+                self.bitcast(signal_id, value)?
             }
             SigMatch::Select2(cond, else_value, then_value) => {
                 let cond = self.lower_dep(scope, cond, cur)?;
@@ -2184,6 +2185,18 @@ impl PureVectorLowerer<'_> {
         let i0 = builder.load_var("i0", AccessType::Loop, FirType::Int32);
         let raw = builder.load_table(alias, AccessType::Stack, i0, FirType::FaustFloat);
         Ok(builder.cast(self.real_type.clone(), raw))
+    }
+
+    /// `-ftz 2`: the bits of a real of the internal precision as the integer
+    /// of its width (see [`leaf_emit::emit_bitcast`]).
+    fn bitcast(&mut self, signal_id: u64, value: FirId) -> Result<FirId, PureVectorLowerError> {
+        let real_type = self.real_type.clone();
+        leaf_emit::emit_bitcast(&mut self.store, &real_type, value).ok_or_else(|| {
+            PureVectorLowerError::UnsupportedSignal {
+                signal_id,
+                expression: "SIGBITCAST needs a single or double internal precision".to_owned(),
+            }
+        })
     }
 
     fn float_const(&mut self, value: f64) -> FirId {

@@ -63,9 +63,6 @@ const SYNTAX: CFamilySyntax = CFamilySyntax {
     faustfloat_cast_open: "(FAUSTFLOAT)",
     faustfloat_cast_close: "",
     switch_default_break: true,
-    bitcast_open: "*((",
-    bitcast_mid: "*)&",
-    bitcast_close: ")",
 };
 
 /// C backend options for module-first emission.
@@ -261,6 +258,11 @@ fn generate_c_module_step(
         mem0.is_some(),
         &crate::backends::c_family::ForeignDependencies::of(store, module_id),
     );
+    // `-ftz 2` reads the exponent bits of real values (issue #1407): the
+    // helpers follow the integer-wrap ones, as in C++ `produceClass`.
+    if crate::backends::c_family::module_uses_bitcast(store, module_id) {
+        crate::backends::c_family::emit_float_bits_helpers(&mut out, true);
+    }
     if mem0.is_some() {
         let _ = writeln!(out, "static faust_memory_manager* fClassManager = NULL;");
         let _ = writeln!(out, "static int fClassSampleRate = 0;");
@@ -1496,14 +1498,10 @@ fn emit_stmt(
 /// Emits one FIR value expression into a C expression string.
 ///
 /// All arms shared with the `cpp` backend live in
-/// [`c_family::emit_value_common`] — including `Bitcast`, which this backend
-/// previously had no arm for and hard-failed on (DRIFT 2 closure, C-family
-/// plan §2.2). It renders as `*((T*)&v)` from the [`SYNTAX`] leaves: the
-/// corrected spelling of what upstream C's `BitcastInst` visitor evidently
-/// intends — upstream's own `-ftz 2` C output is garbled/uncompilable text
-/// (`*((int*(&v ...`, a known-broken TODO in `c_instructions.hh`), so the
-/// oracle here is the upstream *C++* form transposed to a C-style pointer
-/// cast. This backend has no language-only value arms today.
+/// [`c_family::emit_value_common`] — including `Bitcast` (`-ftz 2`), which
+/// renders as a `faust_float_bits(v)` / `faust_double_bits(v)` call, as
+/// upstream C does since 2.95.1 (issue #1407). This backend has no
+/// language-only value arms today.
 fn emit_value(store: &FirStore, options: &COptions, value: FirId) -> Result<String, CodegenError> {
     let ctx = c_family::CFamilyValueCtx {
         syntax: &SYNTAX,
@@ -1650,21 +1648,24 @@ mod tests {
     }
 
     #[test]
-    /// DRIFT 2 regression (C-family plan §2.2): `Bitcast` — previously a
-    /// hard error in this backend — renders as `*((T*)&v)`. Upstream C's own
-    /// `BitcastInst` visitor emits garbled, uncompilable text (a known-broken
-    /// TODO in `c_instructions.hh`), so the oracle is the upstream C++
-    /// `-ftz 2` form (`*reinterpret_cast<int*>(&v)`) transposed to a C-style
-    /// pointer cast — the spelling the upstream visitor evidently intends.
-    fn bitcast_renders_c_pointer_cast_form() {
+    /// `-ftz 2` bitcast (issue #1407): the bits are read by a helper call,
+    /// valid on an expression operand (`-fTemp0`, an rvalue whose address a
+    /// pointer pun could not take), `float` to `int` and `double` to
+    /// `int64_t`.
+    fn bitcast_renders_a_bits_helper_call_on_any_operand() {
         let mut store = FirStore::new();
         let mut b = FirBuilder::new(&mut store);
-        let operand = b.load_var("fTemp0", fir::AccessType::Stack, FirType::Float32);
-        let bitcast = b.bitcast(FirType::Int32, operand);
+        let f = b.load_var("fTemp0", fir::AccessType::Stack, FirType::Float32);
+        let neg = b.neg(f, FirType::Float32);
+        let bits32 = b.bitcast(FirType::Int32, neg);
+        let d = b.load_var("fTemp1", fir::AccessType::Stack, FirType::Float64);
+        let bits64 = b.bitcast(FirType::Int64, d);
 
         let options = COptions::default();
-        let rendered = super::emit_value(&store, &options, bitcast).expect("Bitcast renders");
-        assert_eq!(rendered, "*((int*)&fTemp0)");
+        let rendered = super::emit_value(&store, &options, bits32).expect("Bitcast renders");
+        assert_eq!(rendered, "faust_float_bits((-fTemp0))");
+        let rendered = super::emit_value(&store, &options, bits64).expect("Bitcast renders");
+        assert_eq!(rendered, "faust_double_bits(fTemp1)");
     }
 
     #[test]

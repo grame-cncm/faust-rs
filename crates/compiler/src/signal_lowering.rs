@@ -15,7 +15,7 @@
 
 use super::*;
 
-use crate::execution::{ExecutionOptionsError, validate_execution_options};
+use crate::execution::{ExecutionOptionsError, validate_execution_options, validate_ftz_mode};
 
 // ─── Signal-to-FIR lower errors ───────────────────────────────────────────────
 
@@ -158,6 +158,34 @@ pub(crate) fn time_phase_with_sink<T>(
 
 // ─── Signal-to-FIR lower functions ───────────────────────────────────────────
 
+/// The option checks every backend dispatch runs before lowering: the
+/// execution options (`-ec`, `-os`, `-vec`) and `-ftz 2`.
+fn validate_backend_options(
+    backend: &str,
+    ctx: &SignalLoweringContext,
+) -> Result<(), ExecutionOptionsError> {
+    validate_execution_options(
+        backend,
+        ctx.control_rate_mode,
+        ctx.processing_api,
+        ctx.compute_mode,
+    )?;
+    validate_ftz_mode(backend, ctx.prepare.ftz, ctx.real_type)
+}
+
+/// The signal-preparation policies of the command line, threaded together
+/// from the facade to `SignalFirOptions`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PreparePolicy {
+    /// Signal-level table access protection (`-ct`, default on): gates the
+    /// check-table pass in signal preparation. Off reproduces the reference
+    /// compiler's `-ct 0` raw-access contract.
+    pub(crate) check_table: bool,
+    /// Flush-to-zero wrapping of the real recursive definitions (`-ftz`,
+    /// default off).
+    pub(crate) ftz: FtzMode,
+}
+
 /// Shared configuration for all `lower_signals_to_*` entry points.
 ///
 /// Bundles the parameters that are common across every backend so callers
@@ -204,10 +232,9 @@ pub(crate) struct SignalLoweringContext {
     /// point is emitted alongside an empty canonical `compute`. The default
     /// reproduces the classic contract.
     pub(crate) processing_api: ProcessingApi,
-    /// Signal-level table access protection (`-ct`, default on): gates the
-    /// check-table pass in signal preparation. Off reproduces the reference
-    /// compiler's `-ct 0` raw-access contract.
-    pub(crate) check_table: bool,
+    /// Signal-preparation policies: `-ct` table access protection and
+    /// `-ftz` flush-to-zero wrapping.
+    pub(crate) prepare: PreparePolicy,
     /// Optional per-phase timing callback; `None` disables timing.
     pub(crate) timing_sink: Option<TimingSink>,
 }
@@ -238,7 +265,7 @@ pub(crate) fn lower_signals_to_interp_transform_fastlane(
             ctx.processing_api,
             ctx.table_init_mode,
             ctx.table_init_sample_rate,
-            ctx.check_table,
+            ctx.prepare,
             timing_sink,
         )
     })
@@ -297,13 +324,7 @@ pub(crate) fn lower_signals_to_cranelift_report(
     options: &CraneliftOptions,
     ctx: SignalLoweringContext,
 ) -> Result<String, LowerToCraneliftError> {
-    validate_execution_options(
-        "cranelift",
-        ctx.control_rate_mode,
-        ctx.processing_api,
-        ctx.compute_mode,
-    )
-    .map_err(LowerToCraneliftError::ExecutionOptions)?;
+    validate_backend_options("cranelift", &ctx).map_err(LowerToCraneliftError::ExecutionOptions)?;
     // Same derivation as `lower_signals_to_fir`, not `resolve_module_name`
     // (which is the class-name path and defaults to "mydsp"): the report names
     // the FIR module, so it must match what the FIR dump would show for the
@@ -324,7 +345,7 @@ pub(crate) fn lower_signals_to_cranelift_report(
             ctx.processing_api,
             ctx.table_init_mode,
             ctx.table_init_sample_rate,
-            ctx.check_table,
+            ctx.prepare,
             timing_sink,
         )
     })
@@ -435,12 +456,7 @@ fn lower_signals_with_validation<O, E>(
 where
     E: From<ExecutionOptionsError>,
 {
-    validate_execution_options(
-        backend,
-        ctx.control_rate_mode,
-        ctx.processing_api,
-        ctx.compute_mode,
-    )?;
+    validate_backend_options(backend, &ctx)?;
     fastlane(source_name, output, options, &ctx)
 }
 
@@ -552,12 +568,7 @@ pub(crate) fn lower_signals_to_codebox(
 ) -> Result<String, LowerToCodeboxError> {
     ctx.control_rate_mode = ControlRateMode::External;
     ctx.processing_api = ProcessingApi::OneSample;
-    validate_execution_options(
-        "codebox",
-        ctx.control_rate_mode,
-        ctx.processing_api,
-        ctx.compute_mode,
-    )?;
+    validate_backend_options("codebox", &ctx)?;
     lower_signals_to_codebox_transform_fastlane(source_name, output, options, &ctx)
 }
 
@@ -575,12 +586,7 @@ pub(crate) fn lower_signals_to_cmajor(
 ) -> Result<String, LowerToCmajorError> {
     ctx.control_rate_mode = ControlRateMode::External;
     ctx.processing_api = ProcessingApi::OneSample;
-    validate_execution_options(
-        "cmajor",
-        ctx.control_rate_mode,
-        ctx.processing_api,
-        ctx.compute_mode,
-    )?;
+    validate_backend_options("cmajor", &ctx)?;
     lower_signals_to_cmajor_transform_fastlane(source_name, output, options, &ctx)
 }
 
@@ -646,7 +652,7 @@ pub(crate) fn lower_signals_to_fir(
     processing_api: ProcessingApi,
     table_init_mode: transform::signal_fir::TableInitMode,
     table_init_sample_rate: Option<i32>,
-    check_table: bool,
+    prepare: PreparePolicy,
     module_name: Option<String>,
 ) -> Result<FirCompileOutput, LowerToFirError> {
     validate_execution_options("fir", control_rate_mode, processing_api, compute_mode)
@@ -666,7 +672,7 @@ pub(crate) fn lower_signals_to_fir(
         processing_api,
         table_init_mode,
         table_init_sample_rate,
-        check_table,
+        prepare,
     )
     .map_err(LowerToFirError::Transform)?;
     maybe_verify_fir_module(&lowered, fir_verify).map_err(|report| LowerToFirError::Verify {
@@ -720,7 +726,7 @@ pub(crate) fn lower_signals_to_fir_transform_fastlane(
     processing_api: ProcessingApi,
     table_init_mode: transform::signal_fir::TableInitMode,
     table_init_sample_rate: Option<i32>,
-    check_table: bool,
+    prepare: PreparePolicy,
 ) -> Result<FirCompileOutput, SignalFirError> {
     lower_signals_to_fir_transform_fastlane_with_timing(
         output,
@@ -735,7 +741,7 @@ pub(crate) fn lower_signals_to_fir_transform_fastlane(
         processing_api,
         table_init_mode,
         table_init_sample_rate,
-        check_table,
+        prepare,
         None,
     )
 }
@@ -758,7 +764,7 @@ pub(crate) fn lower_signals_to_fir_transform_fastlane_with_timing(
     processing_api: ProcessingApi,
     table_init_mode: transform::signal_fir::TableInitMode,
     table_init_sample_rate: Option<i32>,
-    check_table: bool,
+    prepare: PreparePolicy,
     timing_sink: Option<&TimingSink>,
 ) -> Result<FirCompileOutput, SignalFirError> {
     tlib::on_compile_stack(|| {
@@ -775,7 +781,7 @@ pub(crate) fn lower_signals_to_fir_transform_fastlane_with_timing(
             processing_api,
             table_init_mode,
             table_init_sample_rate,
-            check_table,
+            prepare,
             timing_sink,
         )
     })
@@ -795,7 +801,7 @@ fn lower_signals_to_fir_transform_fastlane_with_timing_step(
     processing_api: ProcessingApi,
     table_init_mode: transform::signal_fir::TableInitMode,
     table_init_sample_rate: Option<i32>,
-    check_table: bool,
+    prepare: PreparePolicy,
     timing_sink: Option<&TimingSink>,
 ) -> Result<FirCompileOutput, SignalFirError> {
     let signal_fir_options = SignalFirOptions {
@@ -810,7 +816,8 @@ fn lower_signals_to_fir_transform_fastlane_with_timing_step(
         processing_api,
         table_init_mode,
         table_init_sample_rate,
-        check_table,
+        check_table: prepare.check_table,
+        ftz: prepare.ftz,
     };
     let mut request = transform::signal_fir::SignalFirRequest::new(
         &output.parse.state.arena,
@@ -999,7 +1006,7 @@ pub(crate) fn lower_signals_to_cpp_transform_fastlane(
             ctx.processing_api,
             ctx.table_init_mode,
             ctx.table_init_sample_rate,
-            ctx.check_table,
+            ctx.prepare,
             timing_sink,
         )
     })
@@ -1056,7 +1063,7 @@ pub(crate) fn lower_signals_to_c_transform_fastlane(
             ctx.processing_api,
             ctx.table_init_mode,
             ctx.table_init_sample_rate,
-            ctx.check_table,
+            ctx.prepare,
             timing_sink,
         )
     })
@@ -1104,7 +1111,7 @@ pub(crate) fn lower_signals_to_julia_transform_fastlane(
             ctx.processing_api,
             ctx.table_init_mode,
             ctx.table_init_sample_rate,
-            ctx.check_table,
+            ctx.prepare,
             timing_sink,
         )
     })
@@ -1176,7 +1183,7 @@ pub(crate) fn lower_signals_to_mojo_transform_fastlane(
             ctx.processing_api,
             ctx.table_init_mode,
             ctx.table_init_sample_rate,
-            ctx.check_table,
+            ctx.prepare,
             timing_sink,
         )
     })
@@ -1251,7 +1258,7 @@ pub(crate) fn lower_signals_to_rust_transform_fastlane(
             ctx.processing_api,
             ctx.table_init_mode,
             ctx.table_init_sample_rate,
-            ctx.check_table,
+            ctx.prepare,
             timing_sink,
         )
     })
@@ -1311,7 +1318,7 @@ pub(crate) fn lower_signals_to_asc_transform_fastlane(
             ctx.processing_api,
             ctx.table_init_mode,
             ctx.table_init_sample_rate,
-            ctx.check_table,
+            ctx.prepare,
             timing_sink,
         )
     })
@@ -1361,7 +1368,7 @@ pub(crate) fn lower_signals_to_codebox_transform_fastlane(
             ctx.processing_api,
             ctx.table_init_mode,
             ctx.table_init_sample_rate,
-            ctx.check_table,
+            ctx.prepare,
             timing_sink,
         )
     })
@@ -1407,7 +1414,7 @@ pub(crate) fn lower_signals_to_cmajor_transform_fastlane(
             ctx.processing_api,
             ctx.table_init_mode,
             ctx.table_init_sample_rate,
-            ctx.check_table,
+            ctx.prepare,
             timing_sink,
         )
     })

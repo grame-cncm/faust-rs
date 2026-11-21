@@ -121,7 +121,7 @@ use ui::{ControlId, UiProgram};
 
 use crate::schedule::SchedulingStrategy;
 use crate::signal_prepare::{
-    PrepareOptions, prepare_signals_for_fir_verified_with_options,
+    FtzMode, FtzPrecision, PrepareOptions, prepare_signals_for_fir_verified_with_options,
     prepare_signals_for_fir_verified_with_origins,
 };
 
@@ -148,6 +148,15 @@ pub enum RealType {
 }
 
 impl RealType {
+    /// The precision the `-ftz` wrapping is written for.
+    #[must_use]
+    pub fn ftz_precision(self) -> FtzPrecision {
+        match self {
+            Self::Float32 => FtzPrecision::Single,
+            Self::Float64 => FtzPrecision::Double,
+        }
+    }
+
     /// Returns the [`FirType`] that represents this precision in FIR lowering.
     #[must_use]
     pub fn as_fir_type(self) -> FirType {
@@ -412,6 +421,10 @@ pub struct SignalFirOptions {
     /// `-ct 0` contract. Lowering itself never re-checks: the FIR access is
     /// direct in both modes.
     pub check_table: bool,
+    /// Flush-to-zero wrapping of the real recursive definitions (`-ftz`,
+    /// default off), written for [`Self::real_type`]. See
+    /// `normalize::ftz_promote`.
+    pub ftz: FtzMode,
 }
 
 /// How the initial content of a generated table is produced.
@@ -471,6 +484,7 @@ impl Default for SignalFirOptions {
             table_init_mode: TableInitMode::Runtime,
             table_init_sample_rate: None,
             check_table: true,
+            ftz: FtzMode::Off,
         }
     }
 }
@@ -882,6 +896,8 @@ fn compile_fastlane_inner(
     let prepare_options = PrepareOptions {
         check_table: options.check_table,
         drop_clock_annotations: false,
+        ftz: options.ftz,
+        ftz_precision: options.real_type.ftz_precision(),
     };
     let prepared = time_signal_fir_phase(timing_sink, "fir-prepare-normalize", || {
         let result = signal_origins.map_or_else(

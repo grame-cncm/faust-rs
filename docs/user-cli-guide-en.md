@@ -461,6 +461,27 @@ out-of-range index is undefined behavior, exactly the reference `-ct 0`
 contract. Under `--warn`, each clamped site is reported as a
 `WARNING : RDTbl read index [lo:hi] is outside of table size (N)` line.
 
+### `--ftz <0|1|2>`
+
+Flush subnormal values of the recursive signals to zero (`-ftz` /
+`--flush-to-zero` compatibility), for CPUs that have no hardware
+flush-to-zero mode: a decaying recursion otherwise spends its tail in
+subnormal numbers, which many CPUs compute far more slowly. Every real-typed
+recursive definition `x` is wrapped, as the reference compiler does:
+
+- `0` (default): no wrapping.
+- `1`: `(fabs(x) > MIN) ? x : 0`, with `MIN` the smallest normal number of
+  the precision (`FLT_MIN`, `DBL_MIN`). `±MIN` itself is flushed too.
+- `2`: `(bits(x) & EXP_MASK) ? x : 0`, testing the IEEE-754 exponent field
+  through a real-to-integer bitcast (`0x7F800000` on an `int` in single
+  precision, `0x7FF0000000000000` on an `int64_t` in double precision); the
+  fastest form. Only the `c`, `cpp`, `rust`, `fir`, `asc`, `wasm`, `wast` and
+  `cranelift` backends implement the bitcast, and `interp` in single
+  precision; the others are refused with
+  `ERROR : '-ftz 2' can only be used with ...`. C and C++ read the bits with
+  the `faust_float_bits` / `faust_double_bits` helpers, declared in the
+  generated header under `#ifndef FAUST_FLOAT_BITS`.
+
 ### `--table-init runtime|const`
 
 How the initial content of `rdtable`/`rwtable` tables is produced (`-table-init`

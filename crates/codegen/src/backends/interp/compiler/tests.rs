@@ -398,6 +398,44 @@ fn test_compile_fun_call_sin() {
     );
 }
 
+/// `-ftz 2` single precision: `float` -> `int32` is one opcode.
+#[test]
+fn test_compile_bitcast_float_to_int() {
+    let mut store = FirStore::new();
+    let mut b = FirBuilder::new(&mut store);
+    let val = b.float32(0.5);
+    let bits = b.bitcast(FirType::Int32, val);
+    let result = compile_one::<f32>(&store, bits);
+    let ops = opcodes(&result, result.entry_block);
+    assert_eq!(
+        ops,
+        vec![
+            FbcOpcode::RealValue,
+            FbcOpcode::BitcastInt,
+            FbcOpcode::Return
+        ]
+    );
+}
+
+/// `-ftz 2` double precision needs `double` -> `int64`, which the 32-bit
+/// integer stack cannot hold: refused, where `BitcastInt` would read the low
+/// 32 bits of the double (its mantissa, not its exponent).
+#[test]
+fn test_compile_bitcast_double_is_refused() {
+    for target in [FirType::Int64, FirType::Int32] {
+        let mut store = FirStore::new();
+        let mut b = FirBuilder::new(&mut store);
+        let val = b.float64(0.5);
+        let bits = b.bitcast(target.clone(), val);
+        let mut compiler = FirToFbcCompiler::<f64>::new();
+        let err = compiler.compile_node(&store, bits).unwrap_err();
+        assert!(
+            matches!(&err, CompileError::UnsupportedNode { description } if description.contains("-single")),
+            "{target:?}: {err:?}"
+        );
+    }
+}
+
 #[test]
 fn test_unknown_function_error() {
     let mut store = FirStore::new();

@@ -379,6 +379,7 @@ impl<'a> SignalPromoter<'a> {
         let promoted = match match_sig(self.arena, sig) {
             SigMatch::Unknown => self.clone_generic(sig)?,
             SigMatch::Int(_)
+            | SigMatch::Int64(_)
             | SigMatch::Real(_)
             | SigMatch::Input(_)
             | SigMatch::Button(_)

@@ -147,6 +147,7 @@ Compiler options (as faust-rs):
       --bra-tape <N>                 Samples one `BlockReverseAD` tape holds: the largest `compute` block over which `rad` gradients through delays and recursions are exact (`-bra-tape N`). A power of two [default: 8192]
       --dlt <N>                      Delay-line threshold above which the if-based wrapping strategy is used instead of the default power-of-two circular buffer (`-dlt N`)
       --check-table <0|1>            Check table index range and generate safe accesses (`-ct <0|1>`, `--check-table <0|1>`) [default: 1]
+      --ftz <0|1|2>                  Flush subnormal values of the recursive signals to zero (`-ftz <0|1|2>`, `--flush-to-zero <0|1|2>`), for CPUs without a hardware flush-to-zero mode, as the reference compiler does [default: 0]
       --table-init <MODE>            How the initial content of `rdtable`/`rwtable` tables is produced [default: runtime] [possible values: runtime, const]
       --table-init-sample-rate <HZ>  Sample rate embedded when `--table-init const` folds a generated table that reads `ma.SR`. Required for that dependency; ignored otherwise
       --vec                          Vector mode (`-vec`): restructure `compute()` into an outer chunk loop so the C compiler can auto-vectorize the inner loops (SIMD)

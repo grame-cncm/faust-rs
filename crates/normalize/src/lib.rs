@@ -16,9 +16,10 @@
 //!         mterm  ← multiplicative term (k · x^n · y^m / …)
 //! ```
 //!
-//! Two further passes stand beside them: [`rec_merge`] (merging isomorphic
-//! `SYMREC` groups, no C++ counterpart) and [`table_promote`] (`-ct` table
-//! index clamping).
+//! Three further passes stand beside them: [`rec_merge`] (merging isomorphic
+//! `SYMREC` groups, no C++ counterpart), [`table_promote`] (`-ct` table
+//! index clamping) and [`ftz_promote`] (`-ftz` flush-to-zero wrapping of
+//! recursive definitions).
 //!
 //! # Callers
 //! - `transform::signal_prepare` runs promotion, simplification, `rec_merge`
@@ -30,6 +31,7 @@
 //! - `crate_id()` is `adapted` utility metadata (no direct C++ counterpart).
 
 pub(crate) mod aterm;
+pub mod ftz_promote;
 pub(crate) mod mterm;
 pub mod normalform;
 pub(crate) mod normalize;
@@ -38,6 +40,7 @@ pub(crate) mod simplify;
 pub(crate) mod sum_chain;
 pub mod table_promote;
 
+pub use ftz_promote::{FtzMode, FtzPrecision, promote_ftz_signals};
 pub use mterm::DivisionByZero;
 pub use rec_merge::merge_isomorphic_symrec_groups;
 pub use simplify::{

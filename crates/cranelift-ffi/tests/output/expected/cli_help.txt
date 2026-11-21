@@ -382,6 +382,13 @@ Compiler options (as faust-rs):
           
           [default: 1]
 
+      --ftz <0|1|2>
+          Flush subnormal values of the recursive signals to zero (`-ftz <0|1|2>`, `--flush-to-zero <0|1|2>`), for CPUs without a hardware flush-to-zero mode, as the reference compiler does.
+          
+          `0` (default) leaves the recursive definitions as they are. `1` replaces a real definition whose magnitude is not above the smallest normal number by zero. `2` tests its IEEE-754 exponent bits through a real-to-integer bitcast instead (the fastest form), which only the `c`, `cpp`, `rust`, `fir`, `asc`, `wasm`, `wast` and `cranelift` backends implement, and `interp` in single precision.
+          
+          [default: 0]
+
       --table-init <MODE>
           How the initial content of `rdtable`/`rwtable` tables is produced.
           

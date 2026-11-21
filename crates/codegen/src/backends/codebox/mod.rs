@@ -978,7 +978,14 @@ fn emit_value(
                 Ok(inner)
             }
         }
-        FirMatch::Bitcast { value, .. } => emit_value(store, options, value),
+        // A bitcast (`-ftz 2`) keeps the bits; passing the value through
+        // would test the exponent mask on the value itself. `-ftz 2` is
+        // refused for codebox before lowering; this is the backstop for a FIR
+        // built by hand.
+        FirMatch::Bitcast { .. } => Err(CodegenError::new(
+            CodegenErrorCode::Unsupported,
+            "bitcast is not supported by the codebox backend",
+        )),
 
         FirMatch::BinOp { op, lhs, rhs, typ } => {
             let lhs_text = emit_value(store, options, lhs)?;

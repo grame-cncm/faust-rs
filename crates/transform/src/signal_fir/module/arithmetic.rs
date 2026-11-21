@@ -260,12 +260,18 @@ impl<'a> SignalToFirLower<'a> {
     /// Lowers one bitcast operation.
     pub(super) fn lower_bitcast(
         &mut self,
-        typ: FirType,
+        node: SigId,
         value: SigId,
     ) -> Result<FirId, SignalFirError> {
         let value = self.lower_signal(value)?;
-        let mut b = FirBuilder::new(&mut self.store);
-        Ok(b.bitcast(typ, value))
+        let real_ty = self.real_ty();
+        match leaf_emit::emit_bitcast(&mut self.store, &real_ty, value) {
+            Some(bitcast) => Ok(bitcast),
+            None => self.unsupported_node(
+                node,
+                "SIGBITCAST needs a single or double internal precision",
+            ),
+        }
     }
 
     /// Lowers `select2` with explicit result-type selection.

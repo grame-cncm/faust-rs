@@ -306,6 +306,8 @@ pub(crate) fn run_source_mode(
                         &transform::signal_prepare::PrepareOptions {
                             check_table: cli.compile.check_table != 0,
                             drop_clock_annotations: false,
+                            ftz: cli.compile.ftz_mode(),
+                            ftz_precision: cli.compile.real_type().ftz_precision(),
                         },
                     );
                 timer.phase("prepare");

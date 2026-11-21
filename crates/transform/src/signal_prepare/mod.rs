@@ -89,8 +89,10 @@ use std::error::Error;
 use std::fmt;
 
 use normalize::normalform::{NormalFormError, promote_signals_fastlane, simplify_signals_fastlane};
+use normalize::promote_ftz_signals;
 pub use normalize::table_promote::TableRangeWarning;
 use normalize::table_promote::promote_table_signals;
+pub use normalize::{FtzMode, FtzPrecision};
 use signals::{SigId, SigMatch, match_sig};
 use sigtype::{Nature, SigType, TypeAnnotator};
 use tlib::{RecursionError, TreeArena, list_to_vec, vec_to_list};
@@ -173,6 +175,15 @@ pub struct PrepareOptions {
     /// once, outside every domain, and its sub-module has no domain table
     /// to decode the tokens against.
     pub drop_clock_annotations: bool,
+    /// Flush-to-zero wrapping of the real recursive definitions (step 2.4a),
+    /// the Rust home of the C++ `-ftz` option (`gGlobal->gFTZMode`, default
+    /// off). The main program is wrapped once, table generators included;
+    /// the re-preparation of a generator payload keeps it off, since that
+    /// payload comes out of an already wrapped forest.
+    pub ftz: FtzMode,
+    /// The internal real precision the `-ftz` wrapping is written for: its
+    /// smallest normal number and its exponent mask.
+    pub ftz_precision: FtzPrecision,
 }
 
 impl Default for PrepareOptions {
@@ -180,6 +191,8 @@ impl Default for PrepareOptions {
         Self {
             check_table: true,
             drop_clock_annotations: false,
+            ftz: FtzMode::Off,
+            ftz_precision: FtzPrecision::Single,
         }
     }
 }
@@ -692,6 +705,29 @@ impl<'ui> Staging<'ui> {
         Ok(())
     }
 
+    /// Step 2.4a (`-ftz 1|2`): wrap the real recursive definitions with
+    /// flush-to-zero code, reading their nature from the fresh types of
+    /// step 2.4. C++: `signalFTZPromote` in `simplifyToNormalForm`, after the
+    /// first `typeAnnotation` and before `signalPromote`.
+    fn promote_ftz(
+        &mut self,
+        mode: FtzMode,
+        precision: FtzPrecision,
+    ) -> Result<(), SignalPrepareError> {
+        let before = self.outputs.clone();
+        self.outputs = promote_ftz_signals(
+            &mut self.arena,
+            &self.sig_types,
+            &self.outputs,
+            mode,
+            precision,
+        )
+        .map_err(SignalPrepareError::Promotion)?;
+        self.origins.inherit_replacements(&before, &self.outputs);
+        self.inherit_origins();
+        Ok(())
+    }
+
     /// Pass 2.11: rewrites every `Delay(x, 1)` to the canonical `Delay1(x)` form.
     fn canon_one_sample_delays(&mut self) -> Result<(), SignalPrepareError> {
         let before = self.outputs.clone();
@@ -776,6 +812,12 @@ fn prepare_signals_for_fir_unverified(
 
     // Step 2.4 — retype #1 (before promote #1).
     s.retype()?;
+    // Step 2.4a — `-ftz 1|2`: wrap the real recursive definitions, then
+    // retype so promote #1 sees the new nodes.
+    if options.ftz != FtzMode::Off {
+        s.promote_ftz(options.ftz, options.ftz_precision)?;
+        s.retype()?;
+    }
     // Step 2.5 — promote #1 (insert SignalPromotion casts).
     s.promote()?;
 

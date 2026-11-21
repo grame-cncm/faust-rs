@@ -651,7 +651,10 @@ fix (both backends, against the upstream `*reinterpret_cast<T*>(&v)` spelling).
 
 ### Follow-ups outcome (2026-07-05, second pass)
 
-**DRIFT 2 closed — both backends, `Bitcast` is now a shared arm.** New oracle evidence gathered
+**DRIFT 2 closed — both backends, `Bitcast` is now a shared arm.** *(Superseded 2026-11-21: with
+`-ftz` ported, both backends call the `faust_float_bits` / `faust_double_bits` memcpy helpers of
+Faust 2.95.1, grame-cncm/faust#1407 — the pointer pun below failed on an expression operand and
+broke strict aliasing; see DIFF-BEH-031 in the differences registry.)* New oracle evidence gathered
 before deciding the spellings:
 
 - Upstream reachability: `InstructionsCompiler::generateBitCast`

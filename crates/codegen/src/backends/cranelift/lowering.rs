@@ -1160,6 +1160,9 @@ impl<'a, 'b, 'c> ComputeLowering<'a, 'b, 'c> {
             FirMatch::Int32 { value, .. } => Ok(LoweredExpr::Scalar(
                 self.fb.ins().iconst(types::I32, i64::from(value)),
             )),
+            FirMatch::Int64 { value, .. } => {
+                Ok(LoweredExpr::Scalar(self.fb.ins().iconst(types::I64, value)))
+            }
             FirMatch::Bool { value, .. } => Ok(LoweredExpr::Scalar(
                 self.fb.ins().iconst(types::I8, if value { 1 } else { 0 }),
             )),
@@ -1347,6 +1350,20 @@ impl<'a, 'b, 'c> ComputeLowering<'a, 'b, 'c> {
                 let out = self.coerce_value_to_fir_type(src, &typ)?;
                 Ok(LoweredExpr::Scalar(out))
             }
+            // `-ftz 2`: the bits of a real as the integer of its width, a
+            // register move (`f32` -> `i32`, `f64` -> `i64`).
+            FirMatch::Bitcast { typ, value } => {
+                let src = self.lower_expr(value, None)?.value();
+                let src_ty = self.fb.func.dfg.value_type(src);
+                let dst_ty = self.fir_type_to_clif(&typ)?;
+                if src_ty.bits() != dst_ty.bits() || src_ty.is_int() == dst_ty.is_int() {
+                    return Err(LoweringError::Unsupported(format!(
+                        "unsupported Cranelift bitcast {src_ty} -> {dst_ty}"
+                    )));
+                }
+                let out = self.fb.ins().bitcast(dst_ty, MemFlagsData::new(), src);
+                Ok(LoweredExpr::Scalar(out))
+            }
             FirMatch::BinOp { op, lhs, rhs, typ } => self.lower_binop(op, lhs, rhs, &typ),
             FirMatch::FunCall { name, args, typ } => self.lower_fun_call(&name, &args, &typ),
 
@@ -1483,6 +1500,18 @@ impl<'a, 'b, 'c> ComputeLowering<'a, 'b, 'c> {
                 FirBinOp::Le => self.int_cmp_to_i8(IntCC::SignedLessThanOrEqual, l, r),
                 FirBinOp::Gt => self.int_cmp_to_i8(IntCC::SignedGreaterThan, l, r),
                 FirBinOp::Ge => self.int_cmp_to_i8(IntCC::SignedGreaterThanOrEqual, l, r),
+            },
+            // 64-bit integers only appear in the `-ftz 2` exponent test of
+            // double precision (`bitcast(x) & 0x7FF0000000000000`).
+            FirType::Int64 => match op {
+                FirBinOp::And => self.fb.ins().band(l, r),
+                FirBinOp::Or => self.fb.ins().bor(l, r),
+                FirBinOp::Xor => self.fb.ins().bxor(l, r),
+                _ => {
+                    return Err(LoweringError::Unsupported(format!(
+                        "unsupported int64 binop in subset lowering: {op:?}"
+                    )));
+                }
             },
             // `fadd`/`fsub`/`fmul`/`fdiv`/`fcmp` are width-agnostic: they operate
             // on whatever F32/F64 CLIF value type `l`/`r` already carry (fixed

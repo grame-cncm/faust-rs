@@ -2385,6 +2385,38 @@ Validation:
 - `crates/compiler/tests/cpp_outline.rs` (C++ corpus with promotion on, the
   48 changed impulse programs bit-identical to their plain build).
 
+### 2.33 `normalize` / `codegen`: the `-ftz` rewrite memo and the bitcast scan
+
+Status: implemented 2026-11-21 (`-ftz` port, DIFF-BEH-031).
+
+Location: `crates/normalize/src/ftz_promote.rs`, `FtzPromoter.memo`;
+`crates/codegen/src/backends/c_family.rs`, the `seen` set of
+`module_uses_bitcast`.
+
+Cache:
+- `FtzPromoter.memo: HashMap<SigId, SigId>`: the rebuilt node, per node of the
+  forest, as §2.9b: it keeps the rewrite linear and keeps sharing (a
+  definition reached twice is wrapped once, both parents point at one node);
+- `seen: HashSet<FirId>`: the FIR nodes already scanned for a `Bitcast`, so a
+  node shared by hash-consing is scanned once.
+
+Key (rule 6): the node; the mode, the precision and the type map are fixed for
+the run. The symbolic form has no cycle, so no sentinel.
+
+Lifetime: one call each — one `promote_ftz_signals` run (only under `-ftz 1|2`),
+one C or C++ emission. Nothing to invalidate.
+
+Cost of the key (rule 7): an id.
+
+Measured (rule 5): not measured as caches; both follow the rule of every DAG
+walk of the workspace (a walk without them is exponential where the graph is
+shared). The scan runs on every C/C++ emission, `-ftz` or not: see the journal
+of 2026-11-21 for its cost on the compile-budget basket.
+
+Validation: `crates/normalize/src/ftz_promote.rs` tests, and
+`crates/compiler/tests/flush_to_zero.rs` (helpers declared exactly once, and
+only under `-ftz 2`).
+
 ## 3. Planned Additions
 
 The items below are ordered by expected leverage and safety.

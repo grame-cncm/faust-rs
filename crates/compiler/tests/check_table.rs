@@ -118,6 +118,7 @@ fn prepared_dump_shows_the_signal_level_clamp() {
         &transform::signal_prepare::PrepareOptions {
             check_table: true,
             drop_clock_annotations: false,
+            ..Default::default()
         },
     )
     .expect("preparation must succeed");
@@ -140,6 +141,7 @@ fn prepared_dump_shows_the_signal_level_clamp() {
         &transform::signal_prepare::PrepareOptions {
             check_table: false,
             drop_clock_annotations: false,
+            ..Default::default()
         },
     )
     .expect("preparation must succeed");

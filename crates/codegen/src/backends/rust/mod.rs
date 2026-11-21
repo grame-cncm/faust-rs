@@ -2917,6 +2917,27 @@ mod tests {
         assert!(real_text.starts_with("(-"), "{real_text}");
     }
 
+    /// `-ftz 2` bitcast of an expression operand (C++ issue #1407): the C++
+    /// Rust backend wrote `x.to_bits()`, so `-fTemp0.to_bits()` negated the
+    /// bits. Here the operand is a function argument, whatever its form.
+    #[test]
+    fn bitcast_of_a_negated_operand_reads_the_bits_of_the_negation() {
+        let mut store = FirStore::new();
+        let mut b = FirBuilder::new(&mut store);
+        let f = b.load_var("fTemp0", AccessType::Stack, FirType::Float32);
+        let neg = b.neg(f, FirType::Float32);
+        let bits32 = b.bitcast(FirType::Int32, neg);
+        let d = b.load_var("fTemp1", AccessType::Stack, FirType::Float64);
+        let negd = b.neg(d, FirType::Float64);
+        let bits64 = b.bitcast(FirType::Int64, negd);
+        let options = RustOptions::default();
+        let locked = std::collections::BTreeSet::new();
+        let text = emit_value(&store, &options, &locked, bits32).expect("bitcast");
+        assert_eq!(text, "(f32::to_bits((-fTemp0)) as i32)");
+        let text = emit_value(&store, &options, &locked, bits64).expect("bitcast");
+        assert_eq!(text, "(f64::to_bits((-fTemp1)) as i64)");
+    }
+
     #[test]
     fn special_real_literals_are_typed_paths_not_suffixed() {
         let mut store = FirStore::new();

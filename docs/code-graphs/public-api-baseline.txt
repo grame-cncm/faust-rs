@@ -535,6 +535,7 @@ use serial
 use soundfile::Soundfile
 
 ## compiler
+const FTZ_MASK_BACKENDS
 enum CliLang
 enum CliSignalFirLane
 enum CompilerError
@@ -558,6 +559,7 @@ fn CompileOptionArgs::apply
 fn CompileOptionArgs::compute_mode
 fn CompileOptionArgs::control_rate_mode
 fn CompileOptionArgs::from_argv
+fn CompileOptionArgs::ftz_mode
 fn CompileOptionArgs::processing_api
 fn CompileOptionArgs::real_type
 fn CompileOptionArgs::require_block_compute
@@ -664,6 +666,7 @@ fn Compiler::compile_wasm_artifact
 fn Compiler::expand_dsp
 fn Compiler::expand_file_to_dsp
 fn Compiler::expand_source_to_dsp
+fn Compiler::ftz
 fn Compiler::generate_aux_files
 fn Compiler::get_faustwasm_info
 fn Compiler::new
@@ -677,6 +680,7 @@ fn Compiler::with_compute_mode
 fn Compiler::with_control_rate_mode
 fn Compiler::with_dlt
 fn Compiler::with_fir_verify_options
+fn Compiler::with_ftz
 fn Compiler::with_mcd
 fn Compiler::with_native_network_imports
 fn Compiler::with_process_name
@@ -780,6 +784,7 @@ fn stream_copy_until_end
 fn strip_end
 fn table_init_name
 fn validate_execution_options
+fn validate_ftz_mode
 fn wrap_backend_with_architecture
 fn wrap_cpp_with_architecture
 fn wrap_cpp_with_remote_architecture
@@ -839,6 +844,7 @@ use sigtype::InferenceError
 use transform::schedule::SchedulingStrategy
 use transform::signal_fir
 use transform::signal_fir::RealType
+use transform::signal_prepare::FtzMode
 
 ## cranelift-ffi
 const ACTIVE_VOICE
@@ -1962,11 +1968,18 @@ use ops
 
 ## normalize
 const CRATE_NAME
+const DOUBLE_EXPONENT_MASK
+const FLOAT_EXPONENT_MASK
+enum FtzMode
+enum FtzPrecision
 enum NormalFormError
+fn FtzMode::from_level
+fn FtzMode::level
 fn crate_id
 fn merge_isomorphic_symrec_groups
 fn prepare_signals
 fn prepare_signals_multi
+fn promote_ftz_signals
 fn promote_signals
 fn promote_signals_fastlane
 fn promote_table_signals
@@ -1974,6 +1987,7 @@ fn simplify_const
 fn simplify_signals_fastlane
 fn try_simplify_const
 fn try_simplify_const_cached
+mod ftz_promote
 mod normalform
 mod rec_merge
 mod table_promote
@@ -1981,6 +1995,7 @@ struct ConstSimplifyCache
 struct DivisionByZero
 struct NormalFormOpts
 struct TableRangeWarning
+use ftz_promote
 use mterm::DivisionByZero
 use rec_merge::merge_isomorphic_symrec_groups
 use simplify
@@ -2349,6 +2364,7 @@ fn SigBuilder::hslider
 fn SigBuilder::iir
 fn SigBuilder::input
 fn SigBuilder::int
+fn SigBuilder::int64
 fn SigBuilder::int_cast
 fn SigBuilder::le
 fn SigBuilder::log
@@ -2769,6 +2785,7 @@ fn PureVectorRegionBody::loop_id
 fn PureVectorRegionBody::statements
 fn PvPlan::to_vector_plan
 fn RealType::as_fir_type
+fn RealType::ftz_precision
 fn ReverseAdDiagnostic::code
 fn ReverseAdDiagnostic::message
 fn RingDelayState::abstract_history
@@ -3094,6 +3111,7 @@ use fused_groups
 use materialize
 use model
 use module::DEFAULT_BRA_TAPE_BLOCK_SIZE
+use normalize
 use normalize::table_promote::TableRangeWarning
 use origins
 use produce

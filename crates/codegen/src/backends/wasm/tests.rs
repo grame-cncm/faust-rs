@@ -2512,3 +2512,85 @@ fn compute_locals_are_collected_once_in_first_declaration_order() {
     .map(|(name, typ)| (name.to_owned(), typ));
     assert_eq!(locals.specs, expected);
 }
+
+/// The `-ftz 2` exponent test `select2(bitcast(x) & MASK, x, 0)`, in both
+/// precisions: the bitcast is a reinterpret (`i32.reinterpret_f32`,
+/// `i64.reinterpret_f64`), the double mask an `i64.and`, and the `i64`
+/// condition is compared to zero before `select`, which takes an `i32`. The
+/// module validates.
+#[test]
+fn wasm_lowers_the_ftz2_exponent_test_in_both_precisions() {
+    for double in [false, true] {
+        let (real, int) = if double {
+            (FirType::Float64, FirType::Int64)
+        } else {
+            (FirType::Float32, FirType::Int32)
+        };
+        let mut store = FirStore::new();
+        let mut b = FirBuilder::new(&mut store);
+        let (x, zero, mask) = if double {
+            (
+                b.float64(0.5),
+                b.float64(0.0),
+                b.int64(0x7FF0_0000_0000_0000),
+            )
+        } else {
+            (b.float32(0.5), b.float32(0.0), b.int32(0x7F80_0000))
+        };
+        let bits = b.bitcast(int.clone(), x);
+        let test = b.binop(fir::FirBinOp::And, bits, mask, int);
+        let flushed = b.select2(test, x, zero, real.clone());
+        let scratch = b.declare_var("fScratch", real, AccessType::Stack, Some(flushed));
+        let body = b.block(&[scratch]);
+        let compute = b.declare_fun(
+            "compute",
+            crate::fixtures::compute_fun_type(),
+            &crate::fixtures::compute_fun_args(),
+            Some(body),
+            false,
+        );
+        let dsp_struct = b.block(&[]);
+        let globals = b.block(&[]);
+        let functions = b.block(&[compute]);
+        let static_decls = b.block(&[]);
+        let module = b.module(
+            0,
+            1,
+            "ftz2",
+            dsp_struct,
+            globals,
+            functions,
+            static_decls,
+            &[],
+        );
+
+        let options = WasmOptions {
+            double_precision: double,
+            ..WasmOptions::default()
+        };
+        let out = generate_wasm_module(&store, module, &options).expect("ftz2 test compiles");
+        Validator::new()
+            .validate_all(&out.wasm_binary)
+            .expect("the ftz2 module validates");
+        let mut ops = Vec::new();
+        for payload in Parser::new(0).parse_all(&out.wasm_binary) {
+            if let Payload::CodeSectionEntry(body) = payload.expect("payload should decode") {
+                ops.extend(decode_ops(body).into_iter().map(|op| format!("{op:?}")));
+            }
+        }
+        let has = |name: &str| ops.iter().any(|op| op == name);
+        if double {
+            assert!(
+                has("I64ReinterpretF64") && has("I64And") && has("I64Ne"),
+                "{ops:?}"
+            );
+        } else {
+            assert!(has("I32ReinterpretF32") && has("I32And"), "{ops:?}");
+            assert!(
+                !has("I32TruncF32S") && !has("I32TruncSatF32S"),
+                "a value conversion"
+            );
+        }
+        assert!(has("Select"), "{ops:?}");
+    }
+}

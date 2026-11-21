@@ -292,6 +292,13 @@ pub enum ExecutionOptionsError {
         /// The accepted-but-pending option spelling (`-ec`, `-os`, `-ec -os`).
         options: &'static str,
     },
+    /// `-ftz 2` requested for a backend that does not implement the
+    /// real-to-integer bitcast it needs (or, for `interp`, not in double
+    /// precision). See [`validate_ftz_mode`].
+    FlushToZeroMaskUnsupportedBackend {
+        /// The rejected backend identifier.
+        backend: String,
+    },
 }
 
 impl ExecutionOptionsError {
@@ -304,6 +311,7 @@ impl ExecutionOptionsError {
             Self::OneSampleWithVectorMode => "FRS-EXEC-OS-VECTOR",
             Self::VectorModeUnsupportedBackend { .. } => "FRS-EXEC-VEC-BACKEND",
             Self::NotYetImplemented { .. } => "FRS-EXEC-UNIMPLEMENTED",
+            Self::FlushToZeroMaskUnsupportedBackend { .. } => "FRS-EXEC-FTZ2-BACKEND",
         }
     }
 }
@@ -334,11 +342,65 @@ impl fmt::Display for ExecutionOptionsError {
                 "'{options}' is accepted for the '{backend}' backend but its lowering \
                  is not implemented yet (execution-options port in progress)"
             ),
+            Self::FlushToZeroMaskUnsupportedBackend { backend } => write!(
+                f,
+                "'-ftz 2' can only be used with the {} backends, or 'interp' with -single \
+                 (got '{backend}')",
+                FTZ_MASK_BACKENDS
+                    .iter()
+                    .map(|name| format!("'{name}'"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         }
     }
 }
 
 impl std::error::Error for ExecutionOptionsError {}
+
+/// The backends whose emitter implements the real-to-integer bitcast of
+/// `-ftz 2` in both precisions: `float` to `int32`, `double` to `int64`.
+///
+/// C++ reference (`global.cpp`, fixed for issue #1407): c, cpp, ocpp, llvm,
+/// rust, fir and wast/wasm, and interp in single precision only. faust-rs
+/// has no `ocpp` nor `llvm` backend, and adds `asc` (as upstream does after
+/// #1407) and `cranelift`. `julia`, `mojo`, `codebox` and `cmajor` refuse the
+/// bitcast at code generation and are rejected here first.
+pub const FTZ_MASK_BACKENDS: &[&str] = &[
+    "c",
+    "cpp",
+    "rust",
+    "fir",
+    "asc",
+    "wasm",
+    "wast",
+    "cranelift",
+];
+
+/// Validates `-ftz` against the backend: `-ftz 2` needs a bitcast that only
+/// the [`FTZ_MASK_BACKENDS`] implement in both precisions, and `interp` in
+/// single precision (its integer stack is 32-bit). `-ftz 0` and `-ftz 1`
+/// are valid everywhere.
+///
+/// # Errors
+/// [`ExecutionOptionsError::FlushToZeroMaskUnsupportedBackend`].
+pub fn validate_ftz_mode(
+    backend: &str,
+    ftz: transform::signal_prepare::FtzMode,
+    real_type: transform::signal_fir::RealType,
+) -> Result<(), ExecutionOptionsError> {
+    use transform::signal_fir::RealType;
+    use transform::signal_prepare::FtzMode;
+    if ftz != FtzMode::ExponentMask
+        || FTZ_MASK_BACKENDS.contains(&backend)
+        || (backend == "interp" && real_type == RealType::Float32)
+    {
+        return Ok(());
+    }
+    Err(ExecutionOptionsError::FlushToZeroMaskUnsupportedBackend {
+        backend: backend.to_owned(),
+    })
+}
 
 /// Validates one execution-option request against the capability table.
 ///

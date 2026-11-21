@@ -41,6 +41,7 @@ fn lowering_coverage(m: &SigMatch<'_>) -> LoweringCoverage {
     use LoweringCoverage::{ClockedRejection, Direct, Unsupported, ViaParent};
     match m {
         SigMatch::Int(_)
+        | SigMatch::Int64(_)
         | SigMatch::Real(_)
         | SigMatch::Input(_)
         | SigMatch::Output(..)

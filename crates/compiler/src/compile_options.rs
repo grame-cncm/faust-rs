@@ -13,7 +13,7 @@
 use clap::{ArgAction, Args, CommandFactory as _, Parser, ValueEnum};
 
 use crate::{
-    Compiler, ComputeMode, ControlRateMode, ProcessingApi, RealType, SchedulingStrategy,
+    Compiler, ComputeMode, ControlRateMode, FtzMode, ProcessingApi, RealType, SchedulingStrategy,
     TableInitMode, normalize_legacy_args,
 };
 
@@ -107,6 +107,19 @@ pub struct CompileOptionArgs {
     /// the reference `-ct 0` contract.
     #[arg(long = "check-table", value_name = "0|1", default_value_t = 1, value_parser = clap::value_parser!(u8).range(0..=1))]
     pub check_table: u8,
+
+    /// Flush subnormal values of the recursive signals to zero (`-ftz <0|1|2>`,
+    /// `--flush-to-zero <0|1|2>`), for CPUs without a hardware flush-to-zero
+    /// mode, as the reference compiler does.
+    ///
+    /// `0` (default) leaves the recursive definitions as they are. `1`
+    /// replaces a real definition whose magnitude is not above the smallest
+    /// normal number by zero. `2` tests its IEEE-754 exponent bits through a
+    /// real-to-integer bitcast instead (the fastest form), which only the
+    /// `c`, `cpp`, `rust`, `fir`, `asc`, `wasm`, `wast` and `cranelift`
+    /// backends implement, and `interp` in single precision.
+    #[arg(long = "ftz", alias = "flush-to-zero", value_name = "0|1|2", default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=2))]
+    pub ftz: u8,
 
     /// How the initial content of `rdtable`/`rwtable` tables is produced.
     ///
@@ -265,6 +278,7 @@ impl CompileOptionArgs {
                 self.check_table.to_string(),
                 d.check_table.to_string(),
             ),
+            ("-ftz", self.ftz.to_string(), d.ftz.to_string()),
             (
                 "-table-init",
                 table_init_name(self.table_init).to_owned(),
@@ -321,7 +335,8 @@ impl CompileOptionArgs {
             .with_scheduling_strategy(self.scheduling())
             .with_control_rate_mode(self.control_rate_mode())
             .with_processing_api(self.processing_api())
-            .with_check_table(self.check_table != 0);
+            .with_check_table(self.check_table != 0)
+            .with_ftz(self.ftz_mode());
         match self.table_init_sample_rate {
             Some(sample_rate) => compiler.with_table_init_sample_rate(sample_rate),
             None => compiler,
@@ -356,6 +371,12 @@ impl CompileOptionArgs {
         } else {
             RealType::Float32
         }
+    }
+
+    /// `-ftz`; Clap has already refused a value outside `0..=2`.
+    #[must_use]
+    pub fn ftz_mode(&self) -> FtzMode {
+        FtzMode::from_level(self.ftz).unwrap_or_default()
     }
 
     /// `-vec` with its `-vs` and `-lv`, or scalar.

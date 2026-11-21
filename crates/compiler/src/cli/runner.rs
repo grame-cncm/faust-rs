@@ -317,6 +317,9 @@ pub fn compile_options_full_string(cli: &CliArgs, backend_lang: Option<&str>) ->
     if cli.compile.check_table != d.compile.check_table {
         parts.push(format!("-ct {}", cli.compile.check_table));
     }
+    if cli.compile.ftz != d.compile.ftz {
+        parts.push(format!("-ftz {}", cli.compile.ftz));
+    }
     if cli.compile.table_init != d.compile.table_init {
         parts.push(format!(
             "-table-init {}",

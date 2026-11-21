@@ -760,6 +760,16 @@ impl<'a> TypeAnnotator<'a> {
                 Boolean::Num,
                 interval::singleton(f64::from(n)),
             )),
+            // C++ `Int64Num`: an integer constant of the `-ftz 2` double mask.
+            #[allow(clippy::cast_precision_loss)]
+            SigMatch::Int64(n) => Ok(make_simple(
+                Nature::Int,
+                Variability::Konst,
+                Computability::Comp,
+                Vectorability::Vect,
+                Boolean::Num,
+                interval::singleton(n as f64),
+            )),
 
             SigMatch::Real(r) => Ok(make_simple(
                 Nature::Real,
