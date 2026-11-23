@@ -804,7 +804,7 @@ impl<'a> LayoutBuilder<'a> {
                 false,
                 AllocationPhase::DescribeOnly,
             ),
-            FirMatch::NullStatement => Ok(()),
+            ref decl if is_storageless_declaration(decl) => Ok(()),
             other => Err(MemoryLayoutError::UnsupportedFirNode {
                 node: item.as_u32(),
                 kind: format!("{other:?}"),
@@ -880,9 +880,7 @@ impl<'a> LayoutBuilder<'a> {
                 })
             }
             // Global prototypes and file-scope declarations are not DSP state.
-            FirMatch::DeclareFun { .. }
-            | FirMatch::DeclareStructType { .. }
-            | FirMatch::NullStatement => Ok(()),
+            ref decl if is_storageless_declaration(decl) => Ok(()),
             other => Err(MemoryLayoutError::UnsupportedFirNode {
                 node: item.as_u32(),
                 kind: format!("{other:?}"),
@@ -1008,9 +1006,7 @@ impl<'a> LayoutBuilder<'a> {
                     access: AccessType::Struct,
                     ..
                 } => self.type_layout(&typ)?,
-                FirMatch::DeclareFun { .. }
-                | FirMatch::DeclareStructType { .. }
-                | FirMatch::NullStatement => continue,
+                ref decl if is_storageless_declaration(decl) => continue,
                 other => {
                     return Err(MemoryLayoutError::UnsupportedFirNode {
                         node: declaration.as_u32(),
@@ -1173,6 +1169,27 @@ struct ZoneSpec {
     writes: u64,
 }
 
+/// Whether a module-section item declares something that owns no DSP
+/// storage, and therefore gets no zone and no object field.
+///
+/// These are the declaration-only kinds the FIR checker admits in `globals`
+/// (FIR-G01) besides variables and tables: function prototypes (and the
+/// helper definitions a module may carry), struct type declarations, the
+/// header or library a foreign function or variable depends on
+/// (`DeclareDependency`, C++ `addIncludeFile`/`addLibrary`, which never
+/// enters the C++ struct either), and empty statements. Every walker of
+/// module sections must use this one predicate, so a new storage-less kind
+/// is admitted everywhere at once instead of failing in one walker only.
+fn is_storageless_declaration(item: &FirMatch) -> bool {
+    matches!(
+        item,
+        FirMatch::DeclareFun { .. }
+            | FirMatch::DeclareStructType { .. }
+            | FirMatch::DeclareDependency { .. }
+            | FirMatch::NullStatement
+    )
+}
+
 fn block_items(
     store: &FirStore,
     block: FirId,
@@ -1202,7 +1219,7 @@ fn align_up(value: u64, alignment: u64) -> Result<u64, MemoryLayoutError> {
 
 #[cfg(test)]
 mod tests {
-    use fir::{AccessType, FirBuilder, FirType, NamedType};
+    use fir::{AccessType, FirBuilder, FirDependencyKind, FirType, NamedType};
 
     use super::*;
 
@@ -1220,6 +1237,13 @@ mod tests {
     }
 
     fn build_layout_fixture() -> (FirStore, FirId) {
+        build_layout_fixture_with_globals(|_| Vec::new())
+    }
+
+    /// The layout fixture with `globals` holding the items `globals` builds.
+    fn build_layout_fixture_with_globals(
+        globals: impl FnOnce(&mut FirBuilder<'_>) -> Vec<FirId>,
+    ) -> (FirStore, FirId) {
         let mut store = FirStore::new();
         let module = {
             let mut b = FirBuilder::new(&mut store);
@@ -1244,7 +1268,8 @@ mod tests {
                 None,
             );
             let dsp_struct = b.block(&[scalar, delay, empty, flags]);
-            let globals = b.block(&[]);
+            let global_items = globals(&mut b);
+            let globals = b.block(&global_items);
             let static_decls = b.block(&[]);
 
             let index = b.int32(0);
@@ -1289,6 +1314,41 @@ mod tests {
             )
         };
         (store, module)
+    }
+
+    /// A foreign function's header and library (`DeclareDependency`), its
+    /// body-less prototype and a struct type declaration sit in `globals`
+    /// and own no storage: the analysis accepts them and charges them
+    /// neither a zone nor an object field. Before the fix the first
+    /// `DeclareDependency` failed the whole analysis, so `-mem0` refused
+    /// every program with an `ffunction` or `fvariable`.
+    #[test]
+    fn storageless_global_declarations_get_no_zone() {
+        let options = Mem0AnalysisOptions::native(MemoryLayoutFlavor::Cranelift, false);
+        let (store, module) = build_layout_fixture();
+        let plain = analyze_mem0(&store, module, &options).unwrap();
+        let (store, module) = build_layout_fixture_with_globals(|b| {
+            let fun_type = FirType::Fun {
+                args: vec![FirType::Float64],
+                ret: Box::new(FirType::Float64),
+            };
+            let arg = [NamedType {
+                name: "x".to_owned(),
+                typ: FirType::Float64,
+            }];
+            vec![
+                b.declare_dependency(FirDependencyKind::Include, "<math.h>"),
+                b.declare_dependency(FirDependencyKind::Library, "m"),
+                b.declare_fun("foreign_fun", fun_type, &arg, None, false),
+                b.declare_struct_type(FirType::Float64),
+                b.null_statement(),
+            ]
+        });
+        let foreign = analyze_mem0(&store, module, &options).unwrap();
+        assert_eq!(
+            foreign.memory_layout.zones, plain.memory_layout.zones,
+            "storage-less declarations must not change the layout"
+        );
     }
 
     #[test]
