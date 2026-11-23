@@ -1,0 +1,35 @@
+# llvm-ffi
+
+The faust-rs LLVM ORC JIT backend. It is in progress: the design and its
+phases are in
+[`porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md`](../../porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md).
+
+Phase L0 (current) provides the build: LLVM linking, target initialization,
+and `self_test()`, which JIT-compiles and runs a small function. There is no
+FIR lowering and no C API yet.
+
+## Building
+
+The `llvm` feature is off by default. Without it the crate needs no LLVM and
+`self_test()` returns `LlvmError::NotBuilt`.
+
+With the feature, LLVM **21** is required:
+
+```bash
+LLVM_SYS_211_PREFIX=/usr/lib/llvm-21 cargo test -p llvm-ffi --features llvm
+```
+
+| Variable | Meaning |
+|---|---|
+| `LLVM_SYS_211_PREFIX` | LLVM installation prefix. Without it, `llvm-config-21` or `llvm-config` is looked up on `PATH`. |
+| `FAUST_LLVM_LINK_MODE` | `auto` (default: shared if the install has a shared LLVM, else static), `shared`, or `static`. |
+| `FAUST_LLVM_SYSTEM_LIB_DIRS` | Extra directories (a `PATH`-style list) for the system libraries of a static LLVM, when they are neither in a system directory nor in a `lib` directory near the prefix. |
+
+Example prefixes: `/usr/lib/llvm-21` (apt.llvm.org `llvm-21-dev`),
+`/opt/homebrew/opt/llvm@21` (Homebrew), `/opt/local/libexec/llvm-21`
+(MacPorts).
+
+In shared mode the crate's own tests get an rpath to the LLVM library
+directory; another crate that links LLVM shared through this one must make
+the library findable itself. Windows has not been tried yet: an install
+without `llvm-config` is linked through `LLVM-C.lib` in shared mode only.

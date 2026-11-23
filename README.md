@@ -775,6 +775,7 @@ the layers from a host's side.
 | `interp-ffi`    | Interpreter backend C/C++ API                                                                                                   |
 | `cranelift-ffi` | Experimental Cranelift backend C/C++ API; also hosts the `impulse-cranelift` and `faustprobe` binaries, which drive its runtime |
 | `libfaust-ffi`  | Backend-agnostic libfaust C/C++ API (`expandDSP*`, `generateAuxFiles*`, `generateSHA1`)                                         |
+| `llvm-ffi`      | LLVM ORC JIT backend, in progress (phase L0: build and JIT self-test); off-by-default `llvm` feature, needs LLVM 21            |
 
 ### Distribution and tooling
 

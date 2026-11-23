@@ -2118,6 +2118,15 @@ _No direct public items found by the source scan._
 
 _No direct public items found by the source scan._
 
+## `llvm-ffi`
+
+| Kind | Name | Location |
+|---|---|---|
+| `enum` | `LlvmError` | `crates/llvm-ffi/src/lib.rs:40` |
+| `fn` | `is_available` | `crates/llvm-ffi/src/lib.rs:82` |
+| `fn` | `llvm_version` | `crates/llvm-ffi/src/lib.rs:89` |
+| `fn` | `self_test` | `crates/llvm-ffi/src/lib.rs:111` |
+
 ## `normalize`
 
 | Kind | Name | Location |

@@ -1966,6 +1966,12 @@ use ops
 
 ## libfaust-ffi
 
+## llvm-ffi
+enum LlvmError
+fn is_available
+fn llvm_version
+fn self_test
+
 ## normalize
 const CRATE_NAME
 const DOUBLE_EXPONENT_MASK

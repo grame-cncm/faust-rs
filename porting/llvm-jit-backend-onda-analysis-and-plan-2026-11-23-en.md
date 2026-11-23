@@ -1,7 +1,7 @@
 # An LLVM JIT backend for faust-rs: what onda does, and how faust-rs could do it (2026-11-23)
 
-Status: analysis and proposal. No code has landed. Nothing in this document
-changes behavior; DIFF-GAP-010 stays open until phase L3 below.
+Status: phase L0 implemented (2026-11-23, §7.1). No FIR lowering and no
+C API yet; DIFF-GAP-010 stays open until phase L3 below.
 
 ## 0. Summary
 
@@ -112,9 +112,11 @@ The C API is almost enough. Three things are not covered:
   overrides. The ISA selection for the vector math library needs the features
   implied by the CPU name, which the shim reads from `MCSubtargetInfo`
   (`onda_vector_math_features`, `onda_expensive_short_masked_memory`).
-- **A binding missing from `llvm-sys` 211**:
+- **A binding missing from `llvm-sys` 211.0.0**:
   `LLVMOrcCreateNewThreadSafeContextFromLLVMContext`, declared by hand in
-  `src/orc_backend/llvm_helpers.rs`.
+  `src/orc_backend/llvm_helpers.rs`. (`llvm-sys` 211.1.1 binds it, and
+  drops `LLVMOrcThreadSafeContextGetContext`, which LLVM 21 removed; faust-rs
+  requires 211.1.1, §7.1.)
 
 ### 2.3 Building the IR
 
@@ -535,6 +537,68 @@ Each phase lists its deliverable and its pass criterion.
 | **L4** serialization | bitcode, IR, machine code, object files; JSON → descriptor decoder | round-trip tests (write, read, identical output); machine code refused on a target mismatch |
 | **L5** performance | target-aware O3, `noalias`, alias scopes if they pay; benchmark report | the report in `porting/`; a baseline for JIT time recorded |
 | **L6** (optional) | SLEEF vector math | only if L5 shows that transcendental loops dominate; ULP bounds documented; opt-in |
+
+### 7.1 L0 as implemented (2026-11-23)
+
+What landed:
+
+- `crates/llvm-ffi`, an adapter in `ffi-boundary-check` with an `unsafe`
+  opt-in; public surface `is_available`, `llvm_version`, `self_test`,
+  `LlvmError` (`docs/code-graphs/public-api-baseline.txt`).
+- `llvm-sys` 211.1.1 with `no-llvm-linking` and `disable-alltargets-init`, so
+  its own build script never looks for LLVM.
+- `build.rs`:
+  - finds LLVM through `LLVM_SYS_211_PREFIX` or `llvm-config-21` /
+    `llvm-config` on `PATH`, and refuses any major but 21, read from
+    `llvm/Config/llvm-config.h`;
+  - `FAUST_LLVM_LINK_MODE=auto|shared|static`: shared links what
+    `llvm-config --link-shared --libs` names (the monolithic `libLLVM-21`),
+    plus an rpath for the crate's own tests; static links the components
+    `core orcjit native passes` and their system libraries;
+  - with no `llvm-config`, as in the Windows installers, shared mode links
+    `LLVM-C.lib`;
+  - emits the shim archive before the LLVM ones.
+- `native/shim.cpp`: `faust_llvm_initialize_native_target`, behind a
+  `OnceLock` in `src/sys.rs`.
+- `src/jit.rs`:
+  - `HostJit`, an ORC `LLJIT` from `LLVMOrcJITTargetMachineBuilderDetectHost`,
+    disposed of in `Drop`;
+  - `Module`, a module with its own context, made for the engine's triple
+    and data layout, and verified;
+  - moving a module in through a thread-safe context and module;
+  - the lookup;
+  - `self_test`, which runs `float add(float, float)` and checks
+    `add(1.5, 2.25) == 3.75`.
+- CI job `llvm_backend` (Ubuntu 24.04, apt.llvm.org `llvm-21-dev`): clippy
+  with the feature, then the tests in shared and in static mode.
+
+Decision D2 is taken provisionally as LLVM 21, the recommendation; the
+distribution form (static minimal versus system shared) stays open, since
+`build.rs` supports both.
+
+Validation on macOS arm64 with MacPorts `llvm-21` (21.1.8):
+
+- 8 tests pass with the feature, in shared mode and in static mode; the
+  static test binary has no `libLLVM` dependency;
+- the stub test passes without the feature;
+- the workspace fmt, clippy and tests pass, and so do the five structure
+  gates.
+
+The CI job could not be run locally; its first run is the check of the
+pass criterion "feature job green".
+
+Findings:
+
+- **System libraries.** A static LLVM's `--system-libs` can name `-lzstd` or
+  `-lxml2` without a directory: MacPorts keeps them in `/opt/local/lib`.
+  `build.rs` looks for them in the `lib` directories of the prefix's
+  ancestors, and `FAUST_LLVM_SYSTEM_LIB_DIRS` adds others.
+- **Shared libraries are found through rpath.** The shared `libLLVM` of
+  MacPorts has the install name `@rpath/libLLVM.dylib`, so a test binary
+  without an rpath does not start. The `rustc-link-arg` rpath reaches only
+  this package's targets: a dependent that links LLVM shared (`faust-ffi`,
+  `faust` in L3) must handle its own loader path.
+- **Windows** is untried.
 
 ## 8. Risks
 

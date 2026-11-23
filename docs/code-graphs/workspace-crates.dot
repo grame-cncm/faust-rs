@@ -21,6 +21,7 @@ digraph workspace_crates {
     "interp-ffi";
     "interval";
     "libfaust-ffi";
+    "llvm-ffi";
     "normalize";
     "parser";
     "propagate";

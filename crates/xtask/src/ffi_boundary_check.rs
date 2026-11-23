@@ -20,13 +20,16 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-const ADAPTER_CRATES: [&str; 7] = [
+const ADAPTER_CRATES: [&str; 8] = [
     "ffi-common",
     "tree-ffi",
     "box-ffi",
     "signal-ffi",
     "interp-ffi",
     "cranelift-ffi",
+    // LLVM ORC JIT backend: every LLVM C API call is unsafe, so the backend
+    // lives here rather than in `codegen`, behind an off-by-default feature.
+    "llvm-ffi",
     // Backend-agnostic libfaust C API. An adapter like the others: it exports
     // C symbols over the compiler facade and owns no compiler logic.
     "libfaust-ffi",
@@ -34,13 +37,14 @@ const ADAPTER_CRATES: [&str; 7] = [
 
 const DISTRIBUTION_CRATES: [&str; 3] = ["faust-ffi", "wasm-ffi", "faust"];
 
-const UNSAFE_ALLOWLIST: [&str; 9] = [
+const UNSAFE_ALLOWLIST: [&str; 10] = [
     "ffi-common",
     "tree-ffi",
     "box-ffi",
     "signal-ffi",
     "interp-ffi",
     "cranelift-ffi",
+    "llvm-ffi",
     "libfaust-ffi",
     "wasm-ffi",
     // The Rust API: its safe surface is built over the adapters' raw pointers.
@@ -241,6 +245,7 @@ mod tests {
         // the Rust API sits over the adapters it wraps
         assert!(layer_for("interp-ffi") < layer_for("faust"));
         assert!(layer_for("cranelift-ffi") < layer_for("faust"));
+        assert_eq!(layer_for("llvm-ffi"), Layer::Adapter);
     }
 
     #[test]

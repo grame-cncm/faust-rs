@@ -1,0 +1,40 @@
+[package]
+name = "llvm-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+build = "build.rs"
+description = "LLVM ORC JIT backend adapter (phase L0: build skeleton and JIT smoke test)."
+
+[lib]
+name = "llvm_ffi"
+crate-type = ["rlib"]
+
+[features]
+# Off by default: without it the crate builds to a stub that needs no LLVM,
+# so the default workspace gates stay LLVM-free. See
+# `porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md` §5.2.
+default = []
+llvm = ["dep:llvm-sys"]
+
+[dependencies]
+# `llvm-sys` supplies declarations only: `build.rs` does the linking
+# (`no-llvm-linking`) and `native/shim.cpp` the target initialization
+# (`disable-alltargets-init`). With both features its own build script exits
+# without looking for LLVM.
+llvm-sys = { version = "211.1.1", optional = true, default-features = false, features = [
+  "no-llvm-linking",
+  "disable-alltargets-init",
+] }
+
+[build-dependencies]
+cc = "1"
+
+[lints.rust]
+unsafe_code = "allow" # Every LLVM C API call through llvm-sys is an unsafe foreign call.
+unused_attributes = "warn"
+unused_lifetimes = "warn"
+
+[lints.clippy]
+all = "warn"

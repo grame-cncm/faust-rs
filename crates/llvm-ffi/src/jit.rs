@@ -1,0 +1,343 @@
+//! ORC `LLJIT` engine for the host, and the L0 self-test.
+//!
+//! One [`HostJit`] owns one `LLJIT`; dropping it frees every function it
+//! compiled (plan §5.5). A [`Module`] is built for the engine's own triple and
+//! data layout, verified, then moved into the engine, which takes ownership of
+//! it together with its context.
+
+use std::ffi::{CStr, CString};
+use std::ptr::null_mut;
+
+use llvm_sys::analysis::{LLVMVerifierFailureAction, LLVMVerifyModule};
+use llvm_sys::core::{
+    LLVMAddFunction, LLVMAppendBasicBlockInContext, LLVMBuildFAdd, LLVMBuildRet, LLVMContextCreate,
+    LLVMContextDispose, LLVMCreateBuilderInContext, LLVMDisposeBuilder, LLVMDisposeModule,
+    LLVMFloatTypeInContext, LLVMFunctionType, LLVMGetParam, LLVMModuleCreateWithNameInContext,
+    LLVMPositionBuilderAtEnd, LLVMSetDataLayout, LLVMSetTarget,
+};
+use llvm_sys::orc2::lljit::{
+    LLVMOrcCreateLLJIT, LLVMOrcCreateLLJITBuilder, LLVMOrcDisposeLLJIT,
+    LLVMOrcLLJITAddLLVMIRModule, LLVMOrcLLJITBuilderSetJITTargetMachineBuilder,
+    LLVMOrcLLJITGetDataLayoutStr, LLVMOrcLLJITGetMainJITDylib, LLVMOrcLLJITGetTripleString,
+    LLVMOrcLLJITLookup, LLVMOrcLLJITRef,
+};
+use llvm_sys::orc2::{
+    LLVMOrcCreateNewThreadSafeContextFromLLVMContext, LLVMOrcCreateNewThreadSafeModule,
+    LLVMOrcDisposeThreadSafeContext, LLVMOrcJITTargetMachineBuilderDetectHost,
+};
+use llvm_sys::prelude::{LLVMContextRef, LLVMModuleRef};
+
+use crate::LlvmError;
+use crate::sys::{Owned, initialize_native_target, llvm_error, take_message};
+
+/// Name of the self-test function in its module.
+const SELF_TEST_SYMBOL: &str = "faust_llvm_self_test_add";
+
+/// An ORC `LLJIT` instance targeting the host CPU.
+pub(crate) struct HostJit {
+    lljit: LLVMOrcLLJITRef,
+}
+
+impl HostJit {
+    /// Creates an engine for the host triple, CPU and features.
+    pub(crate) fn new() -> Result<Self, LlvmError> {
+        initialize_native_target()?;
+        // SAFETY: each handle is checked, and passed to exactly one consuming
+        // call: the target machine builder to the LLJIT builder, the LLJIT
+        // builder to `LLVMOrcCreateLLJIT`, which consumes it even on error.
+        unsafe {
+            let mut target = null_mut();
+            let err = LLVMOrcJITTargetMachineBuilderDetectHost(&mut target);
+            if !err.is_null() {
+                return Err(llvm_error("detecting the host target", err));
+            }
+            let builder = LLVMOrcCreateLLJITBuilder();
+            LLVMOrcLLJITBuilderSetJITTargetMachineBuilder(builder, target);
+            let mut lljit = null_mut();
+            let err = LLVMOrcCreateLLJIT(&mut lljit, builder);
+            if !err.is_null() {
+                return Err(llvm_error("creating the LLJIT engine", err));
+            }
+            if lljit.is_null() {
+                return Err(LlvmError::Llvm {
+                    context: "creating the LLJIT engine",
+                    message: "null engine".to_owned(),
+                });
+            }
+            Ok(Self { lljit })
+        }
+    }
+
+    /// The engine's target triple.
+    pub(crate) fn triple(&self) -> String {
+        // SAFETY: the engine owns the returned string; it is copied at once.
+        unsafe { borrowed(LLVMOrcLLJITGetTripleString(self.lljit)) }
+    }
+
+    /// The engine's data layout string.
+    pub(crate) fn data_layout(&self) -> String {
+        // SAFETY: as for `triple`.
+        unsafe { borrowed(LLVMOrcLLJITGetDataLayoutStr(self.lljit)) }
+    }
+
+    /// Moves `module` and its context into the engine's main `JITDylib`.
+    pub(crate) fn add_module(&self, module: Module) -> Result<(), LlvmError> {
+        let Module { module, context } = module;
+        // SAFETY: the context belongs to no thread-safe context yet and
+        // `LLVMOrcCreateNewThreadSafeContextFromLLVMContext` (new in LLVM 21,
+        // bound since `llvm-sys` 211.1) takes it. The thread-safe module takes
+        // the module and shares the context, so our context reference can be
+        // dropped at once; `LLVMOrcLLJITAddLLVMIRModule` then takes the
+        // thread-safe module whatever it returns.
+        unsafe {
+            let context = context.release();
+            let shared = LLVMOrcCreateNewThreadSafeContextFromLLVMContext(context);
+            if shared.is_null() {
+                // The module dies with the context it was created in.
+                LLVMDisposeModule(module.release());
+                LLVMContextDispose(context);
+                return Err(LlvmError::Llvm {
+                    context: "wrapping the module's context",
+                    message: "null thread-safe context".to_owned(),
+                });
+            }
+            let shared = Owned::new(shared, LLVMOrcDisposeThreadSafeContext);
+            let thread_safe = LLVMOrcCreateNewThreadSafeModule(module.release(), shared.get());
+            drop(shared);
+            let dylib = LLVMOrcLLJITGetMainJITDylib(self.lljit);
+            let err = LLVMOrcLLJITAddLLVMIRModule(self.lljit, dylib, thread_safe);
+            if !err.is_null() {
+                return Err(llvm_error("adding a module to the JIT", err));
+            }
+        }
+        Ok(())
+    }
+
+    /// Compiles if needed, and returns the address of the symbol `name`.
+    pub(crate) fn lookup(&self, name: &str) -> Result<u64, LlvmError> {
+        let c_name = c_string(name)?;
+        let mut address = 0;
+        // SAFETY: `c_name` outlives the call, which does not keep it.
+        let err = unsafe { LLVMOrcLLJITLookup(self.lljit, &mut address, c_name.as_ptr()) };
+        if !err.is_null() {
+            // SAFETY: `err` was just returned and is consumed here.
+            return Err(unsafe { llvm_error("looking up a JIT symbol", err) });
+        }
+        if address == 0 {
+            return Err(LlvmError::Llvm {
+                context: "looking up a JIT symbol",
+                message: format!("`{name}` resolved to a null address"),
+            });
+        }
+        Ok(address)
+    }
+}
+
+impl Drop for HostJit {
+    fn drop(&mut self) {
+        // SAFETY: the engine is owned; its code is freed with it, and no
+        // address looked up from it outlives `self` (callers keep the engine
+        // alive while they call into it).
+        unsafe {
+            let err = LLVMOrcDisposeLLJIT(self.lljit);
+            if !err.is_null() {
+                // Nothing to report from a destructor; consume the error.
+                let _ = llvm_error("disposing of the LLJIT engine", err);
+            }
+        }
+    }
+}
+
+/// An LLVM module and the context it was created in.
+///
+/// Field order matters: the module is disposed of before its context.
+pub(crate) struct Module {
+    module: Owned<LLVMModuleRef>,
+    context: Owned<LLVMContextRef>,
+}
+
+impl Module {
+    /// Creates an empty module for `triple` and `data_layout`, in a context
+    /// of its own (one context per compilation, plan §5.6).
+    pub(crate) fn new(name: &str, triple: &str, data_layout: &str) -> Result<Self, LlvmError> {
+        let name = c_string(name)?;
+        let triple = c_string(triple)?;
+        let data_layout = c_string(data_layout)?;
+        // SAFETY: fresh handles, each owned by one guard.
+        unsafe {
+            let context = Owned::new(LLVMContextCreate(), LLVMContextDispose);
+            let module = Owned::new(
+                LLVMModuleCreateWithNameInContext(name.as_ptr(), context.get()),
+                LLVMDisposeModule,
+            );
+            LLVMSetTarget(module.get(), triple.as_ptr());
+            LLVMSetDataLayout(module.get(), data_layout.as_ptr());
+            Ok(Self { module, context })
+        }
+    }
+
+    pub(crate) fn raw(&self) -> LLVMModuleRef {
+        self.module.get()
+    }
+
+    pub(crate) fn context(&self) -> LLVMContextRef {
+        self.context.get()
+    }
+
+    /// Runs the LLVM verifier.
+    pub(crate) fn verify(&self) -> Result<(), LlvmError> {
+        let mut message = null_mut();
+        // SAFETY: the module is live; the message is owned by us afterwards.
+        let failed = unsafe {
+            LLVMVerifyModule(
+                self.raw(),
+                LLVMVerifierFailureAction::LLVMReturnStatusAction,
+                &mut message,
+            )
+        };
+        // SAFETY: `message` is null or ours.
+        let message = unsafe { take_message(message) };
+        if failed == 0 {
+            Ok(())
+        } else {
+            Err(LlvmError::Llvm {
+                context: "verifying a module",
+                message,
+            })
+        }
+    }
+}
+
+/// Builds `float name(float a, float b) { return a + b; }` in `module`.
+pub(crate) fn build_add_f32(module: &Module, name: &str) -> Result<(), LlvmError> {
+    let name = c_string(name)?;
+    // SAFETY: every handle comes from `module`'s context; the builder is
+    // disposed of before returning.
+    unsafe {
+        let context = module.context();
+        let float = LLVMFloatTypeInContext(context);
+        let mut params = [float, float];
+        let signature = LLVMFunctionType(float, params.as_mut_ptr(), 2, 0);
+        let function = LLVMAddFunction(module.raw(), name.as_ptr(), signature);
+        let entry = LLVMAppendBasicBlockInContext(context, function, c"entry".as_ptr());
+        let builder = Owned::new(LLVMCreateBuilderInContext(context), LLVMDisposeBuilder);
+        LLVMPositionBuilderAtEnd(builder.get(), entry);
+        let sum = LLVMBuildFAdd(
+            builder.get(),
+            LLVMGetParam(function, 0),
+            LLVMGetParam(function, 1),
+            c"sum".as_ptr(),
+        );
+        LLVMBuildRet(builder.get(), sum);
+    }
+    Ok(())
+}
+
+/// See [`crate::self_test`].
+pub(crate) fn self_test() -> Result<(), LlvmError> {
+    let jit = HostJit::new()?;
+    let module = Module::new("faust_llvm_self_test", &jit.triple(), &jit.data_layout())?;
+    build_add_f32(&module, SELF_TEST_SYMBOL)?;
+    module.verify()?;
+    jit.add_module(module)?;
+    let address = jit.lookup(SELF_TEST_SYMBOL)?;
+    // SAFETY: the symbol is the function built above, with this signature
+    // and the C calling convention; `jit` keeps its code alive past the call.
+    let actual = unsafe {
+        let add =
+            std::mem::transmute::<usize, unsafe extern "C" fn(f32, f32) -> f32>(address as usize);
+        add(1.5, 2.25)
+    };
+    let expected = 3.75;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(LlvmError::SelfTestMismatch { expected, actual })
+    }
+}
+
+fn c_string(text: &str) -> Result<CString, LlvmError> {
+    CString::new(text).map_err(|_| LlvmError::Llvm {
+        context: "passing a name to LLVM",
+        message: format!("`{text}` contains a NUL byte"),
+    })
+}
+
+/// Copies a string the caller does not own.
+///
+/// # Safety
+///
+/// `raw` must be null or a live NUL-terminated string.
+unsafe fn borrowed(raw: *const std::ffi::c_char) -> String {
+    if raw.is_null() {
+        String::new()
+    } else {
+        // SAFETY: the caller's contract.
+        unsafe { CStr::from_ptr(raw) }
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn self_test_runs_add_through_the_jit() {
+        self_test().expect("self-test");
+    }
+
+    #[test]
+    fn modules_take_the_engine_triple_and_data_layout() {
+        let jit = HostJit::new().expect("engine");
+        assert!(!jit.triple().is_empty());
+        assert!(!jit.data_layout().is_empty());
+    }
+
+    #[test]
+    fn engines_compile_concurrently() {
+        let threads: Vec<_> = (0..4).map(|_| std::thread::spawn(self_test)).collect();
+        for thread in threads {
+            thread.join().expect("thread").expect("self-test");
+        }
+    }
+
+    #[test]
+    fn the_verifier_rejects_a_block_without_terminator() {
+        let jit = HostJit::new().expect("engine");
+        let module = Module::new("broken", &jit.triple(), &jit.data_layout()).expect("module");
+        // SAFETY: handles from the module's own context.
+        unsafe {
+            let context = module.context();
+            let void = llvm_sys::core::LLVMVoidTypeInContext(context);
+            let signature = LLVMFunctionType(void, null_mut(), 0, 0);
+            let function = LLVMAddFunction(module.raw(), c"f".as_ptr(), signature);
+            LLVMAppendBasicBlockInContext(context, function, c"entry".as_ptr());
+        }
+        let err = module.verify().expect_err("must be rejected");
+        assert!(
+            matches!(&err, LlvmError::Llvm { context, .. } if *context == "verifying a module"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn looking_up_an_absent_symbol_fails() {
+        let jit = HostJit::new().expect("engine");
+        let module = Module::new("m", &jit.triple(), &jit.data_layout()).expect("module");
+        build_add_f32(&module, "present").expect("build");
+        jit.add_module(module).expect("add");
+        assert!(jit.lookup("present").is_ok());
+        assert!(jit.lookup("absent").is_err());
+    }
+
+    #[test]
+    fn code_is_freed_with_its_engine() {
+        // Creating and dropping engines repeatedly must neither leak a
+        // failure nor reuse a disposed engine.
+        for _ in 0..8 {
+            self_test().expect("self-test");
+        }
+    }
+}

@@ -156,3 +156,45 @@ jobs:
 
       - name: Release compilation cost budget (codegen + normalized front end)
         run: cargo run --release -p xtask -- compile-budget-check
+
+  llvm_backend:
+    # The LLVM backend (`crates/llvm-ffi`) is behind the off-by-default `llvm`
+    # feature, so every other job stays LLVM-free. This job installs LLVM 21
+    # (the pinned major, `build.rs`) from apt.llvm.org and checks the crate
+    # with both link modes. Plan:
+    # porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md (L0).
+    name: LLVM backend (Ubuntu, LLVM 21)
+    needs: check
+    runs-on: ubuntu-24.04
+    env:
+      LLVM_SYS_211_PREFIX: /usr/lib/llvm-21
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install LLVM 21
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update
+          sudo apt-get install -y llvm-21-dev zlib1g-dev libzstd-dev libxml2-dev
+          "$LLVM_SYS_211_PREFIX/bin/llvm-config" --version
+
+      - name: Clippy (llvm feature)
+        run: cargo clippy -p llvm-ffi --all-targets --features llvm -- -D warnings
+
+      - name: Test (shared LLVM)
+        run: cargo test -p llvm-ffi --features llvm
+
+      - name: Test (static LLVM)
+        env:
+          FAUST_LLVM_LINK_MODE: static
+        run: cargo test -p llvm-ffi --features llvm
