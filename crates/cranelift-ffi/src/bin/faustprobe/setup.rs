@@ -182,7 +182,7 @@ pub(crate) fn compile_program(
             &args.import_dirs,
             &compiler_args(args),
             double,
-            args.opt_level,
+            args.opt_level(),
         )?;
         return Ok((factory, None));
     }
@@ -198,7 +198,7 @@ pub(crate) fn compile_program(
         &args.import_dirs,
         &compiler_args(args),
         double,
-        args.opt_level,
+        args.opt_level(),
     )
     .map_err(|error| eval.explain(&args.file, &error))?;
     Ok((factory, Some(eval)))

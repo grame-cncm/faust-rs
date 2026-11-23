@@ -11,7 +11,8 @@ intrinsics it reaches 0.82 of libfaust-LLVM's throughput (0.98 with the
 experimental fast math) and 1.03 of clang `-O3` on the same FIR
 ([report](llvm-jit-performance-report-2026-11-23-en.md)). Open: D3 (fast
 math, decided since: no fast math by default), `faustprobe --engine llvm`
-(§7.5). L6 (SLEEF) was closed as not justified (§7.8, D5).
+(§7.5, done since: §7.9). L6 (SLEEF) was closed as not justified (§7.8,
+D5).
 
 ## 0. Summary
 
@@ -1112,6 +1113,74 @@ of scope for now (D5).** No code was written. Reopen it if a real workload,
 such as stateless waveshaping or additive synthesis in `-vec` mode, shows
 the need; the check above is the way to measure it. The script is in the
 journal entry of the day.
+
+### 7.9 `faustprobe --engine llvm` plan (2026-11-23)
+
+The last open item of §7.5. faustprobe is built on the Cranelift C API, but
+its use of that API is narrow and confined to `probe/engine/`:
+
+- `factory.rs`: create from a file or a string, the SHA key, the failure
+  text and diagnostics, and the lowered-`compute` check;
+- `probe.rs`: instance creation, `init`, the arities, `buildUserInterface`,
+  reset and clear, `compute`, and deletion.
+
+`PolyProbe` and every mode go through those two types.
+
+Design:
+
+- **Two handle enums.** A private `engine/backend.rs` holds `FactoryHandle`
+  and `InstanceHandle`, each Cranelift or LLVM. Every operation dispatches
+  to that engine's C API (`llvm_ffi::capi`): both take the same `UIGlue`,
+  and differ only in `compute`'s pointer type.
+- **The engine is a process setting** (`probe::engine::set_engine`), read
+  where every factory is created. This keeps the forty call sites of
+  `Factory::compile*` and `Probe::compile*`, the tests included, unchanged.
+  faustprobe sets it from `--engine cranelift|llvm` and passes it on to the
+  child process of `--check determinism`.
+- **Behind a feature.** `cranelift-ffi` gains an `llvm` feature
+  (`dep:llvm-ffi`, `llvm-ffi/llvm`). Without it, `--engine llvm` is refused
+  with the build command. An adapter depending on an adapter is allowed by
+  `ffi-boundary-check`, and `llvm-ffi` does not depend on `cranelift-ffi`, so
+  there is no cycle.
+- **The optimization level.** `--opt-level` now defaults per engine: 0 for
+  Cranelift, as today, and -1 (O3, libfaust's default) for LLVM, since O0 is
+  never representative (L5 report §3.4).
+- **Diagnostics.** The LLVM C API fills only the 4096-byte summary. On a
+  failure, the probe compiles the program once more through Cranelift: if
+  the front end fails there too, its complete text and diagnostics-v2 JSON
+  are used, since the front end is shared. Otherwise the error is LLVM's
+  own (an unsupported construct), reported as its summary.
+- **The lowered-`compute` check** is Cranelift's alone: an LLVM factory
+  never has a no-op `compute`, because the backend refuses what it cannot
+  lower.
+
+Pass criteria:
+
+- every faustprobe mode runs under `--engine llvm`;
+- a test renders the same programs through both engines and finds the
+  outputs bit-identical (both are exact and share the FIR), the polyphonic
+  path included;
+- a compile error gives the same diagnostics under both engines;
+- the default build and its tests are unchanged, LLVM-free;
+- the five structure gates pass.
+
+Outcome (2026-11-23): implemented as designed, every criterion met.
+
+- `crates/cranelift-ffi/tests/llvm_engine_probe.rs`:
+  - four programs (delays, recursion, a table, math calls, a slider, a
+    bargraph, a stereo program) render identically on both engines, in
+    single and double precision;
+  - a four-voice polyphonic mix is identical on both;
+  - a syntax error carries the same text and diagnostics-v2 JSON on both.
+- A CLI test covers `--engine` and the per-engine `--opt-level` default.
+- The `--help` snapshots now show `--engine`.
+- One build detail: `llvm-ffi` now has a `links` key and publishes its LLVM
+  library directory (`DEP_FAUST_LLVM_LIBDIR`). A new `cranelift-ffi` build
+  script adds it as an rpath to faustprobe and the crate's tests: an rpath
+  set by a dependency's build script reaches only that dependency's own
+  targets, and a shared LLVM outside the loader path would not load.
+- On this machine, faustprobe's `--time` gives `freeverb` 1325× real time
+  on LLVM against 721× on Cranelift, with the same statistics.
 
 ## 8. Risks
 

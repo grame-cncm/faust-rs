@@ -478,7 +478,7 @@ fn other_program(
         &args.import_dirs,
         &compiler_args(args),
         args.compile.double,
-        args.opt_level,
+        args.opt_level(),
     )
     .map_err(|error| format!("--compare: {error}"))?;
     let other = Probe::instantiate(&Rc::new(other_factory), args.sr)?;

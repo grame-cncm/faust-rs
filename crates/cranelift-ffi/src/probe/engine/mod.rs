@@ -1,4 +1,8 @@
-//! Cranelift JIT lifecycle: factory, instance, control discovery, rendering.
+//! JIT lifecycle: factory, instance, control discovery, rendering.
+//!
+//! The JIT is Cranelift, or LLVM with this crate's `llvm` feature
+//! ([`Engine`], chosen per process with [`set_engine`]; `backend.rs` holds the
+//! two engines' handles).
 //!
 //! This is the only probe module that owns FFI factory and instance handles.
 //! It owns the factory ([`Factory`]) and every instance created from it
@@ -27,10 +31,12 @@
 //! instance and its render loop, [`PolyProbe`] (`poly_probe.rs`) is N of them
 //! and an effect. What the two render loops share is here.
 
+mod backend;
 mod factory;
 mod poly_probe;
 mod probe;
 
+pub use backend::{Engine, engine, set_engine};
 pub(crate) use factory::compile_failure;
 pub use factory::{CompileFailure, Factory, last_compile_failure};
 pub use poly_probe::{PolyProbe, PolyRenderSpec, PolyTarget, PolyWrite};

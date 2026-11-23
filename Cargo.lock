@@ -444,6 +444,7 @@ dependencies = [
  "fir",
  "foreign-call",
  "interp-ffi",
+ "llvm-ffi",
  "serde_json",
 ]
 

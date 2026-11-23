@@ -187,10 +187,12 @@ fn link_shared(llvm: &Llvm, libs: &[String]) {
     }
     // Lets this crate's tests find a shared LLVM installed outside the loader
     // path (Homebrew, MacPorts, /usr/lib/llvm-N). It applies to this package's
-    // own targets only; a dependent that links LLVM shared must arrange its
-    // own loader path.
+    // own targets only; a dependent that links LLVM shared arranges its own
+    // loader path, from `DEP_FAUST_LLVM_LIBDIR` (the `links` key), as
+    // `cranelift-ffi`'s build script does for faustprobe.
     if env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("unix") {
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", llvm.lib_dir.display());
+        println!("cargo:libdir={}", llvm.lib_dir.display());
     }
 }
 

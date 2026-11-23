@@ -3,13 +3,8 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use crate::instance::{
-    buildUserInterfaceCCraneliftDSPInstance, computeCCraneliftDSPInstance,
-    createCCraneliftDSPInstance, deleteCCraneliftDSPInstance, getNumInputsCCraneliftDSPInstance,
-    getNumOutputsCCraneliftDSPInstance, initCCraneliftDSPInstance,
-    instanceClearCCraneliftDSPInstance, instanceResetUserInterfaceCCraneliftDSPInstance,
-};
-use crate::types::{CraneliftDspInstance, FaustFloat};
+use super::backend::InstanceHandle;
+use crate::types::FaustFloat;
 use ffi_common::abi::FfiFaustFloat;
 
 use super::{Factory, Frame, RenderSpec, next_block, push_block};
@@ -21,7 +16,7 @@ use crate::probe::timing::BlockTimer;
 /// A compiled DSP with its controls resolved, ready to render.
 pub struct Probe {
     factory: Rc<Factory>,
-    dsp: *mut CraneliftDspInstance,
+    dsp: InstanceHandle,
     controls: ControlMap,
     inputs: usize,
     outputs: usize,
@@ -81,22 +76,34 @@ impl Probe {
     /// # Errors
     /// Returns a short message when instantiation fails.
     pub fn instantiate(factory: &Rc<Factory>, sample_rate: i32) -> Result<Self, String> {
-        let dsp = unsafe { createCCraneliftDSPInstance(factory.factory) };
-        if dsp.is_null() {
-            return Err("Cranelift instance creation failed".to_owned());
-        }
-        unsafe { initCCraneliftDSPInstance(dsp, sample_rate) };
-
-        let inputs = usize::try_from(unsafe { getNumInputsCCraneliftDSPInstance(dsp) })
-            .map_err(|_| "negative input arity".to_owned())?;
-        let outputs = usize::try_from(unsafe { getNumOutputsCCraneliftDSPInstance(dsp) })
-            .map_err(|_| "negative output arity".to_owned())?;
+        // SAFETY: the factory is live while `factory` is.
+        let Some(dsp) = (unsafe { factory.factory.create_instance() }) else {
+            return Err(format!(
+                "{} instance creation failed",
+                factory.engine().name()
+            ));
+        };
+        // SAFETY: a live instance, deleted by `Drop` or below.
+        let (inputs, outputs) = unsafe {
+            dsp.init(sample_rate);
+            dsp.arities()
+        };
+        let arity = |n: i32, what: &str| {
+            usize::try_from(n).map_err(|_| {
+                // SAFETY: the instance is not referenced anywhere else yet.
+                unsafe { dsp.delete() };
+                format!("negative {what} arity")
+            })
+        };
+        let inputs = arity(inputs, "input")?;
+        let outputs = arity(outputs, "output")?;
 
         // Discovery must happen after init: zones are only bound once the
         // instance owns its DSP struct.
         let mut controls = ControlMap::default();
         let mut glue = controls.glue();
-        unsafe { buildUserInterfaceCCraneliftDSPInstance(dsp, &mut glue) };
+        // SAFETY: a live instance and a valid glue table.
+        unsafe { dsp.build_user_interface(&mut glue) };
 
         Ok(Self {
             factory: Rc::clone(factory),
@@ -231,10 +238,7 @@ impl Probe {
     /// as its own.
     pub fn reset(&self) {
         // SAFETY: `self.dsp` is a live instance owned by this `Probe`.
-        unsafe {
-            instanceResetUserInterfaceCCraneliftDSPInstance(self.dsp);
-            instanceClearCCraneliftDSPInstance(self.dsp);
-        }
+        unsafe { self.dsp.reset() };
     }
 
     /// Apply a value to a control by path, clamped to its declared range.
@@ -346,12 +350,8 @@ impl Probe {
                     // reported, and each buffer holds at least `n` elements of
                     // the compiled width.
                     unsafe {
-                        computeCCraneliftDSPInstance(
-                            self.dsp,
-                            n as i32,
-                            in_ptrs.as_mut_ptr(),
-                            out_ptrs.as_mut_ptr(),
-                        );
+                        self.dsp
+                            .compute(n as i32, in_ptrs.as_mut_ptr(), out_ptrs.as_mut_ptr());
                     }
                     if let (Some(timer), Some(started)) = (timer.as_mut(), started) {
                         timer.record(written, n, started.elapsed());
@@ -435,12 +435,8 @@ impl Probe {
                 // reported, and every input/output buffer holds `frames`
                 // elements of the compiled width.
                 unsafe {
-                    computeCCraneliftDSPInstance(
-                        self.dsp,
-                        frames as i32,
-                        in_ptrs.as_mut_ptr(),
-                        out_ptrs.as_mut_ptr(),
-                    );
+                    self.dsp
+                        .compute(frames as i32, in_ptrs.as_mut_ptr(), out_ptrs.as_mut_ptr());
                 }
                 outs.iter()
                     .map(|c| c.iter().map(|&v| f64::from(v)).collect())
@@ -468,7 +464,7 @@ impl Drop for Probe {
         // own `Drop`, once every `Probe` holding an `Rc` to it — including
         // this one — has already dropped.
         unsafe {
-            deleteCCraneliftDSPInstance(self.dsp);
+            self.dsp.delete();
         }
     }
 }

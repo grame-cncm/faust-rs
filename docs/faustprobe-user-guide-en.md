@@ -74,7 +74,8 @@ summary reach the terminal.
 | Flag | Meaning |
 |---|---|
 | `-I, --import-dir DIR` | Faust library search path, repeatable |
-| `--opt-level N` | Cranelift optimisation level (default 0) |
+| `--engine cranelift\|llvm` | the JIT that compiles and runs the program (default `cranelift`); `llvm` needs a faustprobe built with `--features llvm` (§15) |
+| `--opt-level N` | the JIT's optimisation level (default 0 for Cranelift, -1, the maximum, for LLVM) |
 | `--sr HZ` | sample rate (default 44100) |
 | `--block N` | frames per `compute` call (default 64) |
 | `-n, --render N` | frames to render (default 15000) |
@@ -1277,6 +1278,31 @@ use the release build of `faustprobe`: the JIT-compiled code runs at the same
 speed in either build, the compiler does not (four hundred one-poles in
 parallel: compute 60.4 ms against 60.8 ms, compile 230 ms against 5.65 s in a
 debug build).
+
+### Two JITs: `--engine`
+
+`--engine llvm` runs the same program on the LLVM JIT (`crates/llvm-ffi`)
+instead of Cranelift, through the same probe. Every mode applies: renders,
+sweeps, polyphony, `--train` and `--check`. Both engines are exact and share
+the FIR, so their samples are identical, and `--time` is the comparison
+that differs:
+
+```text
+$ faustprobe --engine cranelift --quiet --time -n 88200 freeverb.dsp
+# time: compute 2.77 ms for 2.00 s of audio (88200 frames in 1379 blocks): 721x real time
+$ faustprobe --engine llvm --quiet --time -n 88200 freeverb.dsp
+# time: compute 1.51 ms for 2.00 s of audio (88200 frames in 1379 blocks): 1325x real time
+```
+
+The LLVM engine optimizes at its maximum unless `--opt-level` says otherwise.
+Its compilation costs more: about 2.5 times Cranelift's at the median of the
+impulse corpus (`porting/llvm-jit-performance-report-2026-11-23-en.md`). A
+compile error is reported with the same diagnostics, the front end being
+shared. The engine needs a faustprobe built with LLVM 21:
+
+```text
+LLVM_SYS_211_PREFIX=/path/to/llvm-21 cargo build --release -p cranelift-ffi --features llvm --bin faustprobe
+```
 
 ## 16. Frequency response: `--freqresp`
 

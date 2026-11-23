@@ -70,6 +70,7 @@ digraph workspace_crates {
     "cranelift-ffi" -> "fir";
     "cranelift-ffi" -> "foreign-call";
     "cranelift-ffi" -> "interp-ffi";
+    "cranelift-ffi" -> "llvm-ffi";
     "draw" -> "boxes";
     "draw" -> "tlib";
     "eval" -> "boxes";

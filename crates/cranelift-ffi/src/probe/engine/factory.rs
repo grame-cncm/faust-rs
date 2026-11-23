@@ -2,12 +2,11 @@
 
 use std::ffi::{CStr, CString, c_char, c_int};
 
+use super::backend::{Engine, FactoryHandle, engine};
 use crate::factory::{
     createCCraneliftDSPFactoryFromFile, createCCraneliftDSPFactoryFromString,
-    deleteCCraneliftDSPFactory, getCCompleteCraneliftDSPFactoryError,
-    getCCraneliftDSPFactoryErrorDiagnostics,
+    getCCompleteCraneliftDSPFactoryError, getCCraneliftDSPFactoryErrorDiagnostics,
 };
-use crate::types::CraneliftDspFactory;
 
 /// A JIT-compiled DSP factory, shared by every [`Probe`](super::Probe) instantiated from
 /// it.
@@ -18,8 +17,18 @@ use crate::types::CraneliftDspFactory;
 /// on the front end's own `argv`, `Probe::compile`'s doc), fixed for every
 /// instance the factory produces.
 pub struct Factory {
-    pub(super) factory: *mut CraneliftDspFactory,
+    pub(super) factory: FactoryHandle,
     pub(super) double: bool,
+}
+
+/// What a factory is compiled from.
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    File(&'a CString),
+    Text {
+        name: &'a CString,
+        source: &'a CString,
+    },
 }
 
 /// The text of a factory creation that just failed on this thread.
@@ -126,9 +135,13 @@ impl Factory {
         opt_level: i32,
     ) -> Result<Self, String> {
         let c_path = CString::new(path).map_err(|e| e.to_string())?;
-        Self::create(import_dirs, extra_args, double, |argc, argv, err| unsafe {
-            createCCraneliftDSPFactoryFromFile(c_path.as_ptr(), argc, argv, err, opt_level)
-        })
+        Self::create(
+            import_dirs,
+            extra_args,
+            double,
+            Source::File(&c_path),
+            opt_level,
+        )
     }
 
     /// [`Factory::create_unchecked`], then [`Factory::require_executable`]:
@@ -137,9 +150,85 @@ impl Factory {
         import_dirs: &[String],
         extra_args: &[String],
         double: bool,
-        create: impl FnOnce(c_int, *const *const c_char, *mut c_char) -> *mut CraneliftDspFactory,
+        source: Source<'_>,
+        opt_level: i32,
     ) -> Result<Self, String> {
-        Self::create_unchecked(import_dirs, extra_args, double, create)?.require_executable()
+        match engine() {
+            Engine::Cranelift => {
+                Self::create_unchecked(import_dirs, extra_args, double, |argc, argv, err| unsafe {
+                    cranelift_factory(source, argc, argv, err, opt_level)
+                })?
+                .require_executable()
+            }
+            Engine::Llvm => Self::create_llvm(import_dirs, extra_args, double, source, opt_level),
+        }
+    }
+
+    /// [`Factory::create`] on the LLVM engine.
+    ///
+    /// The LLVM C API fills only the 4096-byte summary of a failure. The front
+    /// end is the one Cranelift uses, so a failed program is compiled once
+    /// more through Cranelift: when the front end fails there too, its
+    /// complete text and diagnostics are this failure's; otherwise the
+    /// failure is LLVM's own, reported as its summary. An LLVM factory never
+    /// has a no-op `compute` (the backend refuses what it cannot lower), so
+    /// there is no [`Factory::require_executable`] check.
+    #[cfg(feature = "llvm")]
+    fn create_llvm(
+        import_dirs: &[String],
+        extra_args: &[String],
+        double: bool,
+        source: Source<'_>,
+        opt_level: i32,
+    ) -> Result<Self, String> {
+        let mut summary = String::new();
+        let created = Self::create_unchecked(import_dirs, extra_args, double, |argc, argv, err| {
+            let factory = unsafe { llvm_factory(source, argc, argv, err, opt_level) };
+            if factory.is_null() {
+                summary = unsafe { CStr::from_ptr(err) }
+                    .to_string_lossy()
+                    .into_owned();
+            }
+            factory
+        });
+        match created {
+            Ok(factory) => Ok(factory),
+            Err(_) => {
+                match Self::create_unchecked(
+                    import_dirs,
+                    extra_args,
+                    double,
+                    |argc, argv, err| unsafe { cranelift_factory(source, argc, argv, err, 0) },
+                ) {
+                    // The front end failed: its own diagnostics.
+                    Err(front_end) => Err(front_end),
+                    // The front end accepts the program: LLVM refused it.
+                    Ok(_) => {
+                        let text = format!("LLVM: {summary}");
+                        LAST_COMPILE_FAILURE.with(|last| {
+                            *last.borrow_mut() = Some(CompileFailure {
+                                text: text.clone(),
+                                diagnostics_json: None,
+                            });
+                        });
+                        Err(text)
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(not(feature = "llvm"))]
+    fn create_llvm(
+        _import_dirs: &[String],
+        _extra_args: &[String],
+        _double: bool,
+        _source: Source<'_>,
+        _opt_level: i32,
+    ) -> Result<Self, String> {
+        Err(super::backend::set_engine(Engine::Llvm)
+            .err()
+            .unwrap_or_else(|| "the LLVM engine is not in this build".to_owned()))
     }
 
     /// Fails unless the factory's `compute` was lowered.
@@ -155,8 +244,12 @@ impl Factory {
     /// The backend's `[FRS-CGEN-CLIF-0002] Cranelift cannot lower `compute`: ...`,
     /// naming the first construct it could not lower.
     fn require_executable(self) -> Result<Self, String> {
-        // SAFETY: `self.factory` is live for as long as `self`.
-        let ready = match unsafe { (*self.factory).compiled_jit.as_ref() } {
+        #[cfg_attr(not(feature = "llvm"), allow(irrefutable_let_patterns))]
+        let FactoryHandle::Cranelift(raw) = self.factory else {
+            return Ok(self);
+        };
+        // SAFETY: `raw` is live for as long as `self`.
+        let ready = match unsafe { (*raw).compiled_jit.as_ref() } {
             Some(jit) => jit
                 .require_lowered_compute()
                 .map_err(|error| error.to_string()),
@@ -182,11 +275,11 @@ impl Factory {
     /// arguments verbatim), calls `create` with it and with the buffer the
     /// error summary goes to, and owns the factory that comes back, executable
     /// or not.
-    fn create_unchecked(
+    fn create_unchecked<H: Into<FactoryHandle> + IsNull>(
         import_dirs: &[String],
         extra_args: &[String],
         double: bool,
-        create: impl FnOnce(c_int, *const *const c_char, *mut c_char) -> *mut CraneliftDspFactory,
+        create: impl FnOnce(c_int, *const *const c_char, *mut c_char) -> H,
     ) -> Result<Self, String> {
         let mut argv: Vec<CString> = Vec::new();
         for dir in import_dirs {
@@ -213,7 +306,10 @@ impl Factory {
         if factory.is_null() {
             return Err(compile_error(&err));
         }
-        Ok(Self { factory, double })
+        Ok(Self {
+            factory: factory.into(),
+            double,
+        })
     }
 
     /// JIT-compile `source` directly, without reading a file.
@@ -254,16 +350,16 @@ impl Factory {
     ) -> Result<Self, String> {
         let c_name = CString::new(name).map_err(|e| e.to_string())?;
         let c_source = CString::new(source).map_err(|e| e.to_string())?;
-        Self::create(import_dirs, extra_args, double, |argc, argv, err| unsafe {
-            createCCraneliftDSPFactoryFromString(
-                c_name.as_ptr(),
-                c_source.as_ptr(),
-                argc,
-                argv,
-                err,
-                opt_level,
-            )
-        })
+        Self::create(
+            import_dirs,
+            extra_args,
+            double,
+            Source::Text {
+                name: &c_name,
+                source: &c_source,
+            },
+            opt_level,
+        )
     }
 
     /// Whether instances from this factory were compiled for double-precision
@@ -282,16 +378,116 @@ impl Factory {
     /// executes an independent JIT even when the keys agree.
     #[must_use]
     pub fn sha_key(&self) -> String {
-        // SAFETY: `self.factory` is live for as long as `self`; the returned
-        // string is owned by the caller and released with `freeCMemory`.
-        unsafe {
-            let raw = crate::factory::getCCraneliftDSPFactorySHAKey(self.factory);
-            if raw.is_null() {
-                return String::new();
+        // SAFETY: `self.factory` is live for as long as `self`.
+        unsafe { self.factory.sha_key() }
+    }
+
+    /// The engine that compiled this factory.
+    #[must_use]
+    pub fn engine(&self) -> Engine {
+        match self.factory {
+            FactoryHandle::Cranelift(_) => Engine::Cranelift,
+            #[cfg(feature = "llvm")]
+            FactoryHandle::Llvm(_) => Engine::Llvm,
+        }
+    }
+}
+
+/// A raw factory pointer a constructor returned, null on failure.
+trait IsNull {
+    fn is_null(&self) -> bool;
+}
+
+impl IsNull for *mut crate::types::CraneliftDspFactory {
+    fn is_null(&self) -> bool {
+        <*mut _>::is_null(*self)
+    }
+}
+
+impl From<*mut crate::types::CraneliftDspFactory> for FactoryHandle {
+    fn from(raw: *mut crate::types::CraneliftDspFactory) -> Self {
+        Self::Cranelift(raw)
+    }
+}
+
+#[cfg(feature = "llvm")]
+impl IsNull for *mut llvm_ffi::capi::CFactory {
+    fn is_null(&self) -> bool {
+        <*mut _>::is_null(*self)
+    }
+}
+
+#[cfg(feature = "llvm")]
+impl From<*mut llvm_ffi::capi::CFactory> for FactoryHandle {
+    fn from(raw: *mut llvm_ffi::capi::CFactory) -> Self {
+        Self::Llvm(raw)
+    }
+}
+
+/// The Cranelift constructor of `source`.
+///
+/// # Safety
+///
+/// `argv` must hold `argc` C strings and `err` 4096 writable bytes.
+unsafe fn cranelift_factory(
+    source: Source<'_>,
+    argc: c_int,
+    argv: *const *const c_char,
+    err: *mut c_char,
+    opt_level: i32,
+) -> *mut crate::types::CraneliftDspFactory {
+    // SAFETY: the caller's contract; the strings of `source` outlive the call.
+    unsafe {
+        match source {
+            Source::File(path) => {
+                createCCraneliftDSPFactoryFromFile(path.as_ptr(), argc, argv, err, opt_level)
             }
-            let key = CStr::from_ptr(raw).to_string_lossy().into_owned();
-            crate::factory::freeCMemory(raw.cast());
-            key
+            Source::Text { name, source } => createCCraneliftDSPFactoryFromString(
+                name.as_ptr(),
+                source.as_ptr(),
+                argc,
+                argv,
+                err,
+                opt_level,
+            ),
+        }
+    }
+}
+
+/// The LLVM constructor of `source`, for the host target.
+///
+/// # Safety
+///
+/// As [`cranelift_factory`].
+#[cfg(feature = "llvm")]
+unsafe fn llvm_factory(
+    source: Source<'_>,
+    argc: c_int,
+    argv: *const *const c_char,
+    err: *mut c_char,
+    opt_level: i32,
+) -> *mut llvm_ffi::capi::CFactory {
+    use llvm_ffi::capi::factory::{createCDSPFactoryFromFile, createCDSPFactoryFromString};
+    // SAFETY: the caller's contract; a null target is the host's.
+    unsafe {
+        match source {
+            Source::File(path) => createCDSPFactoryFromFile(
+                path.as_ptr(),
+                argc,
+                argv,
+                std::ptr::null(),
+                err,
+                opt_level,
+            ),
+            Source::Text { name, source } => createCDSPFactoryFromString(
+                name.as_ptr(),
+                source.as_ptr(),
+                argc,
+                argv,
+                std::ptr::null(),
+                err,
+                opt_level,
+            ),
         }
     }
 }
@@ -302,7 +498,7 @@ impl Drop for Factory {
         // exactly once, after every `Probe` referencing it (via `Rc`) has
         // already freed its own instance.
         unsafe {
-            let _ = deleteCCraneliftDSPFactory(self.factory);
+            self.factory.delete();
         }
     }
 }

@@ -21,10 +21,17 @@ Options:
   -I, --import-dir <DIR>
           Add a Faust library import directory (repeatable)
 
-      --opt-level <OPT_LEVEL>
-          Cranelift optimisation level
+      --engine <ENGINE>
+          The JIT that compiles and runs the program. `llvm` needs a faustprobe built with `--features llvm` (LLVM 21)
+
+          Possible values:
+          - cranelift: The Cranelift JIT (the default)
+          - llvm:      The LLVM ORC JIT (`crates/llvm-ffi`); needs a build with `--features llvm`
           
-          [default: 0]
+          [default: cranelift]
+
+      --opt-level <OPT_LEVEL>
+          Optimisation level of the JIT. Default: 0 for Cranelift, -1 (the maximum, `default<O3>`) for LLVM
 
       --sr <SR>
           Sample rate in Hz

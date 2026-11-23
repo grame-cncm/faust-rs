@@ -141,11 +141,14 @@ fn main() -> ExitCode {
         .spawn(move || {
             // Per thread, and this is the thread that compiles.
             set_complete_error_color(color);
-            let result = if args.determinism_worker {
-                determinism::worker(&args)
-            } else {
-                run(args)
-            };
+            let result =
+                cranelift_ffi::probe::engine::set_engine(args.engine.into()).and_then(|()| {
+                    if args.determinism_worker {
+                        determinism::worker(&args)
+                    } else {
+                        run(args)
+                    }
+                });
             result.map_err(|error| compile_failure_report(error, error_format))
         })
         .expect("spawn worker thread")

@@ -5,6 +5,26 @@ use clap::{ArgAction, ColorChoice, Parser, ValueEnum};
 use cranelift_ffi::probe::poly;
 use cranelift_ffi::probe::protocol;
 
+/// The JIT that runs the program (`--engine`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub(crate) enum EngineArg {
+    /// The Cranelift JIT (the default).
+    #[default]
+    Cranelift,
+    /// The LLVM ORC JIT (`crates/llvm-ffi`); needs a build with
+    /// `--features llvm`.
+    Llvm,
+}
+
+impl From<EngineArg> for cranelift_ffi::probe::engine::Engine {
+    fn from(engine: EngineArg) -> Self {
+        match engine {
+            EngineArg::Cranelift => Self::Cranelift,
+            EngineArg::Llvm => Self::Llvm,
+        }
+    }
+}
+
 /// How rendered frames are printed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Format {
@@ -68,9 +88,15 @@ pub(crate) struct Args {
     #[arg(short = 'I', long = "import-dir", value_name = "DIR")]
     pub(crate) import_dirs: Vec<String>,
 
-    /// Cranelift optimisation level.
-    #[arg(long, default_value_t = 0)]
-    pub(crate) opt_level: i32,
+    /// The JIT that compiles and runs the program. `llvm` needs a faustprobe
+    /// built with `--features llvm` (LLVM 21).
+    #[arg(long, value_enum, default_value_t = EngineArg::Cranelift)]
+    pub(crate) engine: EngineArg,
+
+    /// Optimisation level of the JIT. Default: 0 for Cranelift, -1 (the
+    /// maximum, `default<O3>`) for LLVM.
+    #[arg(long, allow_hyphen_values = true)]
+    pub(crate) opt_level: Option<i32>,
 
     /// Sample rate in Hz.
     #[arg(long, default_value_t = 44_100)]
@@ -521,7 +547,7 @@ pub(crate) struct Args {
         value_name = "DIR",
         help_heading = "Block diagrams",
         conflicts_with_all = [
-            "render", "sr", "block", "opt_level", "sets", "set_a", "set_b", "clamp",
+            "render", "sr", "block", "opt_level", "engine", "sets", "set_a", "set_b", "clamp",
             "input", "skip", "every", "list_params", "bargraphs", "quiet", "precision",
             "out", "compare", "reference", "tolerance", "rel_tolerance",
             "compare_outputs", "checks", "fail_above", "sweeps", "points", "reduce", "f0",
@@ -698,4 +724,38 @@ pub(crate) fn reject_protocol_conflicts(args: &Args) -> Result<(), String> {
 /// Whether `--compare`, `--ref` or `--check` was given.
 pub(crate) fn verification_requested(args: &Args) -> bool {
     args.compare.is_some() || args.reference.is_some() || !args.checks.is_empty()
+}
+
+impl Args {
+    /// The optimisation level: `--opt-level`, else the engine's default.
+    pub(crate) fn opt_level(&self) -> i32 {
+        self.opt_level.unwrap_or_else(|| {
+            cranelift_ffi::probe::engine::Engine::from(self.engine).default_opt_level()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::{Args, EngineArg};
+
+    #[test]
+    fn the_engine_and_its_default_optimization_level_are_read() {
+        let args = Args::try_parse_from(["faustprobe", "x.dsp"]).expect("parse");
+        assert_eq!(args.engine, EngineArg::Cranelift);
+        assert_eq!(args.opt_level(), 0);
+
+        let args =
+            Args::try_parse_from(["faustprobe", "--engine", "llvm", "x.dsp"]).expect("parse");
+        assert_eq!(args.engine, EngineArg::Llvm);
+        assert_eq!(args.opt_level(), -1, "LLVM defaults to its maximum");
+
+        let args =
+            Args::try_parse_from(["faustprobe", "--engine=llvm", "--opt-level", "1", "x.dsp"])
+                .expect("parse");
+        assert_eq!(args.opt_level(), 1);
+        assert!(Args::try_parse_from(["faustprobe", "--engine", "wasm", "x.dsp"]).is_err());
+    }
 }

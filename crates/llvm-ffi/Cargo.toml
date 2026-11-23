@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 build = "build.rs"
+# Gives dependents' build scripts the LLVM library directory
+# (`DEP_FAUST_LLVM_LIBDIR`), for the rpath of their own binaries.
+links = "faust_llvm"
 description = "LLVM ORC JIT backend adapter (phase L0: build skeleton and JIT smoke test)."
 
 [lib]

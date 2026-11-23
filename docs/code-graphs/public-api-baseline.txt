@@ -874,6 +874,7 @@ enum Allocation
 enum Bound
 enum ControlKind
 enum Descriptor
+enum Engine
 enum Event
 enum FdScheme
 enum InputMode
@@ -914,6 +915,7 @@ fn Factory::compile
 fn Factory::compile_from_string
 fn Factory::compile_from_string_with_args
 fn Factory::compile_with_args
+fn Factory::engine
 fn Factory::sha_key
 fn FdScheme::name
 fn FdScheme::within
@@ -1000,6 +1002,7 @@ fn csv_field
 fn describe
 fn dominant_frequency
 fn draw_program
+fn engine
 fn extract_paths
 fn factory_status
 fn fade_out
@@ -1026,6 +1029,7 @@ fn parse_reduction
 fn read_channels
 fn response
 fn set_complete_error_color
+fn set_engine
 fn sfdr_db
 fn shift_for
 fn tail_energy_fraction
@@ -1100,6 +1104,7 @@ struct Write
 type FaustFloat
 type Frame
 type RenderLimit
+use backend
 use draw
 use factory
 use ffi_common::MetaGlue

@@ -95,7 +95,8 @@ list V1-deferred families where relevant.
 - `src/probe/`
   - the `faustprobe` engine: control discovery, rendering, schedules, sweeps,
     comparisons, frequency responses, training (`engine/` owns the JIT
-    factory and instances); design in
+    factory and instances, Cranelift's or, with the `llvm` feature, the LLVM
+    JIT's of `llvm-ffi`: `engine/backend.rs`, `--engine llvm`); design in
     `porting/faustprobe-generic-test-tool-design-2026-08-14-en.md`
 - `src/bin/`
   - `faustprobe/` (one module per concern), `impulse_cranelift.rs`,
@@ -172,6 +173,12 @@ Targeted checks:
 ```bash
 cargo clippy -p cranelift-ffi --all-targets -- -D warnings
 cargo test -p cranelift-ffi -- --nocapture
+```
+
+With faustprobe's LLVM engine (`--engine llvm`, LLVM 21):
+
+```bash
+LLVM_SYS_211_PREFIX=/path/to/llvm-21 cargo test -p cranelift-ffi --features llvm
 ```
 
 Header smoke checks (examples):

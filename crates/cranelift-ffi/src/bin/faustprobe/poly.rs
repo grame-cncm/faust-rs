@@ -86,7 +86,7 @@ pub(crate) fn run_poly(args: &Args) -> Result<(), String> {
             &args.import_dirs,
             args.sr,
             args.compile.double,
-            args.opt_level,
+            args.opt_level(),
             args.nvoices,
             args.effect.as_deref(),
             args.voice_stop_level,

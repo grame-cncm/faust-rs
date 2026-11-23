@@ -24,7 +24,13 @@ pub(crate) fn render(args: &Args) -> Result<(String, Samples), String> {
         ("--block", args.block.to_string()),
         ("--render", args.render.to_string()),
         ("--skip", args.skip.to_string()),
-        ("--opt-level", args.opt_level.to_string()),
+        ("--opt-level", args.opt_level().to_string()),
+        (
+            "--engine",
+            cranelift_ffi::probe::engine::Engine::from(args.engine)
+                .name()
+                .to_owned(),
+        ),
         ("--in", args.input.clone()),
     ] {
         command.arg(format!("{flag}={value}"));

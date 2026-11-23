@@ -15,8 +15,10 @@ Options:
           Print the version and the copyright notice (`-v`, as with faust-rs)
   -I, --import-dir <DIR>
           Add a Faust library import directory (repeatable)
+      --engine <ENGINE>
+          The JIT that compiles and runs the program. `llvm` needs a faustprobe built with `--features llvm` (LLVM 21) [default: cranelift] [possible values: cranelift, llvm]
       --opt-level <OPT_LEVEL>
-          Cranelift optimisation level [default: 0]
+          Optimisation level of the JIT. Default: 0 for Cranelift, -1 (the maximum, `default<O3>`) for LLVM
       --sr <SR>
           Sample rate in Hz [default: 44100]
       --block <BLOCK>
