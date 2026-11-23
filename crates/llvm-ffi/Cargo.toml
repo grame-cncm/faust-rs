@@ -16,7 +16,7 @@ crate-type = ["rlib"]
 # so the default workspace gates stay LLVM-free. See
 # `porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md` §5.2.
 default = []
-llvm = ["dep:llvm-sys"]
+llvm = ["dep:llvm-sys", "dep:codegen", "dep:compiler", "dep:fir"]
 
 [dependencies]
 # `llvm-sys` supplies declarations only: `build.rs` does the linking
@@ -27,6 +27,15 @@ llvm-sys = { version = "211.1.1", optional = true, default-features = false, fea
   "no-llvm-linking",
   "disable-alltargets-init",
 ] }
+
+# The compiler side, needed only with LLVM.
+codegen = { path = "../codegen", optional = true }
+compiler = { path = "../compiler", optional = true }
+fir = { path = "../fir", optional = true }
+
+[dev-dependencies]
+codegen = { path = "../codegen" }
+compiler = { path = "../compiler" }
 
 [build-dependencies]
 cc = "1"

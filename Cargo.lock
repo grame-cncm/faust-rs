@@ -1005,6 +1005,9 @@ name = "llvm-ffi"
 version = "0.9.6"
 dependencies = [
  "cc",
+ "codegen",
+ "compiler",
+ "fir",
  "llvm-sys",
 ]
 

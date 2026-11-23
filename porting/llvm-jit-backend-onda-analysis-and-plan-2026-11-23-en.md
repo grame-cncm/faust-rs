@@ -1,7 +1,8 @@
 # An LLVM JIT backend for faust-rs: what onda does, and how faust-rs could do it (2026-11-23)
 
-Status: phase L0 implemented (2026-11-23, §7.1). No FIR lowering and no
-C API yet; DIFF-GAP-010 stays open until phase L3 below.
+Status: phases L0 and L1 implemented (2026-11-23, §7.1–7.2): a Rust-level
+FIR → LLVM JIT, bit-identical to the interpreter on the self-contained
+corpus. No C API yet; DIFF-GAP-010 stays open until phase L3 below.
 
 ## 0. Summary
 
@@ -599,6 +600,98 @@ Findings:
   this package's targets: a dependent that links LLVM shared (`faust-ffi`,
   `faust` in L3) must handle its own loader path.
 - **Windows** is untried.
+
+### 7.2 L1 as implemented (2026-11-23)
+
+What landed in `crates/llvm-ffi`:
+
+- **`src/lower/`**, the FIR → LLVM IR lowering (`mod.rs` for the module,
+  `function.rs` for the statements, `expr.rs` for the expressions, `ir.rs`
+  for the types and conversions):
+  - the `dsp` struct is a named LLVM struct, and its offsets come from the
+    data layout;
+  - static tables are module globals: constant for a `DeclareTable`, zeroed
+    and writable for an array `DeclareVar` filled by `staticInit`;
+  - every FIR function with a body becomes `<name><class>`, as in the C++
+    LLVM backend, except `buildUserInterface` and `metadata`;
+  - locals are entry-block `alloca`s, promoted by `mem2reg`;
+  - generated-table sub-modules are flattened first, their state merged into
+    the struct, as for Cranelift.
+- **`src/opt.rs`**: `default<O{n}>` with the host target machine.
+- **`src/dsp.rs`**: `LlvmDspFactory` (`from_source`, `from_fir`) and
+  `LlvmDspInstance`. The instance has the lifecycle of the contract,
+  `compute`/`compute_f64` that check the buffers, and `field`/`set_field`
+  for scalar struct fields.
+- **`codegen::backends::cranelift::resolve_native_host_call`**, a new public
+  function: it exposes the Cranelift host-function inventory with addresses,
+  so both JITs call the same `sinf`. The JIT defines these functions as
+  absolute symbols under `faust.host.<symbol>` and adds the process symbol
+  search for what LLVM emits itself (`memset`, `memmove`, `fmodf`).
+
+Semantic choices, all aimed at bit-identical results with the interpreter
+and Cranelift (decision D3 stays open for the fast path):
+
+- No fast-math flag is set anywhere.
+- Math functions are called under private names, so LLVM cannot rewrite
+  them as C library calls (`pow(2, x)` into `exp2`). The price is that no
+  math intrinsic gets inlined or vectorized; L5 decides what to trade.
+- Real → integer conversions use `llvm.fptosi.sat`, as Cranelift's
+  `fcvt_to_sint_sat`.
+- **Integer `/` and `%` follow the interpreter** where C is undefined:
+  divisor 0 gives 0, and `MIN / -1` wraps. Shift amounts are taken modulo
+  the width. LLVM's raw `sdiv`/`srem`/`shl` are undefined there, and x86
+  `idiv` traps. The C++ LLVM backend emits them raw. The corpus case that
+  found this is `rep_18_stream_wrappers` (a down-sampling counter
+  `% int(x)` with `int(x) == 0`).
+- A host math function is marked `memory(none) nounwind willreturn`. A
+  host-registered foreign function is not.
+- Struct field initializers are not replayed: the state is zeroed once and
+  the compiled lifecycle bodies are authoritative (contract rule 5), as for
+  Cranelift.
+- The runtime descriptor of `cranelift-ffi` is **not** reused in L1, a
+  change from the deliverable as planned. FIR carries
+  `instanceResetUserInterface` as code, so the descriptor is needed only to
+  replay UI and metadata callbacks, which is the L3 API.
+
+Not lowered, and refused with `LlvmError::Unsupported` (never a stub):
+
+- host-bound globals (`fvariable`), soundfiles;
+- `-mem0`;
+- `IteratorForLoop` / `DeclareBufferIterators`;
+- `Quad` / `FixedPoint`.
+
+These are L2.
+
+Validation (`cargo test -p llvm-ffi --features llvm`, macOS arm64, MacPorts
+LLVM 21.1.8, shared and static):
+
+- **Interpreter parity, bit for bit**: every self-contained corpus program
+  (230), at `O3`, each output sample's bits equal
+  (`tests/interp_parity.rs`). Three exclusions, with their reasons:
+  - `rep_42`: a component path that is relative to the file;
+  - `rep_74`: the interpreter rejects the soundfile part these inputs give;
+  - `rep_77`: `fvariable`.
+- **`-double` parity** on every fourth program. `rep_78` (`float
+  sinf(float)`) is excluded: the JITs narrow to `float` as C does
+  (DIFF-BACK-001) and the interpreter does not. A dedicated test checks the
+  narrowing against Rust's `f32::sin`.
+- **`O0` against `O3`** on every eighth program: identical.
+- **Lifecycle conformance** (`tests/contract.rs`): the digit fixture of the
+  contract gives `1123` for `init` and `123` for `instanceInit`, and
+  `instanceClear` alone runs only its body.
+- **Layout**: field by field, the offsets equal Cranelift's
+  `StructLayoutPlan` on every corpus program both backends compile (200 or
+  more).
+- **IR policy**: no fast-math flag; `@faust.host.sinf`, never `@sinf`;
+  functions named `<name><class>`.
+- **Refusal and threads**: `fvariable` is refused as `Unsupported`; wrong
+  buffers are `Usage` errors; instances of one factory on four threads give
+  identical outputs.
+
+Observed in the optimized IR, kept for L5: a recursive state such as
+`fRec0` is stored back to the struct at every sample inside the loop. LLVM
+cannot prove that the output buffer does not alias the `dsp` struct, which
+the C++ backend's `noalias` on `compute`'s pointers addresses.
 
 ## 8. Risks
 

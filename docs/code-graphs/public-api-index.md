@@ -265,9 +265,12 @@ This is a lightweight source scan for public items. Use `cargo doc --workspace -
 | `enum` | `StructFieldKind` | `crates/codegen/src/backends/cranelift/core.rs:483` |
 | `struct` | `StaticMemorySlot` | `crates/codegen/src/backends/cranelift/core.rs:503` |
 | `fn` | `StructFieldLayout::scalar_type` | `crates/codegen/src/backends/cranelift/core.rs:518` |
+| `struct` | `NativeHostCall` | `crates/codegen/src/backends/cranelift/math.rs:297` |
+| `fn` | `resolve_native_host_call` | `crates/codegen/src/backends/cranelift/math.rs:316` |
 | `use` | `crate::backends::host_function` | `crates/codegen/src/backends/cranelift/mod.rs:62` |
 | `use` | `api` | `crates/codegen/src/backends/cranelift/mod.rs:63` |
 | `use` | `core` | `crates/codegen/src/backends/cranelift/mod.rs:64` |
+| `use` | `math` | `crates/codegen/src/backends/cranelift/mod.rs:69` |
 | `const` | `BACKEND_NAME` | `crates/codegen/src/backends/csharp/mod.rs:11` |
 | `fn` | `backend_id` | `crates/codegen/src/backends/csharp/mod.rs:15` |
 | `const` | `BACKEND_NAME` | `crates/codegen/src/backends/dlang/mod.rs:11` |
@@ -2122,10 +2125,35 @@ _No direct public items found by the source scan._
 
 | Kind | Name | Location |
 |---|---|---|
-| `enum` | `LlvmError` | `crates/llvm-ffi/src/lib.rs:40` |
-| `fn` | `is_available` | `crates/llvm-ffi/src/lib.rs:82` |
-| `fn` | `llvm_version` | `crates/llvm-ffi/src/lib.rs:89` |
-| `fn` | `self_test` | `crates/llvm-ffi/src/lib.rs:111` |
+| `struct` | `LlvmCompileOptions` | `crates/llvm-ffi/src/dsp.rs:42` |
+| `struct` | `LlvmDspFactory` | `crates/llvm-ffi/src/dsp.rs:93` |
+| `fn` | `LlvmDspFactory::from_source` | `crates/llvm-ffi/src/dsp.rs:116` |
+| `fn` | `LlvmDspFactory::from_fir` | `crates/llvm-ffi/src/dsp.rs:147` |
+| `fn` | `LlvmDspFactory::num_inputs` | `crates/llvm-ffi/src/dsp.rs:175` |
+| `fn` | `LlvmDspFactory::num_outputs` | `crates/llvm-ffi/src/dsp.rs:181` |
+| `fn` | `LlvmDspFactory::is_double` | `crates/llvm-ffi/src/dsp.rs:187` |
+| `fn` | `LlvmDspFactory::ir` | `crates/llvm-ffi/src/dsp.rs:194` |
+| `fn` | `LlvmDspFactory::field_offset` | `crates/llvm-ffi/src/dsp.rs:201` |
+| `fn` | `LlvmDspFactory::state_size` | `crates/llvm-ffi/src/dsp.rs:207` |
+| `fn` | `LlvmDspFactory::create_instance` | `crates/llvm-ffi/src/dsp.rs:213` |
+| `struct` | `LlvmDspInstance` | `crates/llvm-ffi/src/dsp.rs:310` |
+| `fn` | `LlvmDspInstance::init` | `crates/llvm-ffi/src/dsp.rs:338` |
+| `fn` | `LlvmDspInstance::class_init` | `crates/llvm-ffi/src/dsp.rs:344` |
+| `fn` | `LlvmDspInstance::instance_init` | `crates/llvm-ffi/src/dsp.rs:352` |
+| `fn` | `LlvmDspInstance::instance_constants` | `crates/llvm-ffi/src/dsp.rs:359` |
+| `fn` | `LlvmDspInstance::instance_reset_user_interface` | `crates/llvm-ffi/src/dsp.rs:367` |
+| `fn` | `LlvmDspInstance::instance_clear` | `crates/llvm-ffi/src/dsp.rs:375` |
+| `fn` | `LlvmDspInstance::num_inputs` | `crates/llvm-ffi/src/dsp.rs:384` |
+| `fn` | `LlvmDspInstance::num_outputs` | `crates/llvm-ffi/src/dsp.rs:390` |
+| `fn` | `LlvmDspInstance::compute` | `crates/llvm-ffi/src/dsp.rs:399` |
+| `fn` | `LlvmDspInstance::compute_f64` | `crates/llvm-ffi/src/dsp.rs:424` |
+| `fn` | `LlvmDspInstance::field` | `crates/llvm-ffi/src/dsp.rs:480` |
+| `fn` | `LlvmDspInstance::set_field` | `crates/llvm-ffi/src/dsp.rs:499` |
+| `use` | `dsp` | `crates/llvm-ffi/src/lib.rs:45` |
+| `enum` | `LlvmError` | `crates/llvm-ffi/src/lib.rs:49` |
+| `fn` | `is_available` | `crates/llvm-ffi/src/lib.rs:102` |
+| `fn` | `llvm_version` | `crates/llvm-ffi/src/lib.rs:109` |
+| `fn` | `self_test` | `crates/llvm-ffi/src/lib.rs:131` |
 
 ## `normalize`
 

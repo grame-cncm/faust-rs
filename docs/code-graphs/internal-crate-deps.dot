@@ -99,6 +99,9 @@ digraph workspace_crates {
     "interp-ffi" -> "foreign-call";
     "libfaust-ffi" -> "compiler";
     "libfaust-ffi" -> "ffi-common";
+    "llvm-ffi" -> "codegen";
+    "llvm-ffi" -> "compiler";
+    "llvm-ffi" -> "fir";
     "normalize" -> "interval";
     "normalize" -> "signals";
     "normalize" -> "sigtype";

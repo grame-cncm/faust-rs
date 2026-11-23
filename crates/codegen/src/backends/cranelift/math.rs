@@ -286,10 +286,96 @@ pub(crate) fn resolve_math_call(
     )
 }
 
+/// The host function a native JIT backend calls for one FIR call, with its
+/// address in this process.
+///
+/// This exposes the Cranelift inventory ([`HOST_MATH`](super::host::HOST_MATH),
+/// the registered host functions, then the C math library) to the other
+/// native JIT, the LLVM backend (`crates/llvm-ffi`), so both resolve a call
+/// to the same function and compute the same results.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeHostCall {
+    /// The C symbol of the function (`sinf`, `pow`, a registered name, ...).
+    pub symbol: String,
+    /// The address the JIT calls.
+    pub address: usize,
+    /// The parameter and result types the arguments and the result convert
+    /// to, as a C prototype makes C do; `None` for a host function registered
+    /// without a signature, called with the types of its FIR declaration.
+    pub signature: Option<(Vec<HostScalarType>, HostScalarType)>,
+}
+
+/// Resolves the FIR call `name(args) -> ret` with `arity` arguments to the
+/// host function a native JIT calls, by the rules of the Cranelift backend
+/// (see `resolve_call`): a math function the backend implements, else a host
+/// function in `externs`, else a function of the system's C math library.
+///
+/// # Errors
+/// The reason, when no such function exists or the call does not have its
+/// shape.
+pub fn resolve_native_host_call(
+    name: &str,
+    ret: &FirType,
+    arity: usize,
+    double: bool,
+    externs: &HashMap<String, ExternFunction>,
+) -> Result<NativeHostCall, String> {
+    match resolve_call(name, ret, arity, double, externs)? {
+        Some(call) => {
+            let address = host_math(call.symbol)
+                .map(|math| math.function.address())
+                .or_else(|| externs.get(call.symbol).map(|f| f.address as usize))
+                .or_else(|| libm_function(call.symbol).map(|f| f.function.address()))
+                .ok_or_else(|| format!("`{}` resolved to no address", call.symbol))?;
+            Ok(NativeHostCall {
+                symbol: call.symbol.to_owned(),
+                address,
+                signature: Some((call.params, call.ret)),
+            })
+        }
+        None => {
+            let function = externs
+                .get(name)
+                .ok_or_else(|| format!("`{name}` resolved to no registered host function"))?;
+            Ok(NativeHostCall {
+                symbol: name.to_owned(),
+                address: function.address as usize,
+                signature: None,
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::backends::cranelift::host::HOST_MATH;
+
+    #[test]
+    fn native_host_calls_resolve_to_the_cranelift_inventory() {
+        let externs = HashMap::new();
+        let sin = resolve_native_host_call("sin", &FirType::Float32, 1, false, &externs)
+            .expect("sin resolves");
+        assert_eq!(sin.symbol, "sinf");
+        assert_eq!(
+            Some(sin.address),
+            host_math("sinf").map(|math| math.function.address())
+        );
+        let pow = resolve_native_host_call("pow", &FirType::FaustFloat, 2, true, &externs)
+            .expect("pow resolves");
+        assert_eq!(pow.symbol, "pow");
+        assert_eq!(
+            pow.signature,
+            Some((
+                vec![HostScalarType::Double, HostScalarType::Double],
+                HostScalarType::Double
+            ))
+        );
+        assert!(
+            resolve_native_host_call("no_such_function", &FirType::Float32, 1, false, &externs)
+                .is_err()
+        );
+    }
     use foreign_call::ScalarType;
 
     const ALL_MATH_OPS: &[FirMathOp] = &[

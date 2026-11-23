@@ -8,17 +8,20 @@
 //! - It is an adapter crate because every LLVM C API call is `unsafe`, which
 //!   the core crates forbid.
 //!
-//! # Current status: phase L0 (build skeleton)
+//! # Current status: phases L0 and L1
 //! - The `llvm` cargo feature, off by default, links LLVM 21 (`build.rs`) and
 //!   compiles the C++ target-initialization shim (`native/shim.cpp`). Without
 //!   it the crate is a stub: [`is_available`] is `false` and [`self_test`]
 //!   returns [`LlvmError::NotBuilt`].
-//! - [`self_test`] builds `float add(float, float)` with the IR builder,
-//!   JIT-compiles it with an ORC `LLJIT` for the host, calls it, and checks
-//!   the result: the whole chain later phases rely on (target init, module
-//!   for the JIT's triple and data layout, verification, thread-safe module,
-//!   symbol lookup, code lifetime tied to the engine).
-//! - No FIR lowering and no C API yet; DIFF-GAP-010 is unchanged.
+//! - [`self_test`] JIT-compiles and runs `float add(float, float)`, checking
+//!   the chain from target initialization to symbol lookup.
+//! - `LlvmDspFactory` compiles a FIR module (or Faust source) to native code
+//!   (`lower`, `opt`, `jit`), and `LlvmDspInstance` drives its compiled
+//!   lifecycle and `compute`. Its output is bit-identical to the
+//!   interpreter's on the self-contained corpus (plan §7.2).
+//! - Host-bound globals, soundfiles, `-mem0` and buffer iterators are refused
+//!   (`LlvmError::Unsupported`), never stubbed: phase L2. No C API yet
+//!   (phase L3); DIFF-GAP-010 is unchanged.
 //!
 //! # C++ provenance
 //! - Counterpart of `compiler/generator/llvm/` (`llvm_dynamic_dsp_aux.cpp`,
@@ -31,9 +34,18 @@
 use std::fmt;
 
 #[cfg(feature = "llvm")]
+mod dsp;
+#[cfg(feature = "llvm")]
 mod jit;
 #[cfg(feature = "llvm")]
+mod lower;
+#[cfg(feature = "llvm")]
+mod opt;
+#[cfg(feature = "llvm")]
 mod sys;
+
+#[cfg(feature = "llvm")]
+pub use dsp::{LlvmCompileOptions, LlvmDspFactory, LlvmDspInstance};
 
 /// Failure of an LLVM backend operation.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,6 +62,14 @@ pub enum LlvmError {
         /// LLVM's message.
         message: String,
     },
+    /// A FIR construct the backend does not lower (yet). There is no
+    /// silent fallback: the factory is refused.
+    Unsupported(String),
+    /// The Faust compiler rejected the program or its options.
+    Frontend(String),
+    /// An instance was used against its program (precision, channel count,
+    /// buffer length).
+    Usage(String),
     /// The JIT-compiled self-test function returned a wrong value.
     SelfTestMismatch {
         /// The value `add(1.5, 2.25)` must return.
@@ -67,6 +87,9 @@ impl fmt::Display for LlvmError {
                 write!(f, "LLVM native target initialization failed (step {step})")
             }
             Self::Llvm { context, message } => write!(f, "LLVM error while {context}: {message}"),
+            Self::Unsupported(message) => write!(f, "unsupported by the LLVM backend: {message}"),
+            Self::Frontend(message) => f.write_str(message),
+            Self::Usage(message) => write!(f, "invalid use of an LLVM DSP instance: {message}"),
             Self::SelfTestMismatch { expected, actual } => write!(
                 f,
                 "LLVM JIT self-test returned {actual}, expected {expected}"

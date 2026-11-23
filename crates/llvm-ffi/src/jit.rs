@@ -18,12 +18,15 @@ use llvm_sys::core::{
 use llvm_sys::orc2::lljit::{
     LLVMOrcCreateLLJIT, LLVMOrcCreateLLJITBuilder, LLVMOrcDisposeLLJIT,
     LLVMOrcLLJITAddLLVMIRModule, LLVMOrcLLJITBuilderSetJITTargetMachineBuilder,
-    LLVMOrcLLJITGetDataLayoutStr, LLVMOrcLLJITGetMainJITDylib, LLVMOrcLLJITGetTripleString,
-    LLVMOrcLLJITLookup, LLVMOrcLLJITRef,
+    LLVMOrcLLJITGetDataLayoutStr, LLVMOrcLLJITGetGlobalPrefix, LLVMOrcLLJITGetMainJITDylib,
+    LLVMOrcLLJITGetTripleString, LLVMOrcLLJITLookup, LLVMOrcLLJITMangleAndIntern, LLVMOrcLLJITRef,
 };
 use llvm_sys::orc2::{
+    LLVMJITEvaluatedSymbol, LLVMJITSymbolFlags, LLVMJITSymbolGenericFlags, LLVMOrcAbsoluteSymbols,
+    LLVMOrcCSymbolMapPair, LLVMOrcCreateDynamicLibrarySearchGeneratorForProcess,
     LLVMOrcCreateNewThreadSafeContextFromLLVMContext, LLVMOrcCreateNewThreadSafeModule,
-    LLVMOrcDisposeThreadSafeContext, LLVMOrcJITTargetMachineBuilderDetectHost,
+    LLVMOrcDisposeMaterializationUnit, LLVMOrcDisposeThreadSafeContext,
+    LLVMOrcJITDylibAddGenerator, LLVMOrcJITDylibDefine, LLVMOrcJITTargetMachineBuilderDetectHost,
 };
 use llvm_sys::prelude::{LLVMContextRef, LLVMModuleRef};
 
@@ -113,6 +116,68 @@ impl HostJit {
         Ok(())
     }
 
+    /// Defines `(name, address)` symbols in the main `JITDylib`: the host
+    /// functions compiled code calls.
+    pub(crate) fn define_absolute(&self, symbols: &[(String, usize)]) -> Result<(), LlvmError> {
+        if symbols.is_empty() {
+            return Ok(());
+        }
+        let names = symbols
+            .iter()
+            .map(|(name, _)| c_string(name))
+            .collect::<Result<Vec<_>, _>>()?;
+        let flags = || LLVMJITSymbolFlags {
+            GenericFlags: LLVMJITSymbolGenericFlags::LLVMJITSymbolGenericFlagsExported as u8
+                | LLVMJITSymbolGenericFlags::LLVMJITSymbolGenericFlagsCallable as u8,
+            TargetFlags: 0,
+        };
+        // SAFETY: each interned name is retained once and handed to
+        // `LLVMOrcAbsoluteSymbols`, which takes it; the materialization unit
+        // goes to the dylib on success and is disposed of on failure.
+        unsafe {
+            let mut pairs: Vec<LLVMOrcCSymbolMapPair> = names
+                .iter()
+                .zip(symbols)
+                .map(|(name, (_, address))| LLVMOrcCSymbolMapPair {
+                    Name: LLVMOrcLLJITMangleAndIntern(self.lljit, name.as_ptr()),
+                    Sym: LLVMJITEvaluatedSymbol {
+                        Address: *address as u64,
+                        Flags: flags(),
+                    },
+                })
+                .collect();
+            let unit = LLVMOrcAbsoluteSymbols(pairs.as_mut_ptr(), pairs.len());
+            let err = LLVMOrcJITDylibDefine(LLVMOrcLLJITGetMainJITDylib(self.lljit), unit);
+            if !err.is_null() {
+                LLVMOrcDisposeMaterializationUnit(unit);
+                return Err(llvm_error("defining host symbols", err));
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolves the remaining undefined symbols among the process's: the C
+    /// runtime functions LLVM itself emits (`memset`, `memcpy`, `fmodf` for
+    /// a real `%`), as the C++ backend's MCJIT does.
+    pub(crate) fn add_process_symbols(&self) -> Result<(), LlvmError> {
+        // SAFETY: the generator is created for this engine's mangling and
+        // handed to the dylib, which takes it.
+        unsafe {
+            let mut generator = null_mut();
+            let err = LLVMOrcCreateDynamicLibrarySearchGeneratorForProcess(
+                &mut generator,
+                LLVMOrcLLJITGetGlobalPrefix(self.lljit),
+                None,
+                null_mut(),
+            );
+            if !err.is_null() {
+                return Err(llvm_error("searching the process's symbols", err));
+            }
+            LLVMOrcJITDylibAddGenerator(LLVMOrcLLJITGetMainJITDylib(self.lljit), generator);
+        }
+        Ok(())
+    }
+
     /// Compiles if needed, and returns the address of the symbol `name`.
     pub(crate) fn lookup(&self, name: &str) -> Result<u64, LlvmError> {
         let c_name = c_string(name)?;
@@ -182,6 +247,12 @@ impl Module {
 
     pub(crate) fn context(&self) -> LLVMContextRef {
         self.context.get()
+    }
+
+    /// The module as LLVM IR text.
+    pub(crate) fn print(&self) -> String {
+        // SAFETY: the module is live; the string is ours to dispose of.
+        unsafe { take_message(llvm_sys::core::LLVMPrintModuleToString(self.raw())) }
     }
 
     /// Runs the LLVM verifier.

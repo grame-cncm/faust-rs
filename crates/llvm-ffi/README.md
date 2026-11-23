@@ -4,9 +4,22 @@ The faust-rs LLVM ORC JIT backend. It is in progress: the design and its
 phases are in
 [`porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md`](../../porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md).
 
-Phase L0 (current) provides the build: LLVM linking, target initialization,
-and `self_test()`, which JIT-compiles and runs a small function. There is no
-FIR lowering and no C API yet.
+Phases L0 and L1 are done:
+
+- the build: LLVM linking, target initialization, and `self_test()`;
+- `LlvmDspFactory` / `LlvmDspInstance`: FIR (or Faust source) to native code
+  through an ORC `LLJIT`, with the C++ lifecycle. Its output is bit-identical
+  to the interpreter's on the self-contained corpus.
+
+There is no C API yet (phase L3), and host-bound globals, soundfiles and
+`-mem0` are refused (phase L2).
+
+```rust
+let factory = llvm_ffi::LlvmDspFactory::from_source("gain.dsp", "process = *(0.5);", &[], 3)?;
+let mut dsp = factory.create_instance();
+dsp.init(48_000);
+dsp.compute(64, &[&input], &mut [&mut output])?;
+```
 
 ## Building
 

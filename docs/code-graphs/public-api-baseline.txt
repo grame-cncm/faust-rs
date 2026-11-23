@@ -401,6 +401,7 @@ fn register_foreign_function_with_signature
 fn registered_foreign_signature
 fn registered_signature_fingerprint
 fn render_flat
+fn resolve_native_host_call
 fn unregister_foreign_function
 fn unsupported_sub_modules_message
 fn write_fbc
@@ -493,6 +494,7 @@ struct MemoryLayout
 struct MemoryZone
 struct MemoryZoneId
 struct MojoOptions
+struct NativeHostCall
 struct Program
 struct RustOptions
 struct Soundfile
@@ -528,6 +530,7 @@ use fbc_to_cpp
 use foreign
 use instance
 use layout
+use math
 use opcode
 use optimizer
 use real::FbcReal
@@ -1968,9 +1971,34 @@ use ops
 
 ## llvm-ffi
 enum LlvmError
+fn LlvmDspFactory::create_instance
+fn LlvmDspFactory::field_offset
+fn LlvmDspFactory::from_fir
+fn LlvmDspFactory::from_source
+fn LlvmDspFactory::ir
+fn LlvmDspFactory::is_double
+fn LlvmDspFactory::num_inputs
+fn LlvmDspFactory::num_outputs
+fn LlvmDspFactory::state_size
+fn LlvmDspInstance::class_init
+fn LlvmDspInstance::compute
+fn LlvmDspInstance::compute_f64
+fn LlvmDspInstance::field
+fn LlvmDspInstance::init
+fn LlvmDspInstance::instance_clear
+fn LlvmDspInstance::instance_constants
+fn LlvmDspInstance::instance_init
+fn LlvmDspInstance::instance_reset_user_interface
+fn LlvmDspInstance::num_inputs
+fn LlvmDspInstance::num_outputs
+fn LlvmDspInstance::set_field
 fn is_available
 fn llvm_version
 fn self_test
+struct LlvmCompileOptions
+struct LlvmDspFactory
+struct LlvmDspInstance
+use dsp
 
 ## normalize
 const CRATE_NAME
