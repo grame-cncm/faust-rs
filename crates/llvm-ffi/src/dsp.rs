@@ -32,6 +32,7 @@ use crate::jit::{HostJit, Module};
 use crate::lower::ir::Ir;
 use crate::lower::{Field, LowerOptions, lower_module};
 use crate::sys::Owned;
+use crate::ui::{Control, collect_controls};
 
 type InitFn = unsafe extern "C" fn(*mut c_void, i32);
 type ResetFn = unsafe extern "C" fn(*mut c_void);
@@ -49,6 +50,9 @@ pub struct LlvmCompileOptions {
     pub keep_ir: bool,
     /// Host functions bound to foreign function names.
     pub extern_functions: HashMap<String, ExternFunction>,
+    /// Host addresses bound to `fvariable` names. An unbound one is looked
+    /// up among the process's symbols, as the C++ LLVM backend does.
+    pub extern_variables: HashMap<String, usize>,
 }
 
 impl Default for LlvmCompileOptions {
@@ -58,6 +62,7 @@ impl Default for LlvmCompileOptions {
             opt_level: 3,
             keep_ir: false,
             extern_functions: HashMap::new(),
+            extern_variables: HashMap::new(),
         }
     }
 }
@@ -72,6 +77,7 @@ struct Compiled {
     instance_clear: Option<ResetFn>,
     static_init: Option<InitFn>,
     fields: HashMap<String, Field>,
+    controls: Vec<Control>,
     layout: Layout,
     num_inputs: usize,
     num_outputs: usize,
@@ -121,9 +127,43 @@ impl LlvmDspFactory {
     ) -> Result<Self, LlvmError> {
         let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
         let options = CompileOptionArgs::from_argv(&argv).map_err(LlvmError::Frontend)?;
+        refuse_unsupported_options(&options)?;
         let compiler = options.apply(Compiler::new());
         let fir = compiler
             .compile_source_to_fir_with_lane(name, source, SignalFirLane::TransformFastLane)
+            .map_err(|err| LlvmError::Frontend(err.to_string()))?;
+        Self::from_fir(
+            &fir.store,
+            fir.module,
+            &LlvmCompileOptions {
+                double: options.double,
+                opt_level,
+                ..LlvmCompileOptions::default()
+            },
+        )
+    }
+
+    /// Compiles a Faust file. `argv` holds Faust compile options and `-I`
+    /// import directories, read as the Cranelift factory reads them (the
+    /// file's directory and `FAUST_LIB_PATH` are searched too).
+    ///
+    /// # Errors
+    /// As [`Self::from_source`].
+    pub fn from_file(
+        path: &std::path::Path,
+        argv: &[&str],
+        opt_level: u32,
+    ) -> Result<Self, LlvmError> {
+        let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
+        let options = CompileOptionArgs::from_argv(&argv).map_err(LlvmError::Frontend)?;
+        refuse_unsupported_options(&options)?;
+        let extra = ffi_common::args::parse_ffi_compile_args(&argv)
+            .map_err(LlvmError::Frontend)?
+            .search_paths;
+        let search_paths = compiler::merge_import_search_paths(path, &extra);
+        let fir = options
+            .apply(Compiler::new())
+            .compile_file_to_fir_with_lane(path, &search_paths, SignalFirLane::TransformFastLane)
             .map_err(|err| LlvmError::Frontend(err.to_string()))?;
         Self::from_fir(
             &fir.store,
@@ -195,6 +235,12 @@ impl LlvmDspFactory {
         self.compiled.ir.as_deref()
     }
 
+    /// The widgets of the program, in declaration order.
+    #[must_use]
+    pub fn controls(&self) -> &[Control] {
+        &self.compiled.controls
+    }
+
     /// The byte offset of the `dsp` struct field `name`, from LLVM's data
     /// layout.
     #[must_use]
@@ -221,6 +267,18 @@ impl LlvmDspFactory {
             state,
         }
     }
+}
+
+/// Refuses the compile options the backend does not implement, rather than
+/// compiling something else than what was asked.
+fn refuse_unsupported_options(options: &CompileOptionArgs) -> Result<(), LlvmError> {
+    if options.memory_manager {
+        return Err(LlvmError::Unsupported(
+            "-mem0: the custom memory manager is not implemented by the LLVM backend yet"
+                .to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn compile(
@@ -253,11 +311,19 @@ fn compile(
             },
         )?
     };
+    let controls = collect_controls(store, module);
     target.verify()?;
     crate::opt::optimize(&target, &triple, options.opt_level)?;
     target.verify()?;
     let ir = options.keep_ir.then(|| target.print());
-    jit.define_absolute(&lowered.host_symbols)?;
+    let mut symbols = lowered.host_symbols.clone();
+    symbols.extend(
+        options
+            .extern_variables
+            .iter()
+            .map(|(name, address)| (name.clone(), *address)),
+    );
+    jit.define_absolute(&symbols)?;
     jit.add_process_symbols()?;
     jit.add_module(target)?;
 
@@ -297,6 +363,7 @@ fn compile(
             instance_clear,
             static_init,
             fields: lowered.fields.into_iter().collect(),
+            controls,
             layout,
             num_inputs: lowered.num_inputs,
             num_outputs: lowered.num_outputs,
@@ -518,12 +585,33 @@ impl LlvmDspInstance {
         true
     }
 
+    /// Writes `pointer` to the pointer field `name`: a soundfile zone, which
+    /// holds a `Soundfile*`. Returns whether there is such a field.
+    ///
+    /// # Safety
+    ///
+    /// `pointer` must stay valid, and point to what the compiled code reads
+    /// through that field (a C++-layout `Soundfile` for a soundfile zone),
+    /// for as long as this instance computes.
+    pub unsafe fn set_pointer_field(&mut self, name: &str, pointer: *mut c_void) -> bool {
+        let Some(field) = self.compiled.fields.get(name) else {
+            return false;
+        };
+        if !matches!(field.typ, FirType::Sound | FirType::Ptr(_)) {
+            return false;
+        }
+        let ptr = self.state.wrapping_add(field.offset as usize);
+        // SAFETY: a pointer-sized, pointer-aligned field inside the state.
+        unsafe { ptr.cast::<*mut c_void>().write(pointer) };
+        true
+    }
+
     /// A scalar field type with `FaustFloat` resolved; `None` for a table.
     fn canon(&self, typ: &FirType) -> Option<FirType> {
         match typ {
             FirType::FaustFloat if self.compiled.double => Some(FirType::Float64),
             FirType::FaustFloat => Some(FirType::Float32),
-            FirType::Array(..) | FirType::Ptr(_) => None,
+            FirType::Array(..) | FirType::Ptr(_) | FirType::Sound => None,
             other => Some(other.clone()),
         }
     }

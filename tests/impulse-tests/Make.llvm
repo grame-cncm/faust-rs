@@ -1,0 +1,43 @@
+#
+# Test the faust-rs LLVM JIT backend against the reference.
+#
+# Like the Cranelift backend, `impulse-llvm` reproduces only the scalar
+# impulse pass (the first 15000 reference frames) and is compared with
+# `filesCompare -part`. The backend runs in 64-bit (`-double`) so it can be
+# compared directly against the `-double` reference.
+#
+# The runner needs LLVM 21 and the `llvm` feature, so it is opt-in, outside
+# `make all`. Build it first:
+#
+#   LLVM_SYS_211_PREFIX=/path/to/llvm-21 \
+#     cargo build --release -p llvm-ffi --features llvm --bin impulse-llvm
+#
+# Run from this directory:  make -f Make.llvm
+# (`LLVM_OPT_LEVEL=0` checks the unoptimized code.)
+#
+
+include common.mk
+
+outdir ?= llvm
+LLVM_OPT_LEVEL ?= 3
+
+# Build everything except the documented known failures for this backend.
+allnames  := $(dspfiles:$(dspdir)/%.dsp=%)
+testnames := $(filter-out $(call known_fail_for,$(outdir)),$(allnames))
+listfiles := $(testnames:%=ir/$(outdir)/%.ir)
+
+.PHONY: all
+.DELETE_ON_ERROR:
+
+all: $(COMPARE) ir/$(outdir)/.dir $(listfiles)
+
+ir/$(outdir)/.dir:
+	mkdir -p ir/$(outdir)
+	touch $@
+
+$(COMPARE): tools/filesCompare.cpp
+	$(CXX) -O2 -std=c++11 $< -o $@
+
+ir/$(outdir)/%.ir: $(dspdir)/%.dsp $(refdir)/%.ir | ir/$(outdir)/.dir
+	$(RUNNER_LLVM) $< -double $(COMPILER_OPTS) --opt-level $(LLVM_OPT_LEVEL) -I $(dspdir) -n $(SCALARFRAMES) > $@ || (rm -f $@; false)
+	$(COMPARE) $@ $(refdir)/$*.ir -part $(call dsp_precision,$*) || (rm -f $@; false)

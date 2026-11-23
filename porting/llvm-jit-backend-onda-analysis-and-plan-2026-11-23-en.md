@@ -1,8 +1,9 @@
 # An LLVM JIT backend for faust-rs: what onda does, and how faust-rs could do it (2026-11-23)
 
-Status: phases L0 and L1 implemented (2026-11-23, §7.1–7.2): a Rust-level
+Status: phases L0 to L2 implemented (2026-11-23, §7.1–7.3): a Rust-level
 FIR → LLVM JIT, bit-identical to the interpreter on the self-contained
-corpus. No C API yet; DIFF-GAP-010 stays open until phase L3 below.
+corpus and 133/133 on the impulse tests. `-mem0` moved to L3. No C API
+yet; DIFF-GAP-010 stays open until phase L3 below.
 
 ## 0. Summary
 
@@ -533,8 +534,8 @@ Each phase lists its deliverable and its pass criterion.
 |---|---|---|
 | **L0** build skeleton | `llvm-ffi` crate, `llvm` feature, `build.rs` (shared and static), C++ shim, a hand-built `add(f32,f32)` JIT-ed and called; CI feature job on Linux | all default gates unchanged and LLVM-free; the feature job green; `ffi-boundary-check` OK with the new adapter |
 | **L1** scalar core | FIR → IR for scalar `compute` and the lifecycle functions, runtime descriptor reused, `LLVMVerifyModule`, `getJSON` emitted | lifecycle conformance test; layout cross-check test; a dozen corpus DSPs match the interpreter sample for sample (fast math off) |
-| **L2** full FIR coverage | tables, foreign functions and variables, `-mem0`, `-double`, `-vec`, soundfiles, clocked domains | impulse 133/133; `opt0`/`optmax` parity; a subset pre-check that refuses rather than stubs (no silent no-op `compute`) |
-| **L3** API | libfaust LLVM C and C++ API, factory cache, `Backend::Llvm` in `faust`, `faustprobe --engine llvm`, parity matrix | API tests mirroring the Cranelift ones; a host written for libfaust-LLVM builds against libfaust-rs unchanged; DIFF-GAP-010 narrowed or closed |
+| **L2** full FIR coverage | tables, foreign functions and variables, `-double`, `-vec`, soundfiles, clocked domains (`-mem0` moved to L3 on 2026-11-23, §7.3) | impulse 133/133; `opt0`/`optmax` parity; a subset pre-check that refuses rather than stubs (no silent no-op `compute`) |
+| **L3** API | libfaust LLVM C and C++ API, factory cache, `Backend::Llvm` in `faust`, `faustprobe --engine llvm`, parity matrix; `-mem0` with the memory-manager API and its JSON description | API tests mirroring the Cranelift ones; a host written for libfaust-LLVM builds against libfaust-rs unchanged; DIFF-GAP-010 narrowed or closed |
 | **L4** serialization | bitcode, IR, machine code, object files; JSON → descriptor decoder | round-trip tests (write, read, identical output); machine code refused on a target mismatch |
 | **L5** performance | target-aware O3, `noalias`, alias scopes if they pay; benchmark report | the report in `porting/`; a baseline for JIT time recorded |
 | **L6** (optional) | SLEEF vector math | only if L5 shows that transcendental loops dominate; ULP bounds documented; opt-in |
@@ -692,6 +693,72 @@ Observed in the optimized IR, kept for L5: a recursive state such as
 `fRec0` is stored back to the struct at every sample inside the loop. LLVM
 cannot prove that the output buffer does not alias the `dsp` struct, which
 the C++ backend's `noalias` on `compute`'s pointers addresses.
+
+### 7.3 L2 as implemented (2026-11-23)
+
+What landed:
+
+- **Soundfiles.** `LoadSoundfileLength`/`Rate`/`Channels`/`Buffer` read the
+  C++ `Soundfile` struct as the Cranelift backend does (`lower/expr.rs`).
+  The host installs the `Soundfile*` with
+  `LlvmDspInstance::set_pointer_field`.
+- **Foreign variables.** An `fvariable` is an external LLVM global under its
+  C name. The JIT resolves it to a host binding
+  (`LlvmCompileOptions::extern_variables`), else to a process symbol, as the
+  C++ backend's MCJIT does; an unresolved one fails the factory. The
+  Cranelift FFI has no `fvariable` binding.
+- **Widgets.** `LlvmDspFactory::controls()` lists the widgets of FIR
+  `buildUserInterface` (`src/ui.rs`): buttons, check buttons, sliders,
+  bargraphs, soundfiles, each with its `dsp` field. This is the seed of the
+  L3 `UIGlue` replay.
+- **`LlvmDspFactory::from_file`**, with `-I` and the Cranelift factory's
+  search-path rules.
+- **`impulse-llvm`** (`src/bin/impulse_llvm.rs`, `required-features =
+  ["llvm"]`), the counterpart of `impulse-cranelift`. It is registered as a
+  normalized Clap entry point in `cli-parser-check`. The harness gains
+  `Make.llvm` and the opt-in targets `make llvm`, `llvm-vec0`, `llvm-vec1`,
+  `llvm-o0`, `llvm-ss<N>` and `llvm-vec<k>-ss<N>`.
+- **The impulse-test soundfile fixture** (`TestSoundfile`) moved from
+  `cranelift-ffi/src/probe/soundfile.rs` to `ffi-common/src/soundfile.rs`,
+  so both runners share one fixture. `cranelift-ffi` re-exports it under
+  its old path.
+- **ORC session errors** are consumed by a reporter instead of being printed
+  to stderr; they still fail the call that met them.
+- **`-mem0`** is refused explicitly (`LlvmError::Unsupported`), and so is
+  any option the backend would otherwise ignore. By the user's decision
+  (2026-11-23) it moves to L3, next to the memory-manager API and the factory
+  JSON its harness lane validates.
+
+Already covered by L1, so L2 needed no lowering work for them:
+
+- tables (`rdtable`, `rwtable`, generated tables through flattened
+  sub-modules);
+- registered foreign functions;
+- `-double`;
+- clocked domains (`ondemand`, `upsampling`, `downsampling`);
+- the `-vec` FIR: no impulse program produced a construct the L1 lowering
+  lacks (`IteratorForLoop` is still refused if it ever appears).
+
+The pass criterion "a subset pre-check that refuses rather than stubs" is met
+by construction: the lowering refuses any construct it does not know, and
+there is no stub path at all.
+
+Validation:
+
+- **Impulse tests**, macOS arm64, MacPorts LLVM 21.1.8, `-double`, scalar
+  prefix, `filesCompare -part` against the pinned C++ reference: **133/133**
+  in every lane run:
+  - the default (`default<O3>`);
+  - `--opt-level 0`;
+  - `-vec -lv 0` and `-vec -lv 1`;
+  - `-ss 0`, `1`, `2` and `3`, scalar and with `-vec -lv 1`.
+
+  The 133 programs take 12 s per lane with the release runner.
+- **Contract tests**: an `fvariable` reads its host binding; an unbound one
+  fails to compile; a soundfile reads the reference fixture bit for bit;
+  `-mem0` is refused. The interpreter parity test keeps its three
+  exclusions; `rep_77` (its `fvariable` has no binding) is the case these
+  contract tests cover.
 
 ## 8. Risks
 

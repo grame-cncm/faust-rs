@@ -36,6 +36,15 @@ use crate::sys::{Owned, initialize_native_target, llvm_error, take_message};
 /// Name of the self-test function in its module.
 const SELF_TEST_SYMBOL: &str = "faust_llvm_self_test_add";
 
+/// Consumes a session error the failing call also returns.
+extern "C" fn discard_session_error(
+    _context: *mut std::ffi::c_void,
+    err: llvm_sys::error::LLVMErrorRef,
+) {
+    // SAFETY: the session hands over an unconsumed error.
+    unsafe { llvm_sys::error::LLVMConsumeError(err) };
+}
+
 /// An ORC `LLJIT` instance targeting the host CPU.
 pub(crate) struct HostJit {
     lljit: LLVMOrcLLJITRef,
@@ -67,6 +76,14 @@ impl HostJit {
                     message: "null engine".to_owned(),
                 });
             }
+            // Session errors (an unresolved symbol) also come back through
+            // the failing lookup; LLVM's default reporter would print them to
+            // stderr as well, which a library must not do.
+            llvm_sys::orc2::LLVMOrcExecutionSessionSetErrorReporter(
+                llvm_sys::orc2::lljit::LLVMOrcLLJITGetExecutionSession(lljit),
+                discard_session_error,
+                null_mut(),
+            );
             Ok(Self { lljit })
         }
     }

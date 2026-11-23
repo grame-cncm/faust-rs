@@ -104,6 +104,8 @@ pub(crate) struct ModuleEnv<'a> {
     store: &'a FirStore,
     layout: Layout,
     statics: HashMap<String, Static>,
+    /// Host-bound globals (`fvariable`): external declarations.
+    externals: HashMap<String, Static>,
     functions: HashMap<String, Function>,
     host: std::cell::RefCell<HashMap<String, HostFunction>>,
     /// `(LLVM name, address)` of every host function called.
@@ -155,6 +157,7 @@ pub(crate) fn lower_module(
 
     let layout = build_layout(&ir, store, &name, &dsp_items, &global_items)?;
     let statics = build_statics(&ir, store, global_items.iter().chain(&static_items))?;
+    let externals = declare_externals(&ir, store, &global_items)?;
     let declared = declare_functions(
         &ir,
         store,
@@ -167,6 +170,7 @@ pub(crate) fn lower_module(
         store,
         layout,
         statics,
+        externals,
         functions: HashMap::new(),
         host: std::cell::RefCell::new(HashMap::new()),
         host_symbols: std::cell::RefCell::new(Vec::new()),
@@ -321,6 +325,33 @@ fn build_statics<'i>(
         statics.insert(name, Static { global, typ });
     }
     Ok(statics)
+}
+
+/// `fvariable` globals: external declarations under their C name, which the
+/// JIT resolves to a host binding or a process symbol, as the C++ backend's
+/// MCJIT does.
+fn declare_externals(
+    ir: &Ir,
+    store: &FirStore,
+    global_items: &[FirId],
+) -> Result<HashMap<String, Static>, LlvmError> {
+    let mut externals = HashMap::new();
+    for &item in global_items {
+        let FirMatch::DeclareVar {
+            name,
+            typ,
+            access: AccessType::Global,
+            ..
+        } = match_fir(store, item)
+        else {
+            continue;
+        };
+        let c_name = c_name(&name)?;
+        // SAFETY: a declaration (no initializer) of a valid type.
+        let global = unsafe { LLVMAddGlobal(ir.module, ir.ty(&typ)?, c_name.as_ptr()) };
+        externals.insert(name, Static { global, typ });
+    }
+    Ok(externals)
 }
 
 /// The constant `id`, a FIR literal, as a value of type `ty`.

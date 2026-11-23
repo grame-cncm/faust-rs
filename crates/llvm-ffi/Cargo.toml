@@ -16,7 +16,14 @@ crate-type = ["rlib"]
 # so the default workspace gates stay LLVM-free. See
 # `porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md` §5.2.
 default = []
-llvm = ["dep:llvm-sys", "dep:codegen", "dep:compiler", "dep:fir"]
+llvm = [
+  "dep:llvm-sys",
+  "dep:codegen",
+  "dep:compiler",
+  "dep:fir",
+  "dep:ffi-common",
+  "dep:clap",
+]
 
 [dependencies]
 # `llvm-sys` supplies declarations only: `build.rs` does the linking
@@ -32,13 +39,22 @@ llvm-sys = { version = "211.1.1", optional = true, default-features = false, fea
 codegen = { path = "../codegen", optional = true }
 compiler = { path = "../compiler", optional = true }
 fir = { path = "../fir", optional = true }
+ffi-common = { path = "../ffi-common", optional = true }
+# The `impulse-llvm` runner's command line.
+clap = { workspace = true, optional = true }
 
 [dev-dependencies]
 codegen = { path = "../codegen" }
 compiler = { path = "../compiler" }
+ffi-common = { path = "../ffi-common" }
 
 [build-dependencies]
 cc = "1"
+
+[[bin]]
+name = "impulse-llvm"
+path = "src/bin/impulse_llvm.rs"
+required-features = ["llvm"]
 
 [lints.rust]
 unsafe_code = "allow" # Every LLVM C API call through llvm-sys is an unsafe foreign call.

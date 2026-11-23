@@ -33,6 +33,13 @@ See the design write-up in
      target).
    - `make cranelift` — the faust-rs Cranelift JIT runs in-process via
      `impulse-cranelift` in 64-bit (`-double`), scalar prefix, `-part`.
+   - `make llvm` — the faust-rs LLVM JIT (`crates/llvm-ffi`) runs in-process
+     via `impulse-llvm` in 64-bit (`-double`), scalar prefix, `-part`, at
+     `default<O3>`. Opt-in, outside `make all`: the runner needs LLVM 21 and
+     the `llvm` feature (build command in [`Make.llvm`](Make.llvm)).
+     `llvm-vec0`/`llvm-vec1` add `-vec -lv 0/1`, `llvm-o0` checks the
+     unoptimized code, and `llvm-ss<N>`/`llvm-vec1-ss<N>` the scheduling
+     strategies.
    - `make wasm` — the faust-rs WASM backend is compiled to `.wasm + .json`
      and executed through Node's native WebAssembly runtime in 64-bit
      (`-double`), scalar prefix, `-part`.
@@ -394,6 +401,7 @@ Current sweep (2026-08-14) over the full `dsp/` corpus — 133 DSPs, default
 | AssemblyScript (scalar prefix, `-part`, `asc` + Node) | **133** | 0 | 0 |
 | Rust (scalar prefix, `-part`, `rustc`) | **133** | 0 | 0 |
 | Julia (scalar prefix, `-part`, `julia`) | **133** | 0 | 0 |
+| LLVM JIT (scalar prefix, `-part`, 64-bit; opt-in, 2026-11-23: also `-vec -lv 0/1`, `-ss 0..3`, `--opt-level 0`) | **133** | 0 | 0 |
 | Vector variants (`-vec -lv 0` / `-vec -lv 1`) | inherit backend gates |  |  |
 
 `make cpp`, `make c`, `make interp`, `make cranelift`, `make wasm`,

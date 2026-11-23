@@ -6,8 +6,9 @@ use std::path::PathBuf;
 
 use codegen::backends::cranelift::{CraneliftOptions, generate_cranelift_module};
 use compiler::{Compiler, SignalFirLane};
+use ffi_common::soundfile::TestSoundfile;
 use fir::{AccessType, FirBinOp, FirBuilder, FirId, FirStore, FirType, NamedType};
-use llvm_ffi::{LlvmCompileOptions, LlvmDspFactory, LlvmError};
+use llvm_ffi::{ControlKind, LlvmCompileOptions, LlvmDspFactory, LlvmError};
 
 fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
@@ -272,15 +273,90 @@ fn controls_are_struct_fields_the_host_can_set() {
 }
 
 #[test]
-fn an_unsupported_construct_is_refused_not_stubbed() {
-    let source = "process = fvariable(float extvar, <stdio.h>);";
-    let result = on_big_stack(move || {
-        LlvmDspFactory::from_source("fvariable.dsp", source, &[], 3).map(|_| ())
+fn an_unsupported_option_is_refused_not_ignored() {
+    let result = on_big_stack(|| {
+        LlvmDspFactory::from_source("mem0.dsp", "process = _;", &["-mem0"], 3).map(|_| ())
     });
     assert!(
-        matches!(&result, Err(LlvmError::Unsupported(message)) if message.contains("extvar")),
+        matches!(&result, Err(LlvmError::Unsupported(message)) if message.contains("-mem0")),
         "{result:?}"
     );
+}
+
+#[test]
+fn a_foreign_variable_reads_its_host_binding() {
+    static mut HOST_GAIN: f32 = 0.25;
+    let source = "process = *(fvariable(float hostgain, <math.h>));";
+    let fir = on_big_stack(move || {
+        Compiler::new()
+            .compile_source_to_fir_with_lane("fvar.dsp", source, SignalFirLane::TransformFastLane)
+            .expect("front end")
+    });
+    let mut options = LlvmCompileOptions::default();
+    options.extern_variables.insert(
+        "hostgain".to_owned(),
+        // Only the address is taken; the JIT reads it during `compute`.
+        std::ptr::addr_of_mut!(HOST_GAIN) as usize,
+    );
+    let factory = LlvmDspFactory::from_fir(&fir.store, fir.module, &options).expect("compiles");
+    let mut instance = factory.create_instance();
+    instance.init(44_100);
+    let input = vec![2.0_f32; 8];
+    let mut output = vec![0.0_f32; 8];
+    instance
+        .compute(8, &[&input], &mut [&mut output])
+        .expect("compute");
+    assert!(output.iter().all(|&x| x == 0.5), "{output:?}");
+}
+
+#[test]
+fn an_unbound_foreign_variable_fails_to_compile() {
+    // Not bound and not a process symbol: the JIT cannot resolve it, and the
+    // factory is refused rather than reading an arbitrary address.
+    let result = on_big_stack(|| {
+        LlvmDspFactory::from_source(
+            "fvar.dsp",
+            "process = fvariable(float faust_rs_no_such_symbol, <math.h>);",
+            &[],
+            3,
+        )
+        .map(|_| ())
+    });
+    assert!(matches!(result, Err(LlvmError::Llvm { .. })), "{result:?}");
+}
+
+#[test]
+fn a_soundfile_reads_the_host_soundfile() {
+    // Two channels of part 0 of the reference test soundfile, read at the
+    // index given by the input.
+    let source = r#"process = 0, int : soundfile("sound[url:{'a.wav'}]", 2) : !, !, _, _;"#;
+    let factory = on_big_stack(move || {
+        LlvmDspFactory::from_source("sound.dsp", source, &["-double"], 3).expect("compiles")
+    });
+    let soundfile = factory
+        .controls()
+        .iter()
+        .find(|control| matches!(control.kind, ControlKind::Soundfile { .. }))
+        .expect("a soundfile widget")
+        .field
+        .clone();
+    let mut instance = factory.create_instance();
+    instance.init(44_100);
+    let mut sound = TestSoundfile::impulse_test_memory_reader(1);
+    // SAFETY: `sound` outlives every compute of `instance`.
+    assert!(unsafe { instance.set_pointer_field(&soundfile, sound.as_mut_ptr()) });
+    let input: Vec<f64> = (0..8).map(f64::from).collect();
+    let mut left = vec![0.0_f64; 8];
+    let mut right = vec![0.0_f64; 8];
+    instance
+        .compute_f64(8, &[&input], &mut [&mut left, &mut right])
+        .expect("compute");
+    for (i, (l, r)) in left.iter().zip(&right).enumerate() {
+        let phase = 2.0 * std::f64::consts::PI * i as f64 / 4096.0;
+        assert_eq!(*l, phase.sin(), "left {i}");
+        assert_eq!(*r, (1.0 + phase).sin(), "right {i}");
+    }
+    drop(instance);
 }
 
 #[test]

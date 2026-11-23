@@ -101,6 +101,7 @@ digraph workspace_crates {
     "libfaust-ffi" -> "ffi-common";
     "llvm-ffi" -> "codegen";
     "llvm-ffi" -> "compiler";
+    "llvm-ffi" -> "ffi-common";
     "llvm-ffi" -> "fir";
     "normalize" -> "interval";
     "normalize" -> "signals";

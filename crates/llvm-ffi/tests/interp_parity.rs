@@ -30,7 +30,7 @@ const EXCLUDED: &[(&str, &str)] = &[
     ),
     (
         "rep_77_foreign_variable.dsp",
-        "`fvariable` needs a host-bound global, phase L2",
+        "its `fvariable` has no binding here (bound and unbound cases: tests/contract.rs)",
     ),
 ];
 

@@ -11,6 +11,7 @@
 FAUST_RS  ?= ../../target/release/faust-rs
 RUNNER    ?= ../../target/release/impulse-runner
 RUNNER_CRANELIFT ?= ../../target/release/impulse-cranelift
+RUNNER_LLVM ?= ../../target/release/impulse-llvm
 
 # --- C++ reference oracle ---------------------------------------------------
 # The reference `.ir` files are produced by the genuine C++ Faust compiler

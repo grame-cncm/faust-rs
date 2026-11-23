@@ -677,9 +677,13 @@ impl FnLowering<'_, '_> {
                 let local = self.local(name)?;
                 Ok((local.ptr, local.typ))
             }
-            AccessType::Global => Err(self.err(format!(
-                "external variable `{name}` (host-bound globals are phase L2)"
-            ))),
+            AccessType::Global => {
+                let var =
+                    self.env.externals.get(name).ok_or_else(|| {
+                        self.err(format!("undeclared external variable `{name}`"))
+                    })?;
+                Ok((var.global, self.ir.canon(&var.typ)))
+            }
         }
     }
 
@@ -752,9 +756,7 @@ impl FnLowering<'_, '_> {
                     other => Err(self.err(format!("table access to `{name}` of type {other:?}"))),
                 }
             }
-            AccessType::Global => Err(self.err(format!(
-                "external table `{name}` (host-bound globals are phase L2)"
-            ))),
+            AccessType::Global => Err(self.err(format!("external table `{name}`"))),
         }
     }
 }

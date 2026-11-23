@@ -22,6 +22,7 @@ pub mod control_range;
 pub mod factory_cache;
 pub mod memory;
 pub mod sha1;
+pub mod soundfile;
 pub mod strings;
 
 pub use abi::{

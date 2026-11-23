@@ -8,20 +8,20 @@
 //! - It is an adapter crate because every LLVM C API call is `unsafe`, which
 //!   the core crates forbid.
 //!
-//! # Current status: phases L0 and L1
+//! # Current status: phases L0 to L2
 //! - The `llvm` cargo feature, off by default, links LLVM 21 (`build.rs`) and
 //!   compiles the C++ target-initialization shim (`native/shim.cpp`). Without
 //!   it the crate is a stub: [`is_available`] is `false` and [`self_test`]
 //!   returns [`LlvmError::NotBuilt`].
-//! - [`self_test`] JIT-compiles and runs `float add(float, float)`, checking
-//!   the chain from target initialization to symbol lookup.
-//! - `LlvmDspFactory` compiles a FIR module (or Faust source) to native code
-//!   (`lower`, `opt`, `jit`), and `LlvmDspInstance` drives its compiled
-//!   lifecycle and `compute`. Its output is bit-identical to the
-//!   interpreter's on the self-contained corpus (plan §7.2).
-//! - Host-bound globals, soundfiles, `-mem0` and buffer iterators are refused
-//!   (`LlvmError::Unsupported`), never stubbed: phase L2. No C API yet
-//!   (phase L3); DIFF-GAP-010 is unchanged.
+//! - `LlvmDspFactory` compiles a FIR module, Faust source or a Faust file to
+//!   native code (`lower`, `opt`, `jit`); `LlvmDspInstance` drives its
+//!   compiled lifecycle and `compute`; `controls()` lists its widgets (`ui`).
+//!   Tables, soundfiles, foreign functions and variables, `-double`, `-vec`
+//!   and clocked domains are lowered: the output is bit-identical to the
+//!   interpreter's on the self-contained corpus and passes the 133 impulse
+//!   tests (`impulse-llvm`, plan §7.2–7.3).
+//! - `-mem0` is refused (`LlvmError::Unsupported`), never ignored: phase L3,
+//!   with the C API; DIFF-GAP-010 is unchanged.
 //!
 //! # C++ provenance
 //! - Counterpart of `compiler/generator/llvm/` (`llvm_dynamic_dsp_aux.cpp`,
@@ -43,9 +43,13 @@ mod lower;
 mod opt;
 #[cfg(feature = "llvm")]
 mod sys;
+#[cfg(feature = "llvm")]
+mod ui;
 
 #[cfg(feature = "llvm")]
 pub use dsp::{LlvmCompileOptions, LlvmDspFactory, LlvmDspInstance};
+#[cfg(feature = "llvm")]
+pub use ui::{Control, ControlKind};
 
 /// Failure of an LLVM backend operation.
 #[derive(Debug, Clone, PartialEq)]

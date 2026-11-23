@@ -26,6 +26,12 @@ use llvm_sys::core::{
 use llvm_sys::prelude::{LLVMTypeRef, LLVMValueRef};
 
 use super::function::FnLowering;
+
+/// Field indices of the C++ `Soundfile` struct.
+const SOUNDFILE_LENGTH: u32 = 1;
+const SOUNDFILE_RATE: u32 = 2;
+const SOUNDFILE_OFFSET: u32 = 3;
+const SOUNDFILE_CHANNELS: u32 = 4;
 use super::ir::Kind;
 use crate::LlvmError;
 
@@ -116,6 +122,22 @@ impl FnLowering<'_, '_> {
                 unsafe { LLVMBuildSelect(ir.builder, cond, then_value, else_value, c"".as_ptr()) }
             }
             FirMatch::FunCall { name, args, typ } => self.call(&name, &args, &typ)?,
+            FirMatch::LoadSoundfileLength { var, part } => {
+                self.soundfile_int(&var, SOUNDFILE_LENGTH, Some(part))?
+            }
+            FirMatch::LoadSoundfileRate { var, part } => {
+                self.soundfile_int(&var, SOUNDFILE_RATE, Some(part))?
+            }
+            FirMatch::LoadSoundfileChannels { var } => {
+                self.soundfile_int(&var, SOUNDFILE_CHANNELS, None)?
+            }
+            FirMatch::LoadSoundfileBuffer {
+                var,
+                chan,
+                part,
+                idx,
+                typ,
+            } => self.soundfile_sample(&var, chan, part, idx, &typ)?,
             other => return Err(self.err(format!("unsupported expression {other:?}"))),
         })
     }
@@ -202,6 +224,82 @@ impl FnLowering<'_, '_> {
                 other => return Err(self.err(format!("operator {op:?} on {other:?}"))),
             })
         }
+    }
+
+    /// The C++ `Soundfile` struct (`architecture/faust/gui/Soundfile.h`):
+    /// `{ void* fBuffers; int* fLength; int* fSR; int* fOffset; int
+    /// fChannels; int fParts; bool fIsDouble; }`.
+    fn soundfile_type(&self) -> LLVMTypeRef {
+        let ir = self.ir;
+        let mut fields = [ir.ptr, ir.ptr, ir.ptr, ir.ptr, ir.i32, ir.i32, ir.i8];
+        // SAFETY: a literal struct of valid field types.
+        unsafe {
+            llvm_sys::core::LLVMStructTypeInContext(
+                ir.ctx,
+                fields.as_mut_ptr(),
+                fields.len() as u32,
+                0,
+            )
+        }
+    }
+
+    /// The `Soundfile*` held by the struct field `var`.
+    fn soundfile(&self, var: &str) -> Result<LLVMValueRef, LlvmError> {
+        let (ptr, _) = self.var_ptr(var, fir::AccessType::Struct)?;
+        Ok(self.load(self.ir.ptr, ptr))
+    }
+
+    /// `fLength[part]`, `fSR[part]`, or `fChannels` (no part).
+    fn soundfile_int(
+        &mut self,
+        var: &str,
+        field: u32,
+        part: Option<FirId>,
+    ) -> Result<LLVMValueRef, LlvmError> {
+        let ir = self.ir;
+        let sound = self.soundfile(var)?;
+        let ty = self.soundfile_type();
+        let slot = self.gep(ty, sound, &[ir.const_i32(0), ir.const_i32(field as i32)]);
+        Ok(match part {
+            None => self.load(ir.i32, slot),
+            Some(part) => {
+                let array = self.load(ir.ptr, slot);
+                let part = self.expr(part)?;
+                let part = ir.coerce_to(part, ir.i64)?;
+                let element = self.gep(ir.i32, array, &[part]);
+                self.load(ir.i32, element)
+            }
+        })
+    }
+
+    /// `((FAUSTFLOAT**)fBuffers)[chan][fOffset[part] + idx]`, as the C++
+    /// backends read it (Cranelift: `lower_load_soundfile_buffer`).
+    fn soundfile_sample(
+        &mut self,
+        var: &str,
+        chan: FirId,
+        part: FirId,
+        idx: FirId,
+        typ: &FirType,
+    ) -> Result<LLVMValueRef, LlvmError> {
+        let ir = self.ir;
+        let offset = self.soundfile_int(var, SOUNDFILE_OFFSET, Some(part))?;
+        let sound = self.soundfile(var)?;
+        let ty = self.soundfile_type();
+        let buffers_slot = self.gep(ty, sound, &[ir.const_i32(0), ir.const_i32(0)]);
+        let buffers = self.load(ir.ptr, buffers_slot);
+        let chan = self.expr(chan)?;
+        let chan = ir.coerce_to(chan, ir.i64)?;
+        let channel_slot = self.gep(ir.ptr, buffers, &[chan]);
+        let channel = self.load(ir.ptr, channel_slot);
+        let idx = self.expr(idx)?;
+        let idx = ir.coerce_to(idx, ir.i32)?;
+        // SAFETY: an `i32` addition.
+        let index = unsafe { LLVMBuildAdd(ir.builder, offset, idx, c"".as_ptr()) };
+        let index = ir.coerce_to(index, ir.i64)?;
+        let elem = ir.ty(typ)?;
+        let sample = self.gep(elem, channel, &[index]);
+        Ok(self.load(elem, sample))
     }
 
     /// Integer `/` and `%` with the interpreter's definition of the cases C
