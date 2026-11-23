@@ -8,11 +8,13 @@
 //! same `normalize()` zero-clamp. With `-mem0` it binds an auditing memory
 //! manager (`setCLLVMMemoryManager`) and checks, after the factory is
 //! deleted, that every allocation matched a described zone and was given
-//! back.
+//! back. With `--via bitcode|ir|machine` it renders the factory written in
+//! that form and read back through the C API (phase L4) instead.
 //!
 //! Usage: `impulse-llvm <file.dsp> [-n <frames>] [-I <dir>]...
-//! [--opt-level 0..3] [--json-output <file>] [compile options]`, the compile
-//! options being those of `faust-rs` (`-double`, `-vec`, `-ss <n>`, `-mem0`).
+//! [--opt-level 0..3] [--json-output <file>] [--via <form>] [compile
+//! options]`, the compile options being those of `faust-rs` (`-double`,
+//! `-vec`, `-ss <n>`, `-mem0`).
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -32,6 +34,10 @@ use llvm_ffi::capi::factory::{
 use llvm_ffi::capi::instance::{
     buildUserInterfaceCDSPInstance, computeCDSPInstance, createCDSPInstance,
     getNumInputsCDSPInstance, getNumOutputsCDSPInstance, initCDSPInstance,
+};
+use llvm_ffi::capi::serial::{
+    readCDSPFactoryFromBitcode, readCDSPFactoryFromIR, readCDSPFactoryFromMachine,
+    writeCDSPFactoryToBitcode, writeCDSPFactoryToIR, writeCDSPFactoryToMachine,
 };
 
 const SAMPLE_RATE: i32 = 44100;
@@ -70,6 +76,22 @@ struct CliArgs {
     /// LLVM optimization level (`0` = none, `3` = `default<O3>`).
     #[arg(long = "opt-level", default_value_t = 3, value_parser = clap::value_parser!(u32).range(0..=3))]
     opt_level: u32,
+
+    /// Render a factory written through the C API in this form and read back
+    /// (phase L4), instead of the compiled one.
+    #[arg(long = "via", value_enum)]
+    via: Option<Via>,
+}
+
+/// A serialized form of `--via`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum Via {
+    /// `writeCDSPFactoryToBitcode` then `readCDSPFactoryFromBitcode`.
+    Bitcode,
+    /// `writeCDSPFactoryToIR` then `readCDSPFactoryFromIR`.
+    Ir,
+    /// `writeCDSPFactoryToMachine` then `readCDSPFactoryFromMachine`.
+    Machine,
 }
 
 struct Options {
@@ -80,6 +102,7 @@ struct Options {
     argv: Vec<String>,
     json_output: Option<PathBuf>,
     opt_level: u32,
+    via: Option<Via>,
 }
 
 fn main() -> ExitCode {
@@ -139,6 +162,7 @@ where
         argv,
         json_output: args.json_output,
         opt_level: args.opt_level,
+        via: args.via,
     })
 }
 
@@ -193,6 +217,10 @@ fn run(options: &Options) -> Result<String, String> {
         let message = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
         return Err(format!("LLVM factory creation failed: {message}"));
     }
+    let factory = match options.via {
+        Some(via) => reload(factory, via, opt_level)?,
+        None => factory,
+    };
 
     let audit: &'static Mutex<Audit> = Box::leak(Box::default());
     let table = audit_manager(audit);
@@ -220,6 +248,53 @@ fn run(options: &Options) -> Result<String, String> {
         audit.lock().map_err(|e| e.to_string())?.verify()?;
     }
     Ok(text)
+}
+
+/// Writes `factory` in the form `via`, deletes it, and reads it back.
+fn reload(
+    factory: *mut llvm_ffi::capi::CFactory,
+    via: Via,
+    opt_level: c_int,
+) -> Result<*mut llvm_ffi::capi::CFactory, String> {
+    let mut error = vec![0 as c_char; 4096];
+    // SAFETY: a live factory, deleted once after it was written; the written
+    // string is freed by `take`; a 4096-byte error buffer.
+    unsafe {
+        let written = match via {
+            Via::Bitcode => writeCDSPFactoryToBitcode(factory),
+            Via::Ir => writeCDSPFactoryToIR(factory),
+            Via::Machine => writeCDSPFactoryToMachine(factory, std::ptr::null()),
+        };
+        deleteCDSPFactory(factory);
+        if written.is_null() {
+            return Err(format!("writing the factory as {via:?} failed"));
+        }
+        let written = CString::new(take(written)).map_err(|e| e.to_string())?;
+        let read = match via {
+            Via::Bitcode => readCDSPFactoryFromBitcode(
+                written.as_ptr(),
+                std::ptr::null(),
+                error.as_mut_ptr(),
+                opt_level,
+            ),
+            Via::Ir => readCDSPFactoryFromIR(
+                written.as_ptr(),
+                std::ptr::null(),
+                error.as_mut_ptr(),
+                opt_level,
+            ),
+            Via::Machine => {
+                readCDSPFactoryFromMachine(written.as_ptr(), error.as_mut_ptr(), std::ptr::null())
+            }
+        };
+        if read.is_null() {
+            let message = CStr::from_ptr(error.as_ptr()).to_string_lossy();
+            return Err(format!(
+                "reading the factory back from {via:?} failed: {message}"
+            ));
+        }
+        Ok(read)
+    }
 }
 
 /// The scalar impulse pass on one instance of `factory`.
@@ -462,7 +537,7 @@ fn audit_manager(audit: &'static Mutex<Audit>) -> FaustMemoryManager {
 mod tests {
     use clap::CommandFactory;
 
-    use super::{CliArgs, parse_args_from};
+    use super::{CliArgs, Via, parse_args_from};
 
     #[test]
     fn clap_definition_is_consistent() {
@@ -488,6 +563,13 @@ mod tests {
             options.json_output.as_deref(),
             Some(std::path::Path::new("out.json"))
         );
+    }
+
+    #[test]
+    fn the_serialized_form_is_read() {
+        let options = parse_args_from(["test.dsp", "--via", "machine"]).expect("parse via");
+        assert_eq!(options.via, Some(Via::Machine));
+        assert!(parse_args_from(["test.dsp", "--via", "wasm"]).is_err());
     }
 
     #[test]

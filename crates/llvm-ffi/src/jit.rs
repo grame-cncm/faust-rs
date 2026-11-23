@@ -17,9 +17,10 @@ use llvm_sys::core::{
 };
 use llvm_sys::orc2::lljit::{
     LLVMOrcCreateLLJIT, LLVMOrcCreateLLJITBuilder, LLVMOrcDisposeLLJIT,
-    LLVMOrcLLJITAddLLVMIRModule, LLVMOrcLLJITBuilderSetJITTargetMachineBuilder,
-    LLVMOrcLLJITGetDataLayoutStr, LLVMOrcLLJITGetGlobalPrefix, LLVMOrcLLJITGetMainJITDylib,
-    LLVMOrcLLJITGetTripleString, LLVMOrcLLJITLookup, LLVMOrcLLJITMangleAndIntern, LLVMOrcLLJITRef,
+    LLVMOrcLLJITAddLLVMIRModule, LLVMOrcLLJITAddObjectFile,
+    LLVMOrcLLJITBuilderSetJITTargetMachineBuilder, LLVMOrcLLJITGetDataLayoutStr,
+    LLVMOrcLLJITGetGlobalPrefix, LLVMOrcLLJITGetMainJITDylib, LLVMOrcLLJITGetTripleString,
+    LLVMOrcLLJITLookup, LLVMOrcLLJITMangleAndIntern, LLVMOrcLLJITRef,
 };
 use llvm_sys::orc2::{
     LLVMJITEvaluatedSymbol, LLVMJITSymbolFlags, LLVMJITSymbolGenericFlags, LLVMOrcAbsoluteSymbols,
@@ -128,6 +129,22 @@ impl HostJit {
             let err = LLVMOrcLLJITAddLLVMIRModule(self.lljit, dylib, thread_safe);
             if !err.is_null() {
                 return Err(llvm_error("adding a module to the JIT", err));
+            }
+        }
+        Ok(())
+    }
+
+    /// Links an object file (machine code, phase L4) into the main
+    /// `JITDylib`.
+    pub(crate) fn add_object(&self, object: &[u8]) -> Result<(), LlvmError> {
+        let buffer = memory_buffer(object, "faust_object")?;
+        // SAFETY: `LLVMOrcLLJITAddObjectFile` takes the buffer whatever it
+        // returns.
+        unsafe {
+            let dylib = LLVMOrcLLJITGetMainJITDylib(self.lljit);
+            let err = LLVMOrcLLJITAddObjectFile(self.lljit, dylib, buffer);
+            if !err.is_null() {
+                return Err(llvm_error("adding an object file to the JIT", err));
             }
         }
         Ok(())
@@ -272,6 +289,128 @@ impl Module {
         unsafe { take_message(llvm_sys::core::LLVMPrintModuleToString(self.raw())) }
     }
 
+    /// Parses a module from bitcode, in a context of its own.
+    pub(crate) fn parse_bitcode(bitcode: &[u8]) -> Result<Self, LlvmError> {
+        let buffer = memory_buffer(bitcode, "faust_bitcode")?;
+        // SAFETY: a fresh context owned by its guard; the reader does not take
+        // the buffer, whose guard disposes of it. The variant returning a
+        // message is used on purpose: `LLVMParseBitcodeInContext2` reports
+        // through the context's default diagnostic handler, which exits the
+        // process on invalid input.
+        unsafe {
+            let buffer = Owned::new(buffer, llvm_sys::core::LLVMDisposeMemoryBuffer);
+            let context = Owned::new(LLVMContextCreate(), LLVMContextDispose);
+            let mut module = null_mut();
+            let mut message = null_mut();
+            #[allow(deprecated)] // See the SAFETY note: the replacement exits.
+            let failed = llvm_sys::bit_reader::LLVMParseBitcodeInContext(
+                context.get(),
+                buffer.get(),
+                &mut module,
+                &mut message,
+            ) != 0;
+            let message = take_message(message);
+            if failed || module.is_null() {
+                return Err(LlvmError::Llvm {
+                    context: "reading bitcode",
+                    message,
+                });
+            }
+            Ok(Self {
+                module: Owned::new(module, LLVMDisposeModule),
+                context,
+            })
+        }
+    }
+
+    /// Parses a module from LLVM IR text, in a context of its own.
+    pub(crate) fn parse_ir(text: &str) -> Result<Self, LlvmError> {
+        let buffer = memory_buffer(text.as_bytes(), "faust_ir")?;
+        // SAFETY: as for `parse_bitcode`, except that the IR reader takes the
+        // buffer.
+        unsafe {
+            let context = Owned::new(LLVMContextCreate(), LLVMContextDispose);
+            let mut module = null_mut();
+            let mut message = null_mut();
+            let failed = llvm_sys::ir_reader::LLVMParseIRInContext(
+                context.get(),
+                buffer,
+                &mut module,
+                &mut message,
+            ) != 0;
+            let message = take_message(message);
+            if failed || module.is_null() {
+                return Err(LlvmError::Llvm {
+                    context: "reading LLVM IR",
+                    message,
+                });
+            }
+            Ok(Self {
+                module: Owned::new(module, LLVMDisposeModule),
+                context,
+            })
+        }
+    }
+
+    /// The module as bitcode.
+    pub(crate) fn bitcode(&self) -> Vec<u8> {
+        // SAFETY: the module is live; the buffer is ours and copied before
+        // its guard disposes of it.
+        unsafe {
+            let buffer = Owned::new(
+                llvm_sys::bit_writer::LLVMWriteBitcodeToMemoryBuffer(self.raw()),
+                llvm_sys::core::LLVMDisposeMemoryBuffer,
+            );
+            buffer_bytes(buffer.get())
+        }
+    }
+
+    /// The module's target triple.
+    pub(crate) fn triple(&self) -> String {
+        // SAFETY: the module owns the string; it is copied at once.
+        unsafe { borrowed(llvm_sys::core::LLVMGetTarget(self.raw())) }
+    }
+
+    /// The module's data layout string.
+    pub(crate) fn data_layout(&self) -> String {
+        // SAFETY: as for `triple`.
+        unsafe { borrowed(llvm_sys::core::LLVMGetDataLayoutStr(self.raw())) }
+    }
+
+    /// Defines (or redefines) the exported constant C string `symbol`.
+    pub(crate) fn set_string_constant(&self, symbol: &str, text: &str) -> Result<(), LlvmError> {
+        if text.contains('\0') {
+            return Err(LlvmError::Llvm {
+                context: "embedding a string in a module",
+                message: format!("the value of `{symbol}` contains a NUL byte"),
+            });
+        }
+        let name = c_string(symbol)?;
+        // SAFETY: values of the module's own context; a previous global of
+        // that name has no user but the JIT's lookup, so it can be deleted.
+        unsafe {
+            let existing = llvm_sys::core::LLVMGetNamedGlobal(self.raw(), name.as_ptr());
+            if !existing.is_null() {
+                llvm_sys::core::LLVMDeleteGlobal(existing);
+            }
+            let value = llvm_sys::core::LLVMConstStringInContext2(
+                self.context(),
+                text.as_ptr().cast(),
+                text.len(),
+                0,
+            );
+            let global = llvm_sys::core::LLVMAddGlobal(
+                self.raw(),
+                llvm_sys::core::LLVMTypeOf(value),
+                name.as_ptr(),
+            );
+            llvm_sys::core::LLVMSetInitializer(global, value);
+            llvm_sys::core::LLVMSetGlobalConstant(global, 1);
+            llvm_sys::core::LLVMSetLinkage(global, llvm_sys::LLVMLinkage::LLVMExternalLinkage);
+        }
+        Ok(())
+    }
+
     /// Runs the LLVM verifier.
     pub(crate) fn verify(&self) -> Result<(), LlvmError> {
         let mut message = null_mut();
@@ -341,6 +480,48 @@ pub(crate) fn self_test() -> Result<(), LlvmError> {
         Ok(())
     } else {
         Err(LlvmError::SelfTestMismatch { expected, actual })
+    }
+}
+
+/// A memory buffer holding a copy of `bytes` (NUL-terminated, as the IR
+/// reader needs), owned by the caller.
+fn memory_buffer(
+    bytes: &[u8],
+    name: &str,
+) -> Result<llvm_sys::prelude::LLVMMemoryBufferRef, LlvmError> {
+    let name = c_string(name)?;
+    // SAFETY: LLVM copies `bytes` and `name`.
+    let buffer = unsafe {
+        llvm_sys::core::LLVMCreateMemoryBufferWithMemoryRangeCopy(
+            bytes.as_ptr().cast(),
+            bytes.len(),
+            name.as_ptr(),
+        )
+    };
+    if buffer.is_null() {
+        return Err(LlvmError::Llvm {
+            context: "creating a memory buffer",
+            message: "null buffer".to_owned(),
+        });
+    }
+    Ok(buffer)
+}
+
+/// Copies the contents of a live memory buffer.
+///
+/// # Safety
+///
+/// `buffer` must be a live memory buffer.
+pub(crate) unsafe fn buffer_bytes(buffer: llvm_sys::prelude::LLVMMemoryBufferRef) -> Vec<u8> {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let start = llvm_sys::core::LLVMGetBufferStart(buffer);
+        let size = llvm_sys::core::LLVMGetBufferSize(buffer);
+        if start.is_null() || size == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(start.cast::<u8>(), size).to_vec()
+        }
     }
 }
 

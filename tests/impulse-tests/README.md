@@ -39,7 +39,9 @@ See the design write-up in
      the `llvm` feature (build command in [`Make.llvm`](Make.llvm)).
      `llvm-vec0`/`llvm-vec1` add `-vec -lv 0/1`, `llvm-o0` checks the
      unoptimized code, and `llvm-ss<N>`/`llvm-vec1-ss<N>` the scheduling
-     strategies.
+     strategies. `llvm-via-bitcode`/`llvm-via-ir`/`llvm-via-machine` render
+     each factory after a write and a read through the C API (phase L4;
+     133/133 each on 2026-11-23).
    - `make wasm` — the faust-rs WASM backend is compiled to `.wasm + .json`
      and executed through Node's native WebAssembly runtime in 64-bit
      (`-double`), scalar prefix, `-part`.
@@ -225,9 +227,9 @@ See the design write-up in
      host toolchain supports them. `make llvm-mem0` (opt-in, like `make llvm`)
      runs the LLVM JIT the same way, through the libfaust LLVM C API with an
      auditing `setCLLVMMemoryManager` manager, and validates its JSON with
-     `mem0-json-check llvm=...`. On 2026-11-23 it passed 130 of the 133
-     programs; `bs`, `echo_bug` and `math` fail in the shared mem0 analysis
-     (`DeclareDependency`), as they do in the Cranelift lane.
+     `mem0-json-check llvm=...`. On 2026-11-23 it passed all 133 programs
+     (since the shared mem0 analysis accepts `DeclareDependency`,
+     `daf70315`).
 
 ## Requirements
 

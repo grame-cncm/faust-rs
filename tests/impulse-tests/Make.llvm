@@ -13,13 +13,15 @@
 #     cargo build --release -p llvm-ffi --features llvm --bin impulse-llvm
 #
 # Run from this directory:  make -f Make.llvm
-# (`LLVM_OPT_LEVEL=0` checks the unoptimized code.)
+# (`LLVM_OPT_LEVEL=0` checks the unoptimized code; `LLVM_VIA=bitcode|ir|machine`
+# renders each factory after a write/read round trip through the C API.)
 #
 
 include common.mk
 
 outdir ?= llvm
 LLVM_OPT_LEVEL ?= 3
+LLVM_VIA ?=
 
 # Build everything except the documented known failures for this backend.
 allnames  := $(dspfiles:$(dspdir)/%.dsp=%)
@@ -39,5 +41,5 @@ $(COMPARE): tools/filesCompare.cpp
 	$(CXX) -O2 -std=c++11 $< -o $@
 
 ir/$(outdir)/%.ir: $(dspdir)/%.dsp $(refdir)/%.ir | ir/$(outdir)/.dir
-	$(RUNNER_LLVM) $< -double $(COMPILER_OPTS) --opt-level $(LLVM_OPT_LEVEL) -I $(dspdir) -n $(SCALARFRAMES) > $@ || (rm -f $@; false)
+	$(RUNNER_LLVM) $< -double $(COMPILER_OPTS) --opt-level $(LLVM_OPT_LEVEL) $(if $(LLVM_VIA),--via $(LLVM_VIA)) -I $(dspdir) -n $(SCALARFRAMES) > $@ || (rm -f $@; false)
 	$(COMPARE) $@ $(refdir)/$*.ir -part $(call dsp_precision,$*) || (rm -f $@; false)

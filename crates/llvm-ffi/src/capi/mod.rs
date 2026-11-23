@@ -20,6 +20,7 @@
 
 pub mod factory;
 pub mod instance;
+pub mod serial;
 
 use std::collections::HashSet;
 use std::ffi::{c_char, c_int};

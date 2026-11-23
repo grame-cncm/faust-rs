@@ -4,7 +4,7 @@ The faust-rs LLVM ORC JIT backend. It is in progress: the design and its
 phases are in
 [`porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md`](../../porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md).
 
-Phases L0 to L3b are done:
+Phases L0 to L4 are done:
 
 - the build: LLVM linking, target initialization, and `self_test()`;
 - `LlvmDspFactory` / `LlvmDspInstance`: FIR, Faust source or a Faust file to
@@ -24,11 +24,18 @@ Phases L0 to L3b are done:
   `include/faust-memory-manager.h`), the C++ `setCMemoryManager`, or
   `llvm_dsp_factory::setMemoryManager`.
 
-Not yet available: the bitcode, IR and machine-code functions (phase L4).
+- serialization: a factory is written as bitcode, IR or a host object file,
+  and read back without the Faust compiler (`LlvmDspFactory::write_*` /
+  `read_*`, the C `read/writeCDSPFactory*` functions, base64 strings as in
+  libfaust). This works for the host target only, and not for `-mem0`
+  factories. The files embed a faust-rs manifest, so C++ libfaust cannot read
+  them, nor faust-rs read C++ libfaust's.
 
 ```rust
 let factory = llvm_ffi::LlvmDspFactory::from_source("gain.dsp", "process = *(0.5);", &[], 3)?;
-let mut dsp = factory.create_instance();
+let mut dsp = factory.create_instance()?;
+// Written and read back: the same code, without the compiler.
+let again = llvm_ffi::LlvmDspFactory::read_object(&factory.write_object()?, &Default::default())?;
 dsp.init(48_000);
 dsp.compute(64, &[&input], &mut [&mut output])?;
 ```

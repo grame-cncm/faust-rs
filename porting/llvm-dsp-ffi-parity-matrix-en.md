@@ -12,7 +12,8 @@ Target: `crates/llvm-ffi` — the C API in `src/capi/`, the headers in
 by `libfaust-rs` (`faust-ffi`) with its `llvm` feature, and by the `faust`
 crate's `Backend::Llvm` (its `llvm` feature).
 
-Plan: `llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md`, phase L3.
+Plan: `llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md`, phases L3
+and L4.
 
 Status values: `1:1` (same contract), `adapted` (same name, a documented
 difference), `deferred` (not implemented yet, with its phase).
@@ -60,7 +61,8 @@ difference), `deferred` (not implemented yet, with its phase).
 | `registerCForeignFunction` | `1:1` | A name only; the JIT finds the function among the process's symbols and calls it with the types of its `ffunction` declaration. |
 | `setCMemoryManager` | `adapted` | Binds a C++ `MemoryManagerGlue` to a `-mem0` factory. The glue has only `allocate(size)`/`destroy(ptr)`, so the zones are not described and each allocation's alignment is checked. Ignored for a factory without `-mem0` (the C++ function returns nothing). |
 | `setCLLVMMemoryManager` | extension | The versioned `faust_memory_manager` ABI (`faust-memory-manager.h`), as `setCCraneliftMemoryManager`: describes the zones, refuses a replacement after allocation, reports errors. |
-| `readCDSPFactoryFrom{Bitcode,IR,Machine}{,File}`, `writeCDSPFactoryTo{Bitcode,IR,Machine}{,File}` | `deferred` | Phase L4; not declared in the header. |
+| `readCDSPFactoryFrom{Bitcode,IR}{,File}`, `writeCDSPFactoryTo{Bitcode,IR}{,File}` | `adapted` | Phase L4. Bitcode strings are base64 and files raw bytes, IR is text; a factory read back is keyed by the SHA-1 of what was read and comes from the cache when read twice, as in C++. The module is re-optimized at `opt_level`. Differences: `target` must be null, empty or the host's; a `-mem0` factory, or one read from machine code, is not written (null / `false`); the module embeds a faust-rs manifest, so the files are not interchangeable with C++ libfaust's (DIFF-API-011). |
+| `readCDSPFactoryFromMachine{,File}`, `writeCDSPFactoryToMachine{,File}` | `adapted` | Phase L4. A host object file (base64 in the strings), linked with ORC on read; the C++ argument orders are kept, `error_msg` before `target` in `readCDSPFactoryFromMachine`. A writer refuses a non-host target, where C++ recompiles for it; a reader refuses an object compiled for another target. Same `-mem0` and format limits as above. |
 
 ## 3. C++ API (`llvm-dsp.h`)
 
@@ -77,7 +79,8 @@ does.
 | `createDSPFactoryFromFile`, `createDSPFactoryFromString` | `adapted` | As the C functions. |
 | `createDSPFactoryFromSignals(tvec)`, `createDSPFactoryFromBoxes(Box)` | `adapted` | As the C functions. The header defines `tvec` as `std::vector<Signal>`, an identical redefinition of the upstream one. |
 | `getDSPFactoryFromSHAKey`, `deleteDSPFactory`, `deleteAllDSPFactories`, `getAllDSPFactories`, `getDSPMachineTarget`, `registerForeignFunction` | `1:1` | |
-| Bitcode / IR / machine / object families | `deferred` | Phase L4. |
+| `readDSPFactoryFrom{Bitcode,IR,Machine}{,File}`, `writeDSPFactoryTo{Bitcode,IR,Machine}{,File}` | `adapted` | As the C functions, each returning a new wrapper. |
+| `writeDSPFactoryToObjectcodeFile` | `adapted` | Writes the machine-code object file (`writeCDSPFactoryToMachineFile`), host target only. |
 
 ## 4. Rust API
 
@@ -85,7 +88,8 @@ does.
   crate calls the interpreter and Cranelift APIs. The crate's tests (`api`,
   `ddsp`, `allocation`) run on it too.
 - **`llvm_ffi::LlvmDspFactory` / `LlvmDspInstance`** are the lower Rust
-  surface of phases L1–L2.
+  surface of phases L1–L2, with `write_{bitcode,ir,object}` and
+  `read_{bitcode,ir,object}` since L4.
 
 ## 5. Validation
 
@@ -103,3 +107,9 @@ does.
   through `setMemoryManager`. `xtask libfaust-export-check` builds and runs it
   against an LLVM-enabled `libfaust-rs` when `LLVM_SYS_211_PREFIX` is set.
 - **`crates/llvm-ffi/tests/mem0.rs`** checks both binding paths, audited.
+- **`crates/llvm-ffi/tests/serial.rs`** (phase L4): the three formats through
+  the Rust API and the C API, strings and files, bit-identical renders, the
+  SHA-1 key and the cache hit, and the refusals (invalid input, other
+  target, no manifest, `-mem0`). The C++ client round-trips the three string
+  forms through `llvm-dsp.h`, and `make llvm-via-{bitcode,ir,machine}` runs
+  the impulse tests through a write and a read (133/133 each).

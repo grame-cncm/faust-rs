@@ -11,9 +11,12 @@
  * with the C++ `setCMemoryManager` (MemoryManagerGlue) or with the versioned
  * `setCLLVMMemoryManager` (a faust-rs extension; see faust-memory-manager.h).
  *
- * Not declared yet (phase L4): the bitcode, IR and machine-code families
- * (`readCDSPFactoryFrom*`, `writeCDSPFactoryTo*`). The mapping status of each
- * family is in porting/llvm-dsp-ffi-parity-matrix-en.md.
+ * Serialized factories (phase L4): bitcode and machine-code strings are
+ * base64, files hold the raw bytes, IR is text. `target` is NULL, "" or the
+ * host target: the backend does not cross-compile. A -mem0 factory, or one
+ * read from machine code for the bitcode and IR writers, is not written
+ * (NULL / false). The mapping status of each family is in
+ * porting/llvm-dsp-ffi-parity-matrix-en.md.
  *
  * Every string and string array returned must be freed with freeCMemory.
  ***************************************************************************/
@@ -133,6 +136,31 @@ bool setCLLVMMemoryManager(llvm_dsp_factory* factory,
 
 llvm_dsp* createCDSPInstance(llvm_dsp_factory* factory);
 void deleteCDSPInstance(llvm_dsp* dsp);
+
+/* Serialized factories. A factory read back is keyed by the SHA-1 of what was
+ * read; reading the same code twice returns the cached factory. */
+llvm_dsp_factory* readCDSPFactoryFromBitcode(const char* bit_code, const char* target,
+                                             char* error_msg, int opt_level);
+char* writeCDSPFactoryToBitcode(llvm_dsp_factory* factory);
+llvm_dsp_factory* readCDSPFactoryFromBitcodeFile(const char* bit_code_path, const char* target,
+                                                 char* error_msg, int opt_level);
+bool writeCDSPFactoryToBitcodeFile(llvm_dsp_factory* factory, const char* bit_code_path);
+
+llvm_dsp_factory* readCDSPFactoryFromIR(const char* ir_code, const char* target,
+                                        char* error_msg, int opt_level);
+char* writeCDSPFactoryToIR(llvm_dsp_factory* factory);
+llvm_dsp_factory* readCDSPFactoryFromIRFile(const char* ir_code_path, const char* target,
+                                            char* error_msg, int opt_level);
+bool writeCDSPFactoryToIRFile(llvm_dsp_factory* factory, const char* ir_code_path);
+
+/* Note the argument order of the C++ API: `error_msg` before `target`. */
+llvm_dsp_factory* readCDSPFactoryFromMachine(const char* machine_code, char* error_msg,
+                                             const char* target);
+char* writeCDSPFactoryToMachine(llvm_dsp_factory* factory, const char* target);
+llvm_dsp_factory* readCDSPFactoryFromMachineFile(const char* machine_code_path,
+                                                 const char* target, char* error_msg);
+bool writeCDSPFactoryToMachineFile(llvm_dsp_factory* factory, const char* machine_code_path,
+                                   const char* target);
 
 /* Registers a foreign function name, resolved among the process's symbols
  * with the types of its `ffunction` declaration. */

@@ -397,6 +397,7 @@ fn libm_signature
 fn lookup_foreign_function
 fn lookup_foreign_function_for_call
 fn math_lib_lookup
+fn native_host_symbols
 fn optimize_block
 fn read_fbc
 fn register_foreign_function
@@ -1991,8 +1992,14 @@ fn LlvmDspFactory::is_double
 fn LlvmDspFactory::is_mem0
 fn LlvmDspFactory::num_inputs
 fn LlvmDspFactory::num_outputs
+fn LlvmDspFactory::read_bitcode
+fn LlvmDspFactory::read_ir
+fn LlvmDspFactory::read_object
 fn LlvmDspFactory::set_memory_manager
 fn LlvmDspFactory::state_size
+fn LlvmDspFactory::write_bitcode
+fn LlvmDspFactory::write_ir
+fn LlvmDspFactory::write_object
 fn LlvmDspInstance::class_init
 fn LlvmDspInstance::compute
 fn LlvmDspInstance::compute_f64
@@ -2011,6 +2018,7 @@ fn self_test
 mod capi
 mod factory
 mod instance
+mod serial
 struct CFactory
 struct CInstance
 struct Control

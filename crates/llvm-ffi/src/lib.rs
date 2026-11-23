@@ -46,9 +46,13 @@ mod jit;
 #[cfg(feature = "llvm")]
 mod lower;
 #[cfg(feature = "llvm")]
+mod manifest;
+#[cfg(feature = "llvm")]
 mod memory;
 #[cfg(feature = "llvm")]
 mod opt;
+#[cfg(feature = "llvm")]
+mod serial;
 #[cfg(feature = "llvm")]
 mod sys;
 #[cfg(feature = "llvm")]

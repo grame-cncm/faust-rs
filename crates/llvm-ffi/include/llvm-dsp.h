@@ -19,7 +19,9 @@
  *   as the cranelift_dsp_factory wrapper does; the faust-rs Int64/Bool
  *   categories map to the generic object categories of
  *   dsp_memory_manager::MemType;
- * - not declared yet (phase L4): the bitcode, IR and machine-code families.
+ * - serialization (phase L4) is for the host target only (no
+ *   cross-compilation), and does not write -mem0 factories;
+ *   writeDSPFactoryToObjectcodeFile writes the machine-code object file.
  ***************************************************************************/
 
 #ifndef LLVM_DSP_H
@@ -95,6 +97,25 @@ llvm_rs_cdsp* createCDSPInstance(llvm_rs_cfactory* factory);
 void deleteCDSPInstance(llvm_rs_cdsp* dsp);
 void registerCForeignFunction(const char* function_name);
 void freeCMemory(void* ptr);
+llvm_rs_cfactory* readCDSPFactoryFromBitcode(const char* bit_code, const char* target,
+                                             char* error_msg, int opt_level);
+char* writeCDSPFactoryToBitcode(llvm_rs_cfactory* factory);
+llvm_rs_cfactory* readCDSPFactoryFromBitcodeFile(const char* bit_code_path, const char* target,
+                                                 char* error_msg, int opt_level);
+bool writeCDSPFactoryToBitcodeFile(llvm_rs_cfactory* factory, const char* bit_code_path);
+llvm_rs_cfactory* readCDSPFactoryFromIR(const char* ir_code, const char* target,
+                                        char* error_msg, int opt_level);
+char* writeCDSPFactoryToIR(llvm_rs_cfactory* factory);
+llvm_rs_cfactory* readCDSPFactoryFromIRFile(const char* ir_code_path, const char* target,
+                                            char* error_msg, int opt_level);
+bool writeCDSPFactoryToIRFile(llvm_rs_cfactory* factory, const char* ir_code_path);
+llvm_rs_cfactory* readCDSPFactoryFromMachine(const char* machine_code, char* error_msg,
+                                             const char* target);
+char* writeCDSPFactoryToMachine(llvm_rs_cfactory* factory, const char* target);
+llvm_rs_cfactory* readCDSPFactoryFromMachineFile(const char* machine_code_path,
+                                                 const char* target, char* error_msg);
+bool writeCDSPFactoryToMachineFile(llvm_rs_cfactory* factory, const char* machine_code_path,
+                                   const char* target);
 }
 
 namespace llvm_rs_detail {
@@ -405,6 +426,120 @@ inline void deleteAllDSPFactories() { deleteAllCDSPFactories(); }
 inline std::vector<std::string> getAllDSPFactories()
 {
     return llvm_rs_detail::strings(getAllCDSPFactories(), true);
+}
+
+/* Serialized factories (phase L4). Bitcode and machine-code strings are
+ * base64; files hold the raw bytes. */
+inline llvm_dsp_factory* readDSPFactoryFromBitcode(const std::string& bit_code,
+                                                   const std::string& target,
+                                                   std::string& error_msg, int opt_level = -1)
+{
+    char error[4096] = {0};
+    llvm_rs_cfactory* impl =
+        readCDSPFactoryFromBitcode(bit_code.c_str(), target.c_str(), error, opt_level);
+    error_msg = error;
+    return llvm_rs_wrap(impl);
+}
+
+inline std::string writeDSPFactoryToBitcode(llvm_dsp_factory* factory)
+{
+    return factory ? llvm_rs_detail::take(writeCDSPFactoryToBitcode(factory->get()))
+                   : std::string();
+}
+
+inline llvm_dsp_factory* readDSPFactoryFromBitcodeFile(const std::string& bit_code_path,
+                                                       const std::string& target,
+                                                       std::string& error_msg,
+                                                       int opt_level = -1)
+{
+    char error[4096] = {0};
+    llvm_rs_cfactory* impl =
+        readCDSPFactoryFromBitcodeFile(bit_code_path.c_str(), target.c_str(), error, opt_level);
+    error_msg = error;
+    return llvm_rs_wrap(impl);
+}
+
+inline bool writeDSPFactoryToBitcodeFile(llvm_dsp_factory* factory,
+                                         const std::string& bit_code_path)
+{
+    return factory && writeCDSPFactoryToBitcodeFile(factory->get(), bit_code_path.c_str());
+}
+
+inline llvm_dsp_factory* readDSPFactoryFromIR(const std::string& ir_code,
+                                              const std::string& target,
+                                              std::string& error_msg, int opt_level = -1)
+{
+    char error[4096] = {0};
+    llvm_rs_cfactory* impl =
+        readCDSPFactoryFromIR(ir_code.c_str(), target.c_str(), error, opt_level);
+    error_msg = error;
+    return llvm_rs_wrap(impl);
+}
+
+inline std::string writeDSPFactoryToIR(llvm_dsp_factory* factory)
+{
+    return factory ? llvm_rs_detail::take(writeCDSPFactoryToIR(factory->get())) : std::string();
+}
+
+inline llvm_dsp_factory* readDSPFactoryFromIRFile(const std::string& ir_code_path,
+                                                  const std::string& target,
+                                                  std::string& error_msg, int opt_level = -1)
+{
+    char error[4096] = {0};
+    llvm_rs_cfactory* impl =
+        readCDSPFactoryFromIRFile(ir_code_path.c_str(), target.c_str(), error, opt_level);
+    error_msg = error;
+    return llvm_rs_wrap(impl);
+}
+
+inline bool writeDSPFactoryToIRFile(llvm_dsp_factory* factory, const std::string& ir_code_path)
+{
+    return factory && writeCDSPFactoryToIRFile(factory->get(), ir_code_path.c_str());
+}
+
+inline llvm_dsp_factory* readDSPFactoryFromMachine(const std::string& machine_code,
+                                                   const std::string& target,
+                                                   std::string& error_msg)
+{
+    char error[4096] = {0};
+    llvm_rs_cfactory* impl =
+        readCDSPFactoryFromMachine(machine_code.c_str(), error, target.c_str());
+    error_msg = error;
+    return llvm_rs_wrap(impl);
+}
+
+inline std::string writeDSPFactoryToMachine(llvm_dsp_factory* factory, const std::string& target)
+{
+    return factory
+        ? llvm_rs_detail::take(writeCDSPFactoryToMachine(factory->get(), target.c_str()))
+        : std::string();
+}
+
+inline llvm_dsp_factory* readDSPFactoryFromMachineFile(const std::string& machine_code_path,
+                                                       const std::string& target,
+                                                       std::string& error_msg)
+{
+    char error[4096] = {0};
+    llvm_rs_cfactory* impl =
+        readCDSPFactoryFromMachineFile(machine_code_path.c_str(), target.c_str(), error);
+    error_msg = error;
+    return llvm_rs_wrap(impl);
+}
+
+inline bool writeDSPFactoryToMachineFile(llvm_dsp_factory* factory,
+                                         const std::string& machine_code_path,
+                                         const std::string& target)
+{
+    return factory && writeCDSPFactoryToMachineFile(factory->get(), machine_code_path.c_str(),
+                                                    target.c_str());
+}
+
+/* The machine code is a host object file: the same bytes. */
+inline bool writeDSPFactoryToObjectcodeFile(llvm_dsp_factory* factory,
+                                            const std::string& object_code_path,
+                                            const std::string& target)
+{
+    return writeDSPFactoryToMachineFile(factory, object_code_path, target);
 }
 
 inline void registerForeignFunction(const std::string& function_name)

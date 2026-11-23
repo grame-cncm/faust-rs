@@ -24,6 +24,9 @@ llvm = [
   "dep:ffi-common",
   "dep:box-ffi",
   "dep:clap",
+  "dep:serde",
+  "dep:serde_json",
+  "dep:base64",
 ]
 # Exports the globals every libfaust API shares (`getCLibFaustVersion`,
 # `startMTDSPFactories`, `stopMTDSPFactories`, `freeCMemory`) for an LLVM
@@ -48,11 +51,17 @@ ffi-common = { path = "../ffi-common", optional = true }
 box-ffi = { path = "../box-ffi", optional = true, default-features = false }
 # The `impulse-llvm` runner's command line.
 clap = { workspace = true, optional = true }
+# Serialized factories (phase L4): the embedded manifest is JSON, and the
+# string forms of bitcode and machine code are base64, as in libfaust.
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+base64 = { version = "0.23", optional = true }
 
 [dev-dependencies]
 codegen = { path = "../codegen" }
 compiler = { path = "../compiler" }
 ffi-common = { path = "../ffi-common" }
+base64 = "0.23"
 
 [build-dependencies]
 cc = "1"

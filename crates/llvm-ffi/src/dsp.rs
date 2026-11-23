@@ -32,6 +32,7 @@ use crate::LlvmError;
 use crate::jit::{HostJit, Module};
 use crate::lower::ir::Ir;
 use crate::lower::{Field, LowerOptions, lower_module};
+use crate::manifest::{MANIFEST_SYMBOL, Manifest};
 use crate::memory::{Allocation, Binding, Mem0Plan, MemoryState, external_names};
 use crate::sys::Owned;
 use crate::ui::{Control, controls};
@@ -81,7 +82,7 @@ impl Default for LlvmCompileOptions {
 }
 
 /// The compiled code and what the host needs to drive it.
-struct Compiled {
+pub(crate) struct Compiled {
     /// `-mem0` binding and class storage. Declared before the engine: its
     /// drop clears the JIT's pointer slots, which must still exist.
     memory: Mutex<MemoryState>,
@@ -102,6 +103,9 @@ struct Compiled {
     num_outputs: usize,
     double: bool,
     ir: Option<String>,
+    /// What the writers serialize; `None` under `-mem0`.
+    code: Option<Code>,
+    manifest: Manifest,
 }
 
 impl Compiled {
@@ -248,6 +252,22 @@ impl LlvmDspFactory {
     #[must_use]
     pub fn ir(&self) -> Option<&str> {
         self.compiled.ir.as_deref()
+    }
+
+    pub(crate) fn from_compiled(compiled: Compiled) -> Self {
+        Self {
+            compiled: Arc::new(compiled),
+        }
+    }
+
+    /// What the writers serialize; `None` under `-mem0`.
+    pub(crate) fn code(&self) -> Option<&Code> {
+        self.compiled.code.as_ref()
+    }
+
+    /// The class name of the compiled module (the suffix of its functions).
+    pub(crate) fn class_name(&self) -> &str {
+        &self.compiled.manifest.class
     }
 
     /// The FIR-derived descriptor the C API replays (UI, metadata).
@@ -457,12 +477,31 @@ fn compile(
         )?
     };
     let runtime = build_runtime_descriptor(store, module).map_err(LlvmError::Unsupported)?;
-    let controls = controls(&runtime);
+    let functions: Vec<String> = lowered.functions.iter().cloned().collect();
+    let manifest = Manifest::build(
+        &lowered.class,
+        lowered.num_inputs,
+        lowered.num_outputs,
+        options.double,
+        crate::opt::host_target(),
+        lowered.size,
+        lowered.align,
+        &lowered.fields,
+        &functions,
+        &lowered.host_symbols,
+        &runtime,
+    )?;
+    // Under -mem0 the struct holds pointers into the host's storage, which
+    // a reloaded factory could not rebind yet (phase L4 refuses it).
+    if analysis.is_none() {
+        target.set_string_constant(MANIFEST_SYMBOL, &manifest.to_json()?)?;
+    }
     target.verify()?;
     crate::opt::optimize(&target, &triple, options.opt_level)?;
     target.verify()?;
     let ir = options.keep_ir.then(|| target.print());
-    let mut symbols = lowered.host_symbols.clone();
+    let code = analysis.is_none().then(|| Code::Bitcode(target.bitcode()));
+    let mut symbols = lowered.host_symbols;
     symbols.extend(
         options
             .extern_variables
@@ -472,18 +511,41 @@ fn compile(
     jit.define_absolute(&symbols)?;
     jit.add_process_symbols()?;
     jit.add_module(target)?;
+    assemble(jit, manifest, runtime, analysis, ir, code)
+}
 
+/// The serializable form a factory keeps (phase L4): the optimized bitcode,
+/// or the object file it was read from.
+#[derive(Clone)]
+pub(crate) enum Code {
+    Bitcode(Vec<u8>),
+    Object(Vec<u8>),
+}
+
+/// Builds the factory around an engine holding its compiled module, from
+/// what the manifest says of it: a fresh compilation and a reload share
+/// this.
+pub(crate) fn assemble(
+    jit: HostJit,
+    manifest: Manifest,
+    runtime: RuntimeDescriptor,
+    analysis: Option<codegen::memory_layout::Mem0Analysis>,
+    ir: Option<String>,
+    code: Option<Code>,
+) -> Result<Compiled, LlvmError> {
     let entry = |name: &str| -> Result<Option<usize>, LlvmError> {
-        if !lowered.functions.contains(name) {
+        if !manifest.functions.iter().any(|f| f == name) {
             return Ok(None);
         }
-        jit.lookup(&format!("{name}{}", lowered.class))
+        jit.lookup(&format!("{name}{}", manifest.class))
             .map(|address| Some(address as usize))
     };
+    let controls = controls(&runtime);
     // SAFETY: each address is the compiled FIR function of that name, whose
     // LLVM signature (`lower::declare_functions`, from the FIR declaration)
     // is the one transmuted to: `(dsp*, int)`, `(dsp*)` or the `compute`
-    // signature, all with the C calling convention.
+    // signature, all with the C calling convention. A reloaded module is one
+    // this crate wrote, with the manifest it embedded.
     unsafe {
         let compute = entry("compute")?
             .ok_or_else(|| LlvmError::Unsupported("the module has no `compute`".to_owned()))?;
@@ -498,15 +560,17 @@ fn compile(
         let static_init = init_fn(entry("staticInit")?);
         let instance_reset_user_interface = reset_fn(entry("instanceResetUserInterface")?);
         let instance_clear = reset_fn(entry("instanceClear")?);
-        let align = (lowered.align as usize).max(16);
-        let layout = Layout::from_size_align((lowered.size as usize).max(1), align)
+        let size = usize::try_from(manifest.size)
+            .map_err(|_| LlvmError::Unsupported("the dsp struct does not fit in memory".into()))?;
+        let align = (manifest.align as usize).max(16);
+        let layout = Layout::from_size_align(size.max(1), align)
             .map_err(|err| LlvmError::Unsupported(format!("dsp struct layout: {err}")))?;
-        let fields: HashMap<String, Field> = lowered.fields.into_iter().collect();
+        let fields = manifest.fields()?;
         let mem0 = match analysis {
             Some(analysis) => Some(mem0_plan(
                 analysis,
                 &fields,
-                (lowered.size as usize, lowered.align as usize),
+                (size, manifest.align as usize),
                 &jit,
             )?),
             None => None,
@@ -524,10 +588,12 @@ fn compile(
             runtime,
             controls,
             layout,
-            num_inputs: lowered.num_inputs,
-            num_outputs: lowered.num_outputs,
-            double: options.double,
+            num_inputs: manifest.num_inputs,
+            num_outputs: manifest.num_outputs,
+            double: manifest.double,
             ir,
+            code,
+            manifest,
         })
     }
 }

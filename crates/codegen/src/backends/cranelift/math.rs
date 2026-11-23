@@ -346,6 +346,25 @@ pub fn resolve_native_host_call(
     }
 }
 
+/// Every host function a native JIT may call by C symbol, with its address in
+/// this process: the math functions of [`HOST_MATH`](super::host::HOST_MATH),
+/// then the C math library functions not already among them (the order
+/// [`resolve_native_host_call`] resolves in). Each symbol appears once.
+///
+/// A serialized LLVM module (`crates/llvm-ffi`, phase L4) names its host calls
+/// by symbol only; reloading it binds them all again with this, without the
+/// FIR that resolved them. Registered host functions are not included.
+#[must_use]
+pub fn native_host_symbols() -> Vec<(&'static str, usize)> {
+    let mut seen = std::collections::HashSet::new();
+    super::host::HOST_MATH
+        .iter()
+        .chain(foreign_call::libm_functions())
+        .filter(|math| seen.insert(math.symbol))
+        .map(|math| (math.symbol, math.function.address()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

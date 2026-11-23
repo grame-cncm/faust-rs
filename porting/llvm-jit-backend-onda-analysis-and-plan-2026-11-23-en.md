@@ -1,11 +1,12 @@
 # An LLVM JIT backend for faust-rs: what onda does, and how faust-rs could do it (2026-11-23)
 
-Status: phases L0 to L3b implemented (2026-11-23, §7.1–7.5): the FIR →
+Status: phases L0 to L4 implemented (2026-11-23, §7.1–7.6): the FIR →
 LLVM JIT is bit-identical to the interpreter on the self-contained corpus
 and passes the impulse tests 133/133. The libfaust LLVM C/C++ API uses its
 canonical names, with `-mem0` and both memory-manager entry points, and the
-backend is reachable from libfaust-rs and the `faust` crate. Open:
-`faustprobe --engine llvm` (§7.5), then L4 (serialization).
+backend is reachable from libfaust-rs and the `faust` crate. Factories are
+written and read back as bitcode, IR and machine code (133/133 through each).
+Open: `faustprobe --engine llvm` (§7.5), then L5 (performance).
 
 ## 0. Summary
 
@@ -489,6 +490,8 @@ A factory read back from any of these has no FIR, so its runtime descriptor
 must come from the module. That means the `getJSON<cn>` function (C++
 parity), plus a **JSON → runtime-descriptor decoder**, the counterpart of
 `JSONUIDecoder`. faust-rs has none today; it is new work for phase L4.
+(As implemented, §7.6: an embedded manifest replaces both, since the JSON
+alone does not give the struct offsets a native instance needs.)
 
 ### 5.9 SLEEF vector math (optional)
 
@@ -899,9 +902,107 @@ Pre-existing problems on `main-dev`, both proposed as their own sessions:
   compile error was cut: 293 bytes"), so the check stops before reaching the
   LLVM step. The step was run by hand.
 
+Both were fixed on `main-dev` (`daf70315` and `cb2b6a60`), and the branch
+was rebased onto them: `make llvm-mem0` now passes 133/133, and
+`libfaust-export-check` runs through to the LLVM C++ client step.
+
 Not done: `faustprobe --engine llvm`. The probe's engine is built on the
 Cranelift C API (23 calls, polyphony, compile diagnostics), so an LLVM engine
 needs that layer abstracted first. Its use is the timing comparisons of L5.
+
+### 7.6 L4 as implemented (2026-11-23)
+
+What landed:
+
+- **The embedded manifest** (`src/manifest.rs`). Every compiled module
+  holds an exported constant C string, `faust_rs_llvm_manifest_v1`, with a
+  JSON manifest:
+  - the class name, the arities and the precision;
+  - the target, `<triple>:<cpu>`;
+  - the struct size and alignment, and each field's index, type, offset and
+    `-mem0` flag;
+  - the compiled lifecycle functions and the `faust.host.*` symbols;
+  - the widgets, metadata and sample-rate fields of the runtime descriptor.
+
+  It replaces both the `getJSON<cn>` function and the JSON decoder of §5.8:
+  the factory JSON does not give the offsets a native instance needs. The
+  C API adds a second global when it writes a factory,
+  `faust_rs_llvm_api_v1`: the name, source, compile options, factory JSON
+  and global `declare`s its getters return. Both are read by a JIT lookup,
+  the same way for the three formats.
+- **One construction path** (`dsp.rs`). `compile()` embeds the manifest,
+  optimizes, keeps the optimized bitcode in the factory, and hands over to
+  `assemble()`. A reader calls the same `assemble()`, from the manifest
+  alone.
+- **The writers and readers** (`src/serial.rs`, `jit.rs`, `opt.rs`):
+  - the writers parse the kept bitcode into a fresh context, add the API
+    global when given, and re-encode it, print it, or compile it to a host
+    object (`LLVMTargetMachineEmitToMemoryBuffer`, host CPU and features);
+  - a reader builds an engine and binds every host math function under
+    `faust.host.<symbol>`, from the new
+    `codegen::backends::cranelift::native_host_symbols` (the whole
+    inventory, because an object links before its manifest can be read).
+    It then binds the host functions and variables passed in its options,
+    and the process's symbols;
+  - for bitcode and IR, the reader checks the module's triple and data
+    layout against the engine's, verifies the module, and re-optimizes it
+    at the requested level, as C++ does. An object is linked as it is,
+    with `LLVMOrcLLJITAddObjectFile`, and its manifest's target must be the
+    host's;
+  - bitcode is read with `LLVMParseBitcodeInContext`, the deprecated
+    variant that returns a message: `LLVMParseBitcodeInContext2` reports
+    through the context's default diagnostic handler, which exits the
+    process on invalid input.
+- **The Rust API**: `LlvmDspFactory::write_{bitcode,ir,object}` and
+  `read_{bitcode,ir,object}`.
+- **The C API** (`src/capi/serial.rs`): the twelve `read/writeCDSPFactory*`
+  functions of `llvm-dsp-c.h`, under their canonical names and argument
+  orders, including `readCDSPFactoryFromMachine(code, error_msg, target)`.
+  Strings and files follow C++:
+  - bitcode and machine-code strings are base64, and files hold the raw
+    bytes;
+  - a factory read back is keyed by the SHA-1 of what was read, so reading
+    the same code twice returns the cached factory.
+
+  `llvm-dsp.h` adds the C++ functions, and `writeDSPFactoryToObjectcodeFile`
+  writes the machine-code object file.
+- **`impulse-llvm --via bitcode|ir|machine`** renders the factory after a
+  write and read through the C API. The harness gains `make
+  llvm-via-bitcode`, `llvm-via-ir` and `llvm-via-machine`.
+
+Limits, recorded in DIFF-API-011:
+
+- **The host target only.** Only the native target is initialized, so a
+  writer refuses another target (C++ recompiles for it). Cross-compilation
+  belongs with the AOT work.
+- **No `-mem0` factory is written.** Its struct holds pointers into the
+  host's storage, which a reader cannot rebind yet.
+- **A factory read from machine code writes machine code only**, the bytes it
+  was read from, since it has no module.
+- **Foreign code.** Host functions registered with an address must be given
+  again to the reader. The format is faust-rs's own, so neither faust-rs nor
+  C++ libfaust can read the other's files.
+
+Validation:
+
+- `tests/serial.rs`:
+  - every format renders bit-identically to the compiled factory, with the
+    same interface (arities, precision, struct size, controls with the
+    bargraph);
+  - a factory read from bitcode writes again; one read from machine code
+    writes the same bytes and refuses bitcode;
+  - `-double` survives;
+  - refusals: invalid bitcode, IR and object, a module of another triple,
+    a module without a manifest, `-mem0`;
+  - the C API: strings and files of the three formats, the name, source and
+    JSON preserved, the SHA-1 key, the cache hit on a second read, a foreign
+    target refused, invalid base64, and `-mem0`.
+- Impulse tests: `make llvm-via-bitcode`, `llvm-via-ir` and
+  `llvm-via-machine`, 133/133 each against the C++ reference.
+- The LLVM C++ client (`llvm_cpp_client.cpp`) round-trips the three string
+  forms through `llvm-dsp.h`, in the LLVM step of `xtask
+  libfaust-export-check`, which passes end to end since the rebase onto
+  `main-dev` `daf70315` (§7.5).
 
 ## 8. Risks
 

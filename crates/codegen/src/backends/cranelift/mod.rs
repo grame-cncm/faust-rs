@@ -66,7 +66,7 @@ pub use core::{
     CraneliftOptions, ExternFunction, JitDspModule, StaticMemorySlot, StructFieldKind,
     StructFieldLayout, StructLayoutPlan, backend_id,
 };
-pub use math::{NativeHostCall, resolve_native_host_call};
+pub use math::{NativeHostCall, native_host_symbols, resolve_native_host_call};
 
 pub(crate) use core::*;
 pub(crate) use host::*;

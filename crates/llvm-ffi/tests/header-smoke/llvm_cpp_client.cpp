@@ -106,6 +106,27 @@ int main()
     CHECK(deleteDSPFactory(managed));
     CHECK(manager.live.empty());
 
+    // Phase L4: the three serialized forms read back compute the same.
+    std::string bitcode = writeDSPFactoryToBitcode(factory);
+    std::string ir = writeDSPFactoryToIR(factory);
+    std::string machine = writeDSPFactoryToMachine(factory, "");
+    CHECK(!bitcode.empty() && !ir.empty() && !machine.empty());
+    llvm_dsp_factory* read[] = {
+        readDSPFactoryFromBitcode(bitcode, "", error),
+        readDSPFactoryFromIR(ir, "", error),
+        readDSPFactoryFromMachine(machine, "", error),
+    };
+    for (llvm_dsp_factory* r : read) {
+        CHECK(r);
+        CHECK(r->getName() == factory->getName());
+        llvm_dsp* rdsp = r->createDSPInstance();
+        CHECK(rdsp);
+        CHECK(render(rdsp) == plain);
+        delete rdsp;
+        CHECK(deleteDSPFactory(r));
+    }
+    CHECK(writeDSPFactoryToMachine(factory, "wasm32-unknown-unknown:generic").empty());
+
     CHECK(deleteDSPFactory(factory));
     CHECK(getAllDSPFactories().empty());
     std::printf("llvm_cpp_client: ok\n");
