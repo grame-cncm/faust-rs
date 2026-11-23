@@ -401,10 +401,22 @@ impl FnLowering<'_, '_> {
             return Ok(());
         }
         let elem_ty = self.ir.ty(elem)?;
-        let array_ty = self.ir.ty(&field.typ)?;
-        let base = self.field_ptr(&field)?;
-        let first = self.array_slot(array_ty, base, 0)?;
-        let second = self.array_slot(array_ty, base, 1)?;
+        let (first, second) = if field.external {
+            // `-mem0`: the struct holds the table's address.
+            let slot = self.field_ptr(&field)?;
+            let base = self.load(self.ir.ptr, slot);
+            (
+                self.gep(elem_ty, base, &[self.ir.const_i64(0)]),
+                self.gep(elem_ty, base, &[self.ir.const_i64(1)]),
+            )
+        } else {
+            let array_ty = self.ir.ty(&field.typ)?;
+            let base = self.field_ptr(&field)?;
+            (
+                self.array_slot(array_ty, base, 0)?,
+                self.array_slot(array_ty, base, 1)?,
+            )
+        };
         // SAFETY: both ranges lie inside the field; memmove allows overlap.
         unsafe {
             let size = LLVMABISizeOfType(LLVMGetModuleDataLayout(self.ir.module), elem_ty);
@@ -708,6 +720,14 @@ impl FnLowering<'_, '_> {
                 let FirType::Array(elem, _) = &field.typ else {
                     return Err(self.err(format!("table access to scalar field `{name}`")));
                 };
+                let elem = self.ir.canon(elem);
+                if field.external {
+                    // `-mem0`: the struct holds the table's address.
+                    let slot = self.field_ptr(&field)?;
+                    let base = self.load(self.ir.ptr, slot);
+                    let ptr = self.gep(self.ir.ty(&elem)?, base, &[index]);
+                    return Ok((ptr, elem));
+                }
                 let dsp = self.dsp()?;
                 let ptr = self.gep(
                     self.env.layout.struct_ty,
@@ -718,7 +738,7 @@ impl FnLowering<'_, '_> {
                         index,
                     ],
                 );
-                Ok((ptr, self.ir.canon(elem)))
+                Ok((ptr, elem))
             }
             AccessType::Static => {
                 let var = self
@@ -729,6 +749,13 @@ impl FnLowering<'_, '_> {
                 let FirType::Array(elem, _) = &var.typ else {
                     return Err(self.err(format!("table access to static scalar `{name}`")));
                 };
+                if var.external {
+                    // `-mem0`: the global holds the table's address.
+                    let elem = self.ir.canon(elem);
+                    let base = self.load(self.ir.ptr, var.global);
+                    let ptr = self.gep(self.ir.ty(&elem)?, base, &[index]);
+                    return Ok((ptr, elem));
+                }
                 let ptr = self.gep(
                     self.ir.ty(&var.typ)?,
                     var.global,

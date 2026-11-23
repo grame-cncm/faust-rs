@@ -117,7 +117,7 @@ fn run_interp(name: &str, source: &str) -> Result<Vec<Vec<f32>>, String> {
 fn run_llvm(name: &str, source: &str, opt_level: u32) -> Result<Vec<Vec<f32>>, String> {
     let factory =
         LlvmDspFactory::from_source(name, source, &[], opt_level).map_err(|e| e.to_string())?;
-    let mut instance = factory.create_instance();
+    let mut instance = factory.create_instance().expect("instance");
     instance.init(SAMPLE_RATE);
     let input = inputs(factory.num_inputs(), BLOCK * BLOCKS);
     let mut output = vec![vec![0.0_f32; BLOCK * BLOCKS]; factory.num_outputs()];
@@ -229,7 +229,7 @@ fn run_interp_f64(name: &str, source: &str) -> Result<Vec<Vec<f64>>, String> {
 fn run_llvm_f64(name: &str, source: &str) -> Result<Vec<Vec<f64>>, String> {
     let factory =
         LlvmDspFactory::from_source(name, source, &["-double"], 3).map_err(|e| e.to_string())?;
-    let mut instance = factory.create_instance();
+    let mut instance = factory.create_instance().expect("instance");
     instance.init(SAMPLE_RATE);
     let input = inputs_f64(factory.num_inputs(), BLOCK * BLOCKS);
     let mut output = vec![vec![0.0_f64; BLOCK * BLOCKS]; factory.num_outputs()];

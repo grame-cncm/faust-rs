@@ -222,7 +222,12 @@ See the design write-up in
      with Cranelift optimization levels 0/3. `make mem0-smoke` runs only this
      self-contained audit; `make mem0-opt` reruns its optimization matrix;
      `make mem0-sanitize` runs its C/C++ lanes under ASan and UBSan where the
-     host toolchain supports them.
+     host toolchain supports them. `make llvm-mem0` (opt-in, like `make llvm`)
+     runs the LLVM JIT the same way, through the libfaust LLVM C API with an
+     auditing `setCLLVMMemoryManager` manager, and validates its JSON with
+     `mem0-json-check llvm=...`. On 2026-11-23 it passed 130 of the 133
+     programs; `bs`, `echo_bug` and `math` fail in the shared mem0 analysis
+     (`DeclareDependency`), as they do in the Cranelift lane.
 
 ## Requirements
 

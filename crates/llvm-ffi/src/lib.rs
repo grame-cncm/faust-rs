@@ -8,7 +8,7 @@
 //! - It is an adapter crate because every LLVM C API call is `unsafe`, which
 //!   the core crates forbid.
 //!
-//! # Current status: phases L0 to L2 and L3a
+//! # Current status: phases L0 to L3b
 //! - The `llvm` cargo feature, off by default, links LLVM 21 (`build.rs`) and
 //!   compiles the C++ target-initialization shim (`native/shim.cpp`). Without
 //!   it the crate is a stub: [`is_available`] is `false` and [`self_test`]
@@ -21,8 +21,9 @@
 //!   §7.2–7.3).
 //! - `capi` is the libfaust LLVM C API under its canonical names
 //!   (`include/llvm-dsp-c.h`, `include/llvm-dsp.h`), plan §7.4.
-//! - `-mem0` is refused (`LlvmError::Unsupported`), never ignored: phase
-//!   L3b. Serialization is phase L4.
+//! - `-mem0` (`memory`): tables in storage the host's memory manager
+//!   allocates, bound through either entry point (plan §7.5).
+//!   Serialization is phase L4.
 //!
 //! # C++ provenance
 //! - Counterpart of `compiler/generator/llvm/` (`llvm_dynamic_dsp_aux.cpp`,
@@ -44,6 +45,8 @@ mod dsp;
 mod jit;
 #[cfg(feature = "llvm")]
 mod lower;
+#[cfg(feature = "llvm")]
+mod memory;
 #[cfg(feature = "llvm")]
 mod opt;
 #[cfg(feature = "llvm")]

@@ -169,6 +169,7 @@ pub(crate) fn build_factory(
             double: options.double,
             opt_level: opt_level(level),
             process_functions: process_functions.clone(),
+            mem0: options.memory_manager,
             ..LlvmCompileOptions::default()
         },
     )
@@ -228,7 +229,13 @@ pub(crate) fn build_factory(
             inputs: num_inputs,
             outputs: num_outputs,
             sr_index: None,
-            memory: None,
+            memory: factory.mem0_analysis().cloned().map(|analysis| {
+                codegen::json::JsonMemoryDescription {
+                    backend: "llvm".to_owned(),
+                    manager_abi: "faust_memory_manager_v1".to_owned(),
+                    analysis,
+                }
+            }),
         },
         |_var| None,
     )

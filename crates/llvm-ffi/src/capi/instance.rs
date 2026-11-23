@@ -54,10 +54,12 @@ pub unsafe extern "C" fn createCDSPInstance(factory: *mut CFactory) -> *mut CIns
     let Some(c_factory) = (unsafe { factory.as_ref() }) else {
         return std::ptr::null_mut();
     };
-    let instance = CInstance {
-        factory,
-        dsp: c_factory.factory.create_instance(),
+    // A `-mem0` factory without a manager, or a failing manager: no
+    // instance, as C++ `createDSPInstance` returns null.
+    let Ok(dsp) = c_factory.factory.create_instance() else {
+        return std::ptr::null_mut();
     };
+    let instance = CInstance { factory, dsp };
     cache_register_instance(factory, instance)
 }
 

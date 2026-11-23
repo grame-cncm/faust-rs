@@ -13,6 +13,7 @@ mem0_allnames := $(dspfiles:$(dspdir)/%.dsp=%)
 cpp_mem0_names := $(filter-out $(call known_fail_for,cpp),$(mem0_allnames))
 c_mem0_names := $(filter-out $(call known_fail_for,c),$(mem0_allnames))
 cranelift_mem0_names := $(filter-out $(call known_fail_for,cranelift),$(mem0_allnames))
+llvm_mem0_names := $(filter-out $(call known_fail_for,llvm),$(mem0_allnames))
 # Cross-backend JSON/cost and optimization checks require a DSP accepted by
 # every lane. Backend-only targets retain their own, potentially wider lists.
 mem0_names := $(filter-out $(call known_fail_for,cpp) $(call known_fail_for,c) \
@@ -37,10 +38,11 @@ endif
 cpp_files := $(cpp_mem0_names:%=$(MEM0_IR)/cpp-mem0/%.ir)
 c_files := $(c_mem0_names:%=$(MEM0_IR)/c-mem0/%.ir)
 cranelift_files := $(cranelift_mem0_names:%=$(MEM0_IR)/cranelift-mem0/%.ir)
+llvm_files := $(llvm_mem0_names:%=$(MEM0_IR)/llvm-mem0/%.ir)
 json_files := $(mem0_names:%=$(MEM0_ROOT)/json/%.checked)
 opt_files := $(mem0_names:%=$(MEM0_ROOT)/opt/%.checked)
 
-.PHONY: all audit cpp c cranelift json opt sanitize
+.PHONY: all audit cpp c cranelift llvm json opt sanitize
 .DELETE_ON_ERROR:
 .SECONDARY: $(reference_files)
 
@@ -49,6 +51,8 @@ audit: all opt
 cpp: $(cpp_files)
 c: $(c_files)
 cranelift: $(cranelift_files)
+# Opt-in, outside `all`: needs the `impulse-llvm` runner (see Make.llvm).
+llvm: $(llvm_files)
 json: $(json_files)
 opt: $(opt_files)
 
@@ -62,7 +66,7 @@ $(COMPARE): tools/filesCompare.cpp
 	$(CXX) -O2 -std=c++11 $< -o $@
 
 $(MEM0_ROOT)/.dir $(mem0_reference_dir)/.dir $(MEM0_IR)/cpp-mem0/.dir \
-$(MEM0_IR)/c-mem0/.dir $(MEM0_IR)/cranelift-mem0/.dir:
+$(MEM0_IR)/c-mem0/.dir $(MEM0_IR)/cranelift-mem0/.dir $(MEM0_IR)/llvm-mem0/.dir:
 	mkdir -p $(@D)
 	touch $@
 
@@ -103,6 +107,14 @@ $(MEM0_IR)/cranelift-mem0/%.ir: $(dspdir)/%.dsp $(mem0_reference_dir)/%.ir \
 		--json-output $(MEM0_ROOT)/json/cranelift/$*.json > $@
 	$(COMPARE) $@ $(mem0_reference_dir)/$*.ir -part $(call dsp_precision,$*)
 	$(MEM0_JSON_CHECK) cranelift=$(MEM0_ROOT)/json/cranelift/$*.json
+
+$(MEM0_IR)/llvm-mem0/%.ir: $(dspdir)/%.dsp $(mem0_reference_dir)/%.ir \
+ | $(MEM0_ROOT)/.dir $(MEM0_IR)/llvm-mem0/.dir
+	mkdir -p $(MEM0_ROOT)/json/llvm
+	$(RUNNER_LLVM) $< -double -mem0 $(MEM0_FAUST_INCLUDES) -n $(mem0_frames) \
+		--json-output $(MEM0_ROOT)/json/llvm/$*.json > $@
+	$(COMPARE) $@ $(mem0_reference_dir)/$*.ir -part $(call dsp_precision,$*)
+	$(MEM0_JSON_CHECK) llvm=$(MEM0_ROOT)/json/llvm/$*.json
 
 $(MEM0_ROOT)/json/%.checked: $(MEM0_IR)/cpp-mem0/%.ir $(MEM0_IR)/c-mem0/%.ir \
  $(MEM0_IR)/cranelift-mem0/%.ir | $(MEM0_ROOT)/.dir

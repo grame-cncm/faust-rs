@@ -1,11 +1,11 @@
 # An LLVM JIT backend for faust-rs: what onda does, and how faust-rs could do it (2026-11-23)
 
-Status: phases L0 to L2 and L3a implemented (2026-11-23, §7.1–7.4): the
-FIR → LLVM JIT is bit-identical to the interpreter on the self-contained
-corpus and passes the impulse tests 133/133. The libfaust LLVM C/C++ API
-uses its canonical names, and the backend is reachable from libfaust-rs and
-the `faust` crate. Open: L3b (`-mem0`, the memory manager, `faustprobe`),
-then L4 (serialization).
+Status: phases L0 to L3b implemented (2026-11-23, §7.1–7.5): the FIR →
+LLVM JIT is bit-identical to the interpreter on the self-contained corpus
+and passes the impulse tests 133/133. The libfaust LLVM C/C++ API uses its
+canonical names, with `-mem0` and both memory-manager entry points, and the
+backend is reachable from libfaust-rs and the `faust` crate. Open:
+`faustprobe --engine llvm` (§7.5), then L4 (serialization).
 
 ## 0. Summary
 
@@ -830,6 +830,78 @@ Not yet automated: the C++ client check needs an LLVM-enabled
 `libfaust-rs` in `xtask libfaust-export-check` (L3b). When `libfaust-rs` links
 a shared LLVM, a host also needs LLVM's library directory on its loader path;
 a static LLVM link avoids that.
+
+### 7.5 L3b as implemented (2026-11-23)
+
+What landed:
+
+- **The `-mem0` layout** (`lower/`). The analysis's instance-buffer zones
+  become pointer fields of the `dsp` struct, and its class static-table zones
+  become pointer-slot globals, exported so the factory can find their
+  addresses. Table accesses and `ShiftArrayVar` go through the loaded
+  pointer. The analysis is the shared `codegen::memory_layout::analyze_mem0`
+  with the `Cranelift` flavor, the native-JIT object model the LLVM struct
+  follows; the plan checks that its DSP object zone holds the LLVM struct.
+- **The runtime** (`src/memory.rs`, `dsp.rs`), the Cranelift FFI's model:
+  - binding a manager describes the runtime-allocated zones once
+    (`begin`/`info`/`end`); a manager cannot be replaced once storage
+    exists, and rebinding the same one is a no-op;
+  - the class zones are allocated with the first instance and their slots
+    filled; each instance allocates its object and buffers through the
+    manager, zeroed, and gives them back in reverse order;
+  - `class_init` fills the class tables once per sample rate;
+  - a `-mem0` factory makes no instance before a manager is bound;
+    `LlvmDspFactory::create_instance` is now fallible.
+- **Both entry points (user decision)**:
+  - `setCLLVMMemoryManager(factory, const faust_memory_manager*,
+    error_msg)`, the versioned ABI, a faust-rs extension as
+    `setCCraneliftMemoryManager` is;
+  - the C++ `setCMemoryManager(factory, MemoryManagerGlue*)`: allocate and
+    destroy only, so no description, and each allocation's alignment
+    checked;
+  - in `llvm-dsp.h`, `llvm_dsp_factory::setMemoryManager(dsp_memory_manager*)`
+    adapts the C++ manager to the versioned ABI, as the
+    `cranelift_dsp_factory` wrapper does, so its `begin`/`info`/`end` receive
+    the zones. `faust-memory-manager.h` is copied into
+    `crates/llvm-ffi/include`, and a test keeps it identical to Cranelift's.
+- **The factory JSON** carries the `memory_manager`/`memory_layout`/
+  `compute_cost` blocks under `-mem0` (`backend: "llvm"`).
+- **`impulse-llvm`** now drives the C API, as `impulse-cranelift` does. With
+  `-mem0` it binds an auditing manager and writes `--json-output`. The
+  harness gains `make llvm-mem0`.
+- **`xtask libfaust-export-check`** gains an LLVM C++ client step
+  (`crates/llvm-ffi/tests/header-smoke/llvm_cpp_client.cpp`), run when
+  `LLVM_SYS_211_PREFIX` is set. It builds an LLVM-enabled `libfaust-rs` in its
+  own target directory, so the export baseline stays the default one.
+
+Validation:
+
+- `tests/mem0.rs`:
+  - no instance before a manager;
+  - the output equals the non-`-mem0` factory's, bit for bit;
+  - aligned storage, all of it given back, rebinding refused after
+    allocation;
+  - both C entry points and the JSON.
+- `capi.rs` and `contract.rs` updated: `-mem0` is accepted, and the refusal
+  test now uses an `IteratorForLoop`.
+- Impulse tests through the C API: `make llvm` 133/133, and `make llvm-mem0`
+  130/133 with the JSON checked.
+- The LLVM C++ client ran correctly against an LLVM-enabled `libfaust-rs`:
+  the cache, `MapUI`, the global `declare`s, and `-mem0` through
+  `setMemoryManager` with every allocation given back.
+
+Pre-existing problems on `main-dev`, both proposed as their own sessions:
+
+- **The shared mem0 analysis rejects `DeclareDependency`** (the header of an
+  `ffunction`), which fails `bs`, `echo_bug` and `math` in the LLVM and the
+  Cranelift mem0 lanes.
+- **`libfaust-export-check` fails in its libfaust C++ client** ("a long
+  compile error was cut: 293 bytes"), so the check stops before reaching the
+  LLVM step. The step was run by hand.
+
+Not done: `faustprobe --engine llvm`. The probe's engine is built on the
+Cranelift C API (23 calls, polyphony, compile diagnostics), so an LLVM engine
+needs that layer abstracted first. Its use is the timing comparisons of L5.
 
 ## 8. Risks
 

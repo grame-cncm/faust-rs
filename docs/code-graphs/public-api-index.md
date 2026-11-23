@@ -927,17 +927,17 @@ This is a lightweight source scan for public items. Use `cargo doc --workspace -
 | `fn` | `Compiler::get_faustwasm_info` | `crates/compiler/src/service.rs:24` |
 | `fn` | `Compiler::expand_dsp` | `crates/compiler/src/service.rs:58` |
 | `fn` | `Compiler::generate_aux_files` | `crates/compiler/src/service.rs:105` |
-| `fn` | `render_cranelift_module_report` | `crates/compiler/src/signal_lowering.rs:388` |
+| `fn` | `render_cranelift_module_report` | `crates/compiler/src/signal_lowering.rs:411` |
 
 ## `cranelift-ffi`
 
 | Kind | Name | Location |
 |---|---|---|
 | `fn` | `cache_status` | `crates/cranelift-ffi/src/cache.rs:76` |
-| `fn` | `factory_status` | `crates/cranelift-ffi/src/factory.rs:818` |
-| `fn` | `set_complete_error_color` | `crates/cranelift-ffi/src/factory.rs:1559` |
-| `fn` | `last_error_diagnostics_json` | `crates/cranelift-ffi/src/factory.rs:1578` |
-| `fn` | `instance_status` | `crates/cranelift-ffi/src/instance.rs:561` |
+| `fn` | `factory_status` | `crates/cranelift-ffi/src/factory.rs:829` |
+| `fn` | `set_complete_error_color` | `crates/cranelift-ffi/src/factory.rs:1526` |
+| `fn` | `last_error_diagnostics_json` | `crates/cranelift-ffi/src/factory.rs:1545` |
+| `fn` | `instance_status` | `crates/cranelift-ffi/src/instance.rs:573` |
 | `mod` | `cache` | `crates/cranelift-ffi/src/lib.rs:31` |
 | `mod` | `factory` | `crates/cranelift-ffi/src/lib.rs:33` |
 | `mod` | `instance` | `crates/cranelift-ffi/src/lib.rs:34` |
@@ -1205,7 +1205,7 @@ This is a lightweight source scan for public items. Use `cargo doc --workspace -
 | `use` | `ffi_common::UIGlue` | `crates/cranelift-ffi/src/types.rs:37` |
 | `use` | `ffi_common::MetaGlue` | `crates/cranelift-ffi/src/types.rs:40` |
 | `struct` | `CraneliftDspFactory` | `crates/cranelift-ffi/src/types.rs:47` |
-| `struct` | `CraneliftDspInstance` | `crates/cranelift-ffi/src/types.rs:90` |
+| `struct` | `CraneliftDspInstance` | `crates/cranelift-ffi/src/types.rs:94` |
 
 ## `diagnostics`
 
@@ -1597,10 +1597,10 @@ This is a lightweight source scan for public items. Use `cargo doc --workspace -
 | `trait` | `Sample` | `crates/faust/src/lib.rs:140` |
 | `enum` | `Precision` | `crates/faust/src/lib.rs:148` |
 | `struct` | `CompileOptions` | `crates/faust/src/lib.rs:158` |
-| `fn` | `CompileOptions::for_backend` | `crates/faust/src/lib.rs:179` |
-| `enum` | `ErrorKind` | `crates/faust/src/lib.rs:204` |
-| `struct` | `Error` | `crates/faust/src/lib.rs:220` |
-| `fn` | `version` | `crates/faust/src/lib.rs:246` |
+| `fn` | `CompileOptions::for_backend` | `crates/faust/src/lib.rs:180` |
+| `enum` | `ErrorKind` | `crates/faust/src/lib.rs:205` |
+| `struct` | `Error` | `crates/faust/src/lib.rs:221` |
+| `fn` | `version` | `crates/faust/src/lib.rs:247` |
 | `enum` | `ParamKind` | `crates/faust/src/params.rs:14` |
 | `fn` | `ParamKind::is_writable` | `crates/faust/src/params.rs:33` |
 | `struct` | `Param` | `crates/faust/src/params.rs:50` |
@@ -2133,43 +2133,48 @@ _No direct public items found by the source scan._
 
 | Kind | Name | Location |
 |---|---|---|
+| `struct` | `MemoryManagerGlue` | `crates/llvm-ffi/src/capi/factory.rs:539` |
 | `mod` | `factory` | `crates/llvm-ffi/src/capi/mod.rs:21` |
 | `mod` | `instance` | `crates/llvm-ffi/src/capi/mod.rs:22` |
 | `struct` | `CFactory` | `crates/llvm-ffi/src/capi/mod.rs:36` |
 | `struct` | `CInstance` | `crates/llvm-ffi/src/capi/mod.rs:50` |
-| `struct` | `LlvmCompileOptions` | `crates/llvm-ffi/src/dsp.rs:44` |
-| `struct` | `LlvmDspFactory` | `crates/llvm-ffi/src/dsp.rs:106` |
-| `fn` | `LlvmDspFactory::from_source` | `crates/llvm-ffi/src/dsp.rs:129` |
-| `fn` | `LlvmDspFactory::from_file` | `crates/llvm-ffi/src/dsp.rs:154` |
-| `fn` | `LlvmDspFactory::from_fir` | `crates/llvm-ffi/src/dsp.rs:180` |
-| `fn` | `LlvmDspFactory::num_inputs` | `crates/llvm-ffi/src/dsp.rs:208` |
-| `fn` | `LlvmDspFactory::num_outputs` | `crates/llvm-ffi/src/dsp.rs:214` |
-| `fn` | `LlvmDspFactory::is_double` | `crates/llvm-ffi/src/dsp.rs:220` |
-| `fn` | `LlvmDspFactory::ir` | `crates/llvm-ffi/src/dsp.rs:227` |
-| `fn` | `LlvmDspFactory::controls` | `crates/llvm-ffi/src/dsp.rs:238` |
-| `fn` | `LlvmDspFactory::field_offset` | `crates/llvm-ffi/src/dsp.rs:245` |
-| `fn` | `LlvmDspFactory::state_size` | `crates/llvm-ffi/src/dsp.rs:251` |
-| `fn` | `LlvmDspFactory::create_instance` | `crates/llvm-ffi/src/dsp.rs:257` |
-| `struct` | `LlvmDspInstance` | `crates/llvm-ffi/src/dsp.rs:420` |
-| `fn` | `LlvmDspInstance::init` | `crates/llvm-ffi/src/dsp.rs:448` |
-| `fn` | `LlvmDspInstance::class_init` | `crates/llvm-ffi/src/dsp.rs:454` |
-| `fn` | `LlvmDspInstance::instance_init` | `crates/llvm-ffi/src/dsp.rs:462` |
-| `fn` | `LlvmDspInstance::instance_constants` | `crates/llvm-ffi/src/dsp.rs:469` |
-| `fn` | `LlvmDspInstance::instance_reset_user_interface` | `crates/llvm-ffi/src/dsp.rs:477` |
-| `fn` | `LlvmDspInstance::instance_clear` | `crates/llvm-ffi/src/dsp.rs:485` |
-| `fn` | `LlvmDspInstance::num_inputs` | `crates/llvm-ffi/src/dsp.rs:494` |
-| `fn` | `LlvmDspInstance::num_outputs` | `crates/llvm-ffi/src/dsp.rs:500` |
-| `fn` | `LlvmDspInstance::compute` | `crates/llvm-ffi/src/dsp.rs:509` |
-| `fn` | `LlvmDspInstance::compute_f64` | `crates/llvm-ffi/src/dsp.rs:534` |
-| `fn` | `LlvmDspInstance::field` | `crates/llvm-ffi/src/dsp.rs:590` |
-| `fn` | `LlvmDspInstance::set_field` | `crates/llvm-ffi/src/dsp.rs:609` |
-| `mod` | `capi` | `crates/llvm-ffi/src/lib.rs:38` |
-| `use` | `dsp` | `crates/llvm-ffi/src/lib.rs:53` |
-| `use` | `ui` | `crates/llvm-ffi/src/lib.rs:55` |
-| `enum` | `LlvmError` | `crates/llvm-ffi/src/lib.rs:59` |
-| `fn` | `is_available` | `crates/llvm-ffi/src/lib.rs:112` |
-| `fn` | `llvm_version` | `crates/llvm-ffi/src/lib.rs:119` |
-| `fn` | `self_test` | `crates/llvm-ffi/src/lib.rs:141` |
+| `struct` | `LlvmCompileOptions` | `crates/llvm-ffi/src/dsp.rs:46` |
+| `struct` | `LlvmDspFactory` | `crates/llvm-ffi/src/dsp.rs:126` |
+| `fn` | `LlvmDspFactory::from_source` | `crates/llvm-ffi/src/dsp.rs:149` |
+| `fn` | `LlvmDspFactory::from_file` | `crates/llvm-ffi/src/dsp.rs:175` |
+| `fn` | `LlvmDspFactory::from_fir` | `crates/llvm-ffi/src/dsp.rs:202` |
+| `fn` | `LlvmDspFactory::num_inputs` | `crates/llvm-ffi/src/dsp.rs:230` |
+| `fn` | `LlvmDspFactory::num_outputs` | `crates/llvm-ffi/src/dsp.rs:236` |
+| `fn` | `LlvmDspFactory::is_double` | `crates/llvm-ffi/src/dsp.rs:242` |
+| `fn` | `LlvmDspFactory::ir` | `crates/llvm-ffi/src/dsp.rs:249` |
+| `fn` | `LlvmDspFactory::controls` | `crates/llvm-ffi/src/dsp.rs:260` |
+| `fn` | `LlvmDspFactory::field_offset` | `crates/llvm-ffi/src/dsp.rs:267` |
+| `fn` | `LlvmDspFactory::state_size` | `crates/llvm-ffi/src/dsp.rs:273` |
+| `fn` | `LlvmDspFactory::create_instance` | `crates/llvm-ffi/src/dsp.rs:285` |
+| `fn` | `LlvmDspFactory::is_mem0` | `crates/llvm-ffi/src/dsp.rs:321` |
+| `fn` | `LlvmDspFactory::set_memory_manager` | `crates/llvm-ffi/src/dsp.rs:332` |
+| `struct` | `LlvmDspInstance` | `crates/llvm-ffi/src/dsp.rs:605` |
+| `fn` | `LlvmDspInstance::init` | `crates/llvm-ffi/src/dsp.rs:656` |
+| `fn` | `LlvmDspInstance::class_init` | `crates/llvm-ffi/src/dsp.rs:665` |
+| `fn` | `LlvmDspInstance::instance_init` | `crates/llvm-ffi/src/dsp.rs:688` |
+| `fn` | `LlvmDspInstance::instance_constants` | `crates/llvm-ffi/src/dsp.rs:695` |
+| `fn` | `LlvmDspInstance::instance_reset_user_interface` | `crates/llvm-ffi/src/dsp.rs:703` |
+| `fn` | `LlvmDspInstance::instance_clear` | `crates/llvm-ffi/src/dsp.rs:711` |
+| `fn` | `LlvmDspInstance::num_inputs` | `crates/llvm-ffi/src/dsp.rs:720` |
+| `fn` | `LlvmDspInstance::num_outputs` | `crates/llvm-ffi/src/dsp.rs:726` |
+| `fn` | `LlvmDspInstance::compute` | `crates/llvm-ffi/src/dsp.rs:735` |
+| `fn` | `LlvmDspInstance::compute_f64` | `crates/llvm-ffi/src/dsp.rs:760` |
+| `fn` | `LlvmDspInstance::field` | `crates/llvm-ffi/src/dsp.rs:816` |
+| `fn` | `LlvmDspInstance::set_field` | `crates/llvm-ffi/src/dsp.rs:835` |
+| `mod` | `capi` | `crates/llvm-ffi/src/lib.rs:40` |
+| `use` | `dsp` | `crates/llvm-ffi/src/lib.rs:57` |
+| `use` | `ui` | `crates/llvm-ffi/src/lib.rs:59` |
+| `enum` | `LlvmError` | `crates/llvm-ffi/src/lib.rs:63` |
+| `fn` | `is_available` | `crates/llvm-ffi/src/lib.rs:116` |
+| `fn` | `llvm_version` | `crates/llvm-ffi/src/lib.rs:123` |
+| `fn` | `self_test` | `crates/llvm-ffi/src/lib.rs:145` |
+| `type` | `LegacyAllocateFn` | `crates/llvm-ffi/src/memory.rs:31` |
+| `type` | `LegacyDestroyFn` | `crates/llvm-ffi/src/memory.rs:33` |
 | `enum` | `ControlKind` | `crates/llvm-ffi/src/ui.rs:13` |
 | `struct` | `Control` | `crates/llvm-ffi/src/ui.rs:45` |
 

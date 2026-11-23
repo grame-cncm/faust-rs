@@ -120,7 +120,7 @@ fn lifecycle_order_matches_the_cpp_backend_contract() {
     let factory =
         LlvmDspFactory::from_fir(&store, module, &LlvmCompileOptions::default()).expect("compiles");
 
-    let mut instance = factory.create_instance();
+    let mut instance = factory.create_instance().expect("instance");
     instance.init(48_000);
     assert_eq!(
         instance.field("iState"),
@@ -128,7 +128,7 @@ fn lifecycle_order_matches_the_cpp_backend_contract() {
         "init must run classInit, then instanceConstants, resetUI, clear"
     );
 
-    let mut instance = factory.create_instance();
+    let mut instance = factory.create_instance().expect("instance");
     instance.instance_init(48_000);
     assert_eq!(
         instance.field("iState"),
@@ -136,7 +136,7 @@ fn lifecycle_order_matches_the_cpp_backend_contract() {
         "instanceInit must not run classInit"
     );
 
-    let mut instance = factory.create_instance();
+    let mut instance = factory.create_instance().expect("instance");
     instance.instance_clear();
     assert_eq!(
         instance.field("iState"),
@@ -260,7 +260,7 @@ fn the_ir_carries_no_fast_math_and_calls_host_math_privately() {
 #[test]
 fn controls_are_struct_fields_the_host_can_set() {
     let factory = compile_with_ir(ONE_POLE);
-    let mut instance = factory.create_instance();
+    let mut instance = factory.create_instance().expect("instance");
     instance.init(44_100);
     assert_eq!(instance.field("fHslider0"), Some(0.5), "resetUI default");
     assert!(instance.set_field("fHslider0", 0.0));
@@ -272,13 +272,62 @@ fn controls_are_struct_fields_the_host_can_set() {
     assert!(output.iter().all(|&x| x == 0.0), "gain 0 must silence");
 }
 
+/// A module whose `compute` holds an `IteratorForLoop`, which the backend
+/// does not lower.
+fn iterator_fixture() -> (FirStore, FirId) {
+    let mut store = FirStore::new();
+    let mut b = FirBuilder::new(&mut store);
+    let buffers = FirType::Ptr(Box::new(FirType::Ptr(Box::new(FirType::FaustFloat))));
+    let dsp = NamedType {
+        name: "dsp".to_owned(),
+        typ: FirType::Ptr(Box::new(FirType::Obj)),
+    };
+    let args = [
+        dsp.clone(),
+        NamedType {
+            name: "count".to_owned(),
+            typ: FirType::Int32,
+        },
+        NamedType {
+            name: "inputs".to_owned(),
+            typ: buffers.clone(),
+        },
+        NamedType {
+            name: "outputs".to_owned(),
+            typ: buffers.clone(),
+        },
+    ];
+    let typ = FirType::Fun {
+        args: vec![dsp.typ, FirType::Int32, buffers.clone(), buffers],
+        ret: Box::new(FirType::Void),
+    };
+    let empty = b.block(&[]);
+    let iterate = b.iterator_for_loop(&["it"], false, empty);
+    let body = b.block(&[iterate]);
+    let compute = b.declare_fun("compute", typ, &args, Some(body), false);
+    let functions = b.block(&[compute]);
+    let dsp_struct = b.block(&[]);
+    let globals = b.block(&[]);
+    let statics = b.block(&[]);
+    let module = b.module(
+        0,
+        0,
+        "iterate",
+        dsp_struct,
+        globals,
+        functions,
+        statics,
+        &[],
+    );
+    (store, module)
+}
+
 #[test]
-fn an_unsupported_option_is_refused_not_ignored() {
-    let result = on_big_stack(|| {
-        LlvmDspFactory::from_source("mem0.dsp", "process = _;", &["-mem0"], 3).map(|_| ())
-    });
+fn an_unsupported_construct_is_refused_not_stubbed() {
+    let (store, module) = iterator_fixture();
+    let result = LlvmDspFactory::from_fir(&store, module, &LlvmCompileOptions::default());
     assert!(
-        matches!(&result, Err(LlvmError::Unsupported(message)) if message.contains("-mem0")),
+        matches!(&result, Err(LlvmError::Unsupported(message)) if message.contains("IteratorForLoop")),
         "{result:?}"
     );
 }
@@ -299,7 +348,7 @@ fn a_foreign_variable_reads_its_host_binding() {
         std::ptr::addr_of_mut!(HOST_GAIN) as usize,
     );
     let factory = LlvmDspFactory::from_fir(&fir.store, fir.module, &options).expect("compiles");
-    let mut instance = factory.create_instance();
+    let mut instance = factory.create_instance().expect("instance");
     instance.init(44_100);
     let input = vec![2.0_f32; 8];
     let mut output = vec![0.0_f32; 8];
@@ -340,7 +389,7 @@ fn a_soundfile_reads_the_host_soundfile() {
         .expect("a soundfile widget")
         .field
         .clone();
-    let mut instance = factory.create_instance();
+    let mut instance = factory.create_instance().expect("instance");
     instance.init(44_100);
     let mut sound = TestSoundfile::impulse_test_memory_reader(1);
     // SAFETY: `sound` outlives every compute of `instance`.
@@ -362,7 +411,7 @@ fn a_soundfile_reads_the_host_soundfile() {
 #[test]
 fn instances_reject_buffers_that_do_not_fit_the_program() {
     let factory = compile_with_ir(ONE_POLE);
-    let mut instance = factory.create_instance();
+    let mut instance = factory.create_instance().expect("instance");
     instance.init(44_100);
     let short = vec![0.0_f32; 4];
     let mut output = vec![0.0_f32; 16];
@@ -384,7 +433,7 @@ fn instances_reject_buffers_that_do_not_fit_the_program() {
 fn instances_run_on_other_threads() {
     let factory = compile_with_ir(ONE_POLE);
     let reference = {
-        let mut instance = factory.create_instance();
+        let mut instance = factory.create_instance().expect("instance");
         instance.init(44_100);
         let input: Vec<f32> = (0..64).map(|i| i as f32 / 64.0).collect();
         let mut output = vec![0.0_f32; 64];
@@ -397,7 +446,7 @@ fn instances_run_on_other_threads() {
         .map(|_| {
             let factory = factory.clone();
             std::thread::spawn(move || {
-                let mut instance = factory.create_instance();
+                let mut instance = factory.create_instance().expect("instance");
                 instance.init(44_100);
                 let input: Vec<f32> = (0..64).map(|i| i as f32 / 64.0).collect();
                 let mut output = vec![0.0_f32; 64];

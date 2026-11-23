@@ -286,9 +286,7 @@ pub unsafe extern "C" fn createCDSPFactoryFromBoxes(
 
 /// The compile options of `argv`, checked.
 fn options_of(argv: &[String]) -> Result<compiler::CompileOptionArgs, String> {
-    let options = compiler::CompileOptionArgs::from_argv(argv)?;
-    crate::dsp::refuse_unsupported_options(&options).map_err(frontend)?;
-    Ok(options)
+    compiler::CompileOptionArgs::from_argv(argv)
 }
 
 /// Releases one reference; returns whether the factory was deleted, with its
@@ -465,7 +463,11 @@ pub unsafe extern "C" fn classCInit(factory: *mut CFactory, sample_rate: c_int) 
         with_factory(factory, (), |f| {
             // The tables are module globals shared by every instance; a
             // scratch instance supplies the `dsp*` argument `staticInit` takes.
-            f.factory.create_instance().class_init(sample_rate);
+            // Under `-mem0` without a manager there is no class storage yet:
+            // nothing to fill, as for an instance that cannot be created.
+            if let Ok(mut scratch) = f.factory.create_instance() {
+                scratch.class_init(sample_rate);
+            }
         });
     }
 }
@@ -530,4 +532,82 @@ pub unsafe extern "C" fn freeCMemory(ptr: *mut c_void) {
 pub unsafe fn compiled_is_double(factory: *mut CFactory) -> Option<bool> {
     // SAFETY: the caller's contract.
     unsafe { factory.as_ref() }.map(|factory| factory.factory.is_double())
+}
+
+/// The C++ `MemoryManagerGlue` (`faust/gui/CInterface.h`).
+#[repr(C)]
+pub struct MemoryManagerGlue {
+    /// The host's `dsp_memory_manager`.
+    pub manager_interface: *mut c_void,
+    /// `allocate(manager, size)`.
+    pub allocate: Option<crate::memory::LegacyAllocateFn>,
+    /// `destroy(manager, ptr)`.
+    pub destroy: Option<crate::memory::LegacyDestroyFn>,
+}
+
+/// Binds the versioned `faust_memory_manager` ABI to a `-mem0` factory (a
+/// faust-rs extension, as `setCCraneliftMemoryManager`): the zones are
+/// described to it at once. The table is copied; its context and callbacks
+/// must outlive the factory and its instances.
+///
+/// # Safety
+///
+/// `factory` must be null or a live factory of this API; `manager` null or a
+/// valid table; `error_msg` null or 4096 writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn setCLLVMMemoryManager(
+    factory: *mut CFactory,
+    manager: *const ffi_common::FaustMemoryManager,
+    error_msg: *mut c_char,
+) -> bool {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let result = match (factory.as_ref(), manager.as_ref()) {
+            (None, _) => Err("null factory".to_owned()),
+            (_, None) => Err("null faust_memory_manager table".to_owned()),
+            (Some(factory), Some(manager)) => factory
+                .factory
+                .set_memory_manager(manager)
+                .map_err(|err| err.to_string()),
+        };
+        match result {
+            Ok(()) => true,
+            Err(message) => {
+                write_error(error_msg, &message);
+                false
+            }
+        }
+    }
+}
+
+/// Binds the C++ `MemoryManagerGlue` to a `-mem0` factory, as C++
+/// `setCMemoryManager` does. The glue has only `allocate(size)` and
+/// `destroy(ptr)`: the zones are not described to it, and each allocation's
+/// alignment is checked. A factory without `-mem0`, a null glue, or a
+/// replacement after allocation is ignored (the C++ function returns
+/// nothing).
+///
+/// # Safety
+///
+/// `factory` must be null or a live factory of this API; `manager` null or a
+/// valid glue whose callbacks outlive the factory and its instances.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn setCMemoryManager(
+    factory: *mut CFactory,
+    manager: *mut MemoryManagerGlue,
+) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let (Some(factory), Some(glue)) = (factory.as_ref(), manager.as_ref()) else {
+            return;
+        };
+        let (Some(allocate), Some(destroy)) = (glue.allocate, glue.destroy) else {
+            return;
+        };
+        let _ = factory.factory.bind(crate::memory::Binding::Legacy {
+            context: glue.manager_interface,
+            allocate,
+            destroy,
+        });
+    }
 }

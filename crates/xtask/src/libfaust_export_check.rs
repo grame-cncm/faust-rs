@@ -83,6 +83,7 @@ pub(crate) fn libfaust_export_check(
     run_free_c_memory_c_client(&workspace, &dynamic_library)?;
     run_box_overloads_cpp_client(&workspace, &dynamic_library)?;
     run_wrapper_cpp_clients(&workspace, &dynamic_library)?;
+    run_llvm_cpp_client(&workspace)?;
 
     println!(
         "libfaust-rs export check: {} exports, {} header declarations, baseline {}{}",
@@ -988,6 +989,89 @@ fn faust_architecture_dir(workspace: &Path) -> Option<PathBuf> {
     candidates.into_iter().find(|dir| {
         dir.join("faust/gui/CGlue.h").is_file() && dir.join("faust/dsp/dsp.h").is_file()
     })
+}
+
+/// Builds an LLVM-enabled libfaust-rs in its own target directory (so the
+/// export baseline above stays that of the default distribution), then
+/// builds and runs `crates/llvm-ffi/tests/header-smoke/llvm_cpp_client.cpp`,
+/// a C++ libfaust-LLVM host of `llvm-dsp.h`, against it.
+///
+/// Skipped, and said so, without `LLVM_SYS_211_PREFIX` (the `llvm` feature
+/// needs LLVM 21), without the Faust architecture headers, or on Windows.
+fn run_llvm_cpp_client(workspace: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(llvm_prefix) = std::env::var_os("LLVM_SYS_211_PREFIX") else {
+        println!("LLVM C++ client: skipped, LLVM_SYS_211_PREFIX is not set");
+        return Ok(());
+    };
+    if cfg!(target_os = "windows") {
+        println!("LLVM C++ client: skipped on Windows");
+        return Ok(());
+    }
+    let Some(architecture) = faust_architecture_dir(workspace) else {
+        println!("LLVM C++ client: skipped, no Faust architecture headers (set FAUST_ARCH_DIR)");
+        return Ok(());
+    };
+    let target_dir = workspace.join("target/libfaust-export-check-llvm");
+    let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned()))
+        .args([
+            "build",
+            "-p",
+            "faust-ffi",
+            "--features",
+            "llvm",
+            "--target-dir",
+        ])
+        .arg(&target_dir)
+        .status()?;
+    if !status.success() {
+        return Err("cargo build -p faust-ffi --features llvm failed".into());
+    }
+    let library_dir = target_dir.join("debug");
+    let llvm_lib = PathBuf::from(llvm_prefix).join("lib");
+    let binary = target_dir.join("llvm-cpp-client");
+    let compiler = std::env::var("CXX").unwrap_or_else(|_| "c++".to_owned());
+    let output = Command::new(&compiler)
+        .arg("-std=c++17")
+        .arg("-I")
+        .arg(workspace.join("crates/llvm-ffi/include"))
+        .arg("-I")
+        .arg(workspace.join("crates/signal-ffi/include"))
+        .arg("-I")
+        .arg(&architecture)
+        .arg(workspace.join("crates/llvm-ffi/tests/header-smoke/llvm_cpp_client.cpp"))
+        .arg("-o")
+        .arg(&binary)
+        .arg("-L")
+        .arg(&library_dir)
+        .arg("-lfaust_rs")
+        .arg("-Wl,-rpath")
+        .arg(&library_dir)
+        // A shared LLVM link: the host also needs LLVM on its loader path.
+        .arg("-Wl,-rpath")
+        .arg(&llvm_lib)
+        .output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "building the LLVM C++ client failed:\n{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+    let run = Command::new(&binary).output()?;
+    if !run.status.success() {
+        return Err(format!(
+            "the LLVM C++ client failed at run time:\n{}{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        )
+        .into());
+    }
+    println!(
+        "LLVM C++ client: llvm-dsp.h host verified against an LLVM-enabled libfaust-rs (Faust headers: {})",
+        architecture.display()
+    );
+    Ok(())
 }
 
 /// Builds and runs a C++ host of each wrapper header against the dynamic

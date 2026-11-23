@@ -20,10 +20,11 @@
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use codegen::backends::cranelift::ExternFunction;
 use compiler::{CompileOptionArgs, Compiler, SignalFirLane};
+use ffi_common::FaustMemoryManager;
 use fir::{FirId, FirStore, FirType};
 use llvm_sys::core::{LLVMCreateBuilderInContext, LLVMDisposeBuilder};
 
@@ -31,6 +32,7 @@ use crate::LlvmError;
 use crate::jit::{HostJit, Module};
 use crate::lower::ir::Ir;
 use crate::lower::{Field, LowerOptions, lower_module};
+use crate::memory::{Allocation, Binding, Mem0Plan, MemoryState, external_names};
 use crate::sys::Owned;
 use crate::ui::{Control, controls};
 use codegen::backends::runtime_descriptor::{RuntimeDescriptor, build_runtime_descriptor};
@@ -58,6 +60,10 @@ pub struct LlvmCompileOptions {
     /// types of their `ffunction` declaration: C++ `registerForeignFunction`,
     /// which registers a name only.
     pub process_functions: Vec<String>,
+    /// `-mem0`: the tables live in storage the host's memory manager
+    /// allocates ([`LlvmDspFactory::set_memory_manager`]); instances cannot
+    /// be created before one is bound.
+    pub mem0: bool,
 }
 
 impl Default for LlvmCompileOptions {
@@ -69,12 +75,18 @@ impl Default for LlvmCompileOptions {
             extern_functions: HashMap::new(),
             extern_variables: HashMap::new(),
             process_functions: Vec::new(),
+            mem0: false,
         }
     }
 }
 
 /// The compiled code and what the host needs to drive it.
 struct Compiled {
+    /// `-mem0` binding and class storage. Declared before the engine: its
+    /// drop clears the JIT's pointer slots, which must still exist.
+    memory: Mutex<MemoryState>,
+    /// `-mem0` allocation plan.
+    mem0: Option<Mem0Plan>,
     /// Owns the code; every entry point below points into it.
     _jit: HostJit,
     compute: ComputeFn,
@@ -90,6 +102,14 @@ struct Compiled {
     num_outputs: usize,
     double: bool,
     ir: Option<String>,
+}
+
+impl Compiled {
+    fn memory_state(&self) -> Result<MutexGuard<'_, MemoryState>, LlvmError> {
+        self.memory
+            .lock()
+            .map_err(|_| LlvmError::Usage("the factory's memory state is poisoned".to_owned()))
+    }
 }
 
 // SAFETY: every LLJIT mutation happens before `Compiled` is built; afterwards
@@ -140,6 +160,7 @@ impl LlvmDspFactory {
             &LlvmCompileOptions {
                 double: options.double,
                 opt_level,
+                mem0: options.memory_manager,
                 ..LlvmCompileOptions::default()
             },
         )
@@ -164,6 +185,7 @@ impl LlvmDspFactory {
             &LlvmCompileOptions {
                 double: options.double,
                 opt_level,
+                mem0: options.memory_manager,
                 ..LlvmCompileOptions::default()
             },
         )
@@ -253,17 +275,88 @@ impl LlvmDspFactory {
     }
 
     /// A new instance, its state zeroed and not initialized.
-    #[must_use]
-    pub fn create_instance(&self) -> LlvmDspInstance {
-        // SAFETY: the layout has a non-zero size (at least 1 byte).
-        let state = unsafe { alloc_zeroed(self.compiled.layout) };
-        if state.is_null() {
-            std::alloc::handle_alloc_error(self.compiled.layout);
+    ///
+    /// Under `-mem0` its object and tables come from the bound memory
+    /// manager, and the class tables are allocated with the first instance.
+    ///
+    /// # Errors
+    /// [`LlvmError::Usage`] for a `-mem0` factory with no memory manager, or
+    /// when the manager fails or returns misaligned storage.
+    pub fn create_instance(&self) -> Result<LlvmDspInstance, LlvmError> {
+        let Some(plan) = self.compiled.mem0.as_ref() else {
+            // SAFETY: the layout has a non-zero size (at least 1 byte).
+            let state = unsafe { alloc_zeroed(self.compiled.layout) };
+            if state.is_null() {
+                std::alloc::handle_alloc_error(self.compiled.layout);
+            }
+            return Ok(LlvmDspInstance {
+                compiled: Arc::clone(&self.compiled),
+                state,
+                storage: Storage::Rust,
+            });
+        };
+        let mut memory = self.compiled.memory_state()?;
+        let binding = memory.binding.ok_or_else(|| {
+            LlvmError::Usage(
+                "a -mem0 factory needs a memory manager before its first instance".to_owned(),
+            )
+        })?;
+        if memory.class.is_none() {
+            memory.class = Some(plan.allocate_class(binding)?);
         }
-        LlvmDspInstance {
+        let (object, buffers) = plan.allocate_instance(binding)?;
+        memory.live_instances += 1;
+        Ok(LlvmDspInstance {
             compiled: Arc::clone(&self.compiled),
-            state,
+            state: object.as_ptr(),
+            storage: Storage::Managed {
+                object: Some(object),
+                buffers,
+            },
+        })
+    }
+
+    /// Whether the factory was compiled with `-mem0`.
+    #[must_use]
+    pub fn is_mem0(&self) -> bool {
+        self.compiled.mem0.is_some()
+    }
+
+    /// Binds the host's memory manager to a `-mem0` factory, describing its
+    /// zones to it (`begin`, `info`, `end`). The table is copied; its context
+    /// and callbacks must outlive the factory and its instances.
+    ///
+    /// # Errors
+    /// [`LlvmError::Usage`] for a factory without `-mem0`, an incompatible
+    /// table, or a different manager once storage was allocated.
+    pub fn set_memory_manager(&self, manager: &FaustMemoryManager) -> Result<(), LlvmError> {
+        self.bind(Binding::from_v1(manager)?)
+    }
+
+    /// Binds a manager (the versioned ABI or the C++ `MemoryManagerGlue`).
+    pub(crate) fn bind(&self, binding: Binding) -> Result<(), LlvmError> {
+        let plan = self.compiled.mem0.as_ref().ok_or_else(|| {
+            LlvmError::Usage("the factory was not compiled with -mem0".to_owned())
+        })?;
+        let mut memory = self.compiled.memory_state()?;
+        if let Some(current) = memory.binding {
+            if current.same_identity(binding) {
+                return Ok(());
+            }
+            if memory.class.is_some() || memory.live_instances != 0 {
+                return Err(LlvmError::Usage(
+                    "cannot replace a memory manager once storage was allocated with it".to_owned(),
+                ));
+            }
         }
+        binding.describe(&plan.analysis)?;
+        memory.binding = Some(binding);
+        Ok(())
+    }
+
+    /// The `-mem0` analysis (zones and compute cost), for the factory JSON.
+    pub(crate) fn mem0_analysis(&self) -> Option<&codegen::memory_layout::Mem0Analysis> {
+        self.compiled.mem0.as_ref().map(|plan| &plan.analysis)
     }
 }
 
@@ -275,7 +368,6 @@ pub(crate) fn source_to_fir(
     argv: &[String],
 ) -> Result<(compiler::FirCompileOutput, CompileOptionArgs), LlvmError> {
     let options = CompileOptionArgs::from_argv(argv).map_err(LlvmError::Frontend)?;
-    refuse_unsupported_options(&options)?;
     let search_paths = ffi_common::args::parse_ffi_compile_args(argv)
         .map_err(LlvmError::Frontend)?
         .search_paths;
@@ -297,7 +389,6 @@ pub(crate) fn file_to_fir(
     argv: &[String],
 ) -> Result<(compiler::FirCompileOutput, CompileOptionArgs), LlvmError> {
     let options = CompileOptionArgs::from_argv(argv).map_err(LlvmError::Frontend)?;
-    refuse_unsupported_options(&options)?;
     let extra = ffi_common::args::parse_ffi_compile_args(argv)
         .map_err(LlvmError::Frontend)?
         .search_paths;
@@ -309,23 +400,34 @@ pub(crate) fn file_to_fir(
     Ok((fir, options))
 }
 
-/// Refuses the compile options the backend does not implement, rather than
-/// compiling something else than what was asked.
-pub(crate) fn refuse_unsupported_options(options: &CompileOptionArgs) -> Result<(), LlvmError> {
-    if options.memory_manager {
-        return Err(LlvmError::Unsupported(
-            "-mem0: the custom memory manager is not implemented by the LLVM backend yet"
-                .to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 fn compile(
     store: &FirStore,
     module: FirId,
     options: &LlvmCompileOptions,
 ) -> Result<Compiled, LlvmError> {
+    let analysis = if options.mem0 {
+        Some(
+            codegen::memory_layout::analyze_mem0(
+                store,
+                module,
+                &codegen::memory_layout::Mem0AnalysisOptions::native(
+                    // The native-JIT object model, which the LLVM struct
+                    // follows: no object prefix, flattened sub-modules,
+                    // class zones allocated at instance creation.
+                    codegen::memory_layout::MemoryLayoutFlavor::Cranelift,
+                    options.double,
+                ),
+            )
+            .map_err(|err| LlvmError::Unsupported(format!("-mem0: {err}")))?,
+        )
+    } else {
+        None
+    };
+    let (external_fields, external_statics) =
+        analysis.as_ref().map(external_names).unwrap_or_default();
+    let external_fields: std::collections::HashSet<String> = external_fields.into_iter().collect();
+    let external_statics: std::collections::HashSet<String> =
+        external_statics.into_iter().collect();
     let jit = HostJit::new()?;
     let triple = jit.triple();
     let target = Module::new("faust_dsp", &triple, &jit.data_layout())?;
@@ -349,6 +451,8 @@ fn compile(
             &LowerOptions {
                 externs: &options.extern_functions,
                 process_functions: &options.process_functions,
+                external_fields: &external_fields,
+                external_statics: &external_statics,
             },
         )?
     };
@@ -397,14 +501,26 @@ fn compile(
         let align = (lowered.align as usize).max(16);
         let layout = Layout::from_size_align((lowered.size as usize).max(1), align)
             .map_err(|err| LlvmError::Unsupported(format!("dsp struct layout: {err}")))?;
+        let fields: HashMap<String, Field> = lowered.fields.into_iter().collect();
+        let mem0 = match analysis {
+            Some(analysis) => Some(mem0_plan(
+                analysis,
+                &fields,
+                (lowered.size as usize, lowered.align as usize),
+                &jit,
+            )?),
+            None => None,
+        };
         Ok(Compiled {
+            memory: Mutex::new(MemoryState::default()),
+            mem0,
             _jit: jit,
             compute,
             instance_constants,
             instance_reset_user_interface,
             instance_clear,
             static_init,
-            fields: lowered.fields.into_iter().collect(),
+            fields,
             runtime,
             controls,
             layout,
@@ -416,10 +532,92 @@ fn compile(
     }
 }
 
+/// The `-mem0` allocation plan: the analysis's zones, placed in this JIT.
+fn mem0_plan(
+    analysis: codegen::memory_layout::Mem0Analysis,
+    fields: &HashMap<String, Field>,
+    (struct_size, struct_align): (usize, usize),
+    jit: &HostJit,
+) -> Result<Mem0Plan, LlvmError> {
+    use codegen::memory_layout::{MemoryRole, MemoryScope};
+    let bad = |message: String| LlvmError::Unsupported(format!("-mem0: {message}"));
+    let to_usize = |value: u64, what: &str| {
+        usize::try_from(value).map_err(|_| bad(format!("{what} does not fit in memory")))
+    };
+    let zones = &analysis.memory_layout.zones;
+    let object = zones
+        .iter()
+        .find(|zone| zone.role == MemoryRole::DspObject)
+        .ok_or_else(|| bad("the layout has no DSP object zone".to_owned()))?;
+    let object_size = to_usize(object.size_bytes, "the DSP object")?;
+    let object_align = to_usize(object.alignment, "the DSP object alignment")?;
+    if object_size < struct_size || object_align < struct_align {
+        return Err(bad(format!(
+            "the analysis's DSP object ({object_size} bytes, aligned {object_align}) \
+             does not hold the LLVM struct ({struct_size} bytes, aligned {struct_align})"
+        )));
+    }
+    let mut instance_zones = Vec::new();
+    for zone in zones.iter().filter(|zone| {
+        zone.runtime_allocated
+            && zone.scope == MemoryScope::Instance
+            && zone.role == MemoryRole::InstanceBuffer
+    }) {
+        let field = fields
+            .get(&zone.name)
+            .filter(|field| field.external)
+            .ok_or_else(|| {
+                bad(format!(
+                    "instance zone `{}` has no pointer field",
+                    zone.name
+                ))
+            })?;
+        instance_zones.push((
+            zone.name.clone(),
+            field.offset as usize,
+            to_usize(zone.size_bytes, &zone.name)?,
+            to_usize(zone.alignment, &zone.name)?,
+        ));
+    }
+    let mut class_zones = Vec::new();
+    for zone in zones.iter().filter(|zone| {
+        zone.runtime_allocated
+            && zone.scope == MemoryScope::Class
+            && zone.role == MemoryRole::StaticTable
+    }) {
+        let slot = jit.lookup(&zone.name)? as usize;
+        class_zones.push((
+            zone.name.clone(),
+            slot,
+            to_usize(zone.size_bytes, &zone.name)?,
+            to_usize(zone.alignment, &zone.name)?,
+        ));
+    }
+    Ok(Mem0Plan {
+        analysis,
+        object: (object_size, object_align),
+        instance_zones,
+        class_zones,
+    })
+}
+
 /// One instance of an [`LlvmDspFactory`]: its `dsp` struct.
 pub struct LlvmDspInstance {
     compiled: Arc<Compiled>,
+    /// The `dsp` struct: Rust-allocated, or the manager's object.
     state: *mut u8,
+    storage: Storage,
+}
+
+/// Who owns an instance's storage.
+enum Storage {
+    /// `state` is a Rust allocation of the factory's layout.
+    Rust,
+    /// `-mem0`: the manager's object and instance buffers.
+    Managed {
+        object: Option<Allocation>,
+        buffers: Vec<Allocation>,
+    },
 }
 
 // SAFETY: the instance owns its state exclusively; the compiled code it
@@ -428,8 +626,18 @@ unsafe impl Send for LlvmDspInstance {}
 
 impl Drop for LlvmDspInstance {
     fn drop(&mut self) {
-        // SAFETY: allocated with this layout in `create_instance`.
-        unsafe { dealloc(self.state, self.compiled.layout) };
+        match &mut self.storage {
+            // SAFETY: allocated with this layout in `create_instance`.
+            Storage::Rust => unsafe { dealloc(self.state, self.compiled.layout) },
+            Storage::Managed { object, buffers } => {
+                // The buffers in reverse allocation order, then the object.
+                while buffers.pop().is_some() {}
+                object.take();
+                if let Ok(mut memory) = self.compiled.memory.lock() {
+                    memory.live_instances = memory.live_instances.saturating_sub(1);
+                }
+            }
+        }
     }
 }
 
@@ -451,11 +659,29 @@ impl LlvmDspInstance {
     }
 
     /// The compiled `staticInit`, which fills the generated tables.
+    ///
+    /// Under `-mem0` the class tables are the factory's: they are filled once
+    /// per sample rate, whichever instance asks first.
     pub fn class_init(&mut self, sample_rate: i32) {
-        if let Some(static_init) = self.compiled.static_init {
-            // SAFETY: the compiled function on this instance's state.
+        let Some(static_init) = self.compiled.static_init else {
+            return;
+        };
+        if self.compiled.mem0.is_some() {
+            let compiled = Arc::clone(&self.compiled);
+            let Ok(mut memory) = compiled.memory.lock() else {
+                return;
+            };
+            if memory.class_sample_rate == Some(sample_rate) {
+                return;
+            }
+            // SAFETY: the compiled function on this instance's state; the
+            // class tables it fills were allocated with this instance.
             unsafe { static_init(self.dsp(), sample_rate) };
+            memory.class_sample_rate = Some(sample_rate);
+            return;
         }
+        // SAFETY: the compiled function on this instance's state.
+        unsafe { static_init(self.dsp(), sample_rate) };
     }
 
     /// `instanceConstants`, `instanceResetUserInterface`, `instanceClear`.

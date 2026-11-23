@@ -133,9 +133,15 @@ fn errors_are_reported_and_no_factory_returned() {
     assert!(factory.is_null());
     assert!(error.contains("host target"), "{error}");
 
+    // A -mem0 factory compiles, but makes no instance before a manager is
+    // bound (tests/mem0.rs binds one).
     let (factory, error) = create(GAIN, &["-mem0"], "");
-    assert!(factory.is_null());
-    assert!(error.contains("-mem0"), "{error}");
+    assert!(!factory.is_null(), "{error}");
+    // SAFETY: a live factory of this API.
+    unsafe {
+        assert!(createCDSPInstance(factory).is_null());
+        assert!(deleteCDSPFactory(factory));
+    }
 }
 
 #[derive(Default)]

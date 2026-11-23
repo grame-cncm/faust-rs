@@ -27,13 +27,12 @@ difference), `deferred` (not implemented yet, with its phase).
   `stopMTDSPFactories` and `freeCMemory` are exported once in libfaust-rs, by
   `interp-ffi`. `llvm-ffi` exports them only with its
   `standalone-capi-globals` feature, as `cranelift-ffi` does.
-- **The memory manager (user, 2026-11-23): both entry points.**
+- **The memory manager (user, 2026-11-23): both entry points**, implemented
+  in L3b with `-mem0`:
   - the C++ `setCMemoryManager(MemoryManagerGlue*)` and
-    `llvm_dsp_factory::setMemoryManager(dsp_memory_manager*)`, through the
-    legacy adapter Cranelift uses;
+    `llvm_dsp_factory::setMemoryManager(dsp_memory_manager*)`, the latter
+    through the adapter Cranelift uses;
   - plus the versioned `faust_memory_manager` ABI (`setCLLVMMemoryManager`).
-
-  Both are phase L3b, with `-mem0`.
 
 ## 2. C API (`llvm-dsp-c.h`)
 
@@ -59,7 +58,8 @@ difference), `deferred` (not implemented yet, with its phase).
 | `cloneCDSPInstance` | `1:1` | A new, uninitialized instance of the factory, as C++ `clone`. |
 | `createCDSPInstance`, `deleteCDSPInstance` | `1:1` | |
 | `registerCForeignFunction` | `1:1` | A name only; the JIT finds the function among the process's symbols and calls it with the types of its `ffunction` declaration. |
-| `setCMemoryManager` | `deferred` | Phase L3b (`-mem0`). `-mem0` is refused until then. |
+| `setCMemoryManager` | `adapted` | Binds a C++ `MemoryManagerGlue` to a `-mem0` factory. The glue has only `allocate(size)`/`destroy(ptr)`, so the zones are not described and each allocation's alignment is checked. Ignored for a factory without `-mem0` (the C++ function returns nothing). |
+| `setCLLVMMemoryManager` | extension | The versioned `faust_memory_manager` ABI (`faust-memory-manager.h`), as `setCCraneliftMemoryManager`: describes the zones, refuses a replacement after allocation, reports errors. |
 | `readCDSPFactoryFrom{Bitcode,IR,Machine}{,File}`, `writeCDSPFactoryTo{Bitcode,IR,Machine}{,File}` | `deferred` | Phase L4; not declared in the header. |
 
 ## 3. C++ API (`llvm-dsp.h`)
@@ -73,7 +73,7 @@ does.
 | `class llvm_dsp : public dsp` | `1:1` | Every `dsp` method; `buildUserInterface`/`metadata` through `CGlue.h`. |
 | `class llvm_dsp_factory : public dsp_factory` | `adapted` | Each factory function returns a new wrapper holding one cache reference: two calls returning one cached factory give two pointers. Release each with `deleteDSPFactory`. |
 | `getTarget`, `classInit` | `1:1` | |
-| `setMemoryManager`, `getMemoryManager` | `deferred` | Stores the manager only; phase L3b binds it. |
+| `setMemoryManager`, `getMemoryManager` | `adapted` | Binds the `dsp_memory_manager` through the versioned ABI (`begin`/`info`/`end` receive the `-mem0` zones; the faust-rs `Int64`/`Bool` categories map to `kObj`/`kObj_ptr`), as the `cranelift_dsp_factory` wrapper does. A failed binding keeps the previous manager. |
 | `createDSPFactoryFromFile`, `createDSPFactoryFromString` | `adapted` | As the C functions. |
 | `createDSPFactoryFromSignals(tvec)`, `createDSPFactoryFromBoxes(Box)` | `adapted` | As the C functions. The header defines `tvec` as `std::vector<Signal>`, an identical redefinition of the upstream one. |
 | `getDSPFactoryFromSHAKey`, `deleteDSPFactory`, `deleteAllDSPFactories`, `getAllDSPFactories`, `getDSPMachineTarget`, `registerForeignFunction` | `1:1` | |
@@ -98,8 +98,8 @@ does.
   - `deleteAllCDSPFactories`.
 - **`faust` crate tests** with `--features llvm`: every API, DDSP and
   allocation test on the three backends.
-- **A C++ client** of `llvm-dsp.h`, checked by hand on 2026-11-23 against
-  the debug `libfaust-rs` built with `--features llvm`, MapUI included:
-  correct output, metadata, the cache, and deletion. Automating it in
-  `xtask libfaust-export-check` needs an LLVM-enabled distribution build:
-  phase L3b.
+- **The C++ client** `crates/llvm-ffi/tests/header-smoke/llvm_cpp_client.cpp`
+  covers the cache, `MapUI`, the global `declare`s, compute, and `-mem0`
+  through `setMemoryManager`. `xtask libfaust-export-check` builds and runs it
+  against an LLVM-enabled `libfaust-rs` when `LLVM_SYS_211_PREFIX` is set.
+- **`crates/llvm-ffi/tests/mem0.rs`** checks both binding paths, audited.

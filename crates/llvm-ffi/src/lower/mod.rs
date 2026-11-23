@@ -55,6 +55,12 @@ pub(crate) struct LowerOptions<'a> {
     pub(crate) externs: &'a HashMap<String, ExternFunction>,
     /// Foreign function names resolved among the process's symbols.
     pub(crate) process_functions: &'a [String],
+    /// `-mem0`: the `dsp` tables the host manager allocates, held by the
+    /// struct as pointers (the analysis's instance-buffer zones).
+    pub(crate) external_fields: &'a HashSet<String>,
+    /// `-mem0`: the writable static tables the manager allocates, held by a
+    /// global pointer slot the host fills (its class static-table zones).
+    pub(crate) external_statics: &'a HashSet<String>,
 }
 
 /// A field of the `dsp` struct.
@@ -66,6 +72,8 @@ pub(crate) struct Field {
     pub(crate) typ: FirType,
     /// Its byte offset, from the data layout.
     pub(crate) offset: u64,
+    /// `-mem0`: the table is outside the struct, which holds its address.
+    pub(crate) external: bool,
 }
 
 /// The `dsp` struct.
@@ -83,6 +91,8 @@ struct Static {
     global: LLVMValueRef,
     /// `Array(elem, len)` or a scalar type.
     typ: FirType,
+    /// `-mem0`: the global is a pointer slot to the manager's table.
+    external: bool,
 }
 
 /// A function of the module.
@@ -157,8 +167,20 @@ pub(crate) fn lower_module(
     let static_items = block_items(store, static_decls)?;
     let function_items = block_items(store, functions)?;
 
-    let layout = build_layout(&ir, store, &name, &dsp_items, &global_items)?;
-    let statics = build_statics(&ir, store, global_items.iter().chain(&static_items))?;
+    let layout = build_layout(
+        &ir,
+        store,
+        &name,
+        &dsp_items,
+        &global_items,
+        options.external_fields,
+    )?;
+    let statics = build_statics(
+        &ir,
+        store,
+        global_items.iter().chain(&static_items),
+        options.external_statics,
+    )?;
     let externals = declare_externals(&ir, store, &global_items)?;
     let declared = declare_functions(
         &ir,
@@ -223,6 +245,7 @@ fn build_layout(
     class: &str,
     dsp_items: &[FirId],
     global_items: &[FirId],
+    external_fields: &HashSet<String>,
 ) -> Result<Layout, LlvmError> {
     let mut order = Vec::new();
     let mut types = Vec::new();
@@ -243,8 +266,9 @@ fn build_layout(
             } => (name, FirType::Array(Box::new(elem_type), values.len())),
             _ => continue,
         };
-        types.push(ir.ty(&typ)?);
-        fir_types.push(typ);
+        let external = external_fields.contains(&name);
+        types.push(if external { ir.ptr } else { ir.ty(&typ)? });
+        fir_types.push((typ, external));
         order.push(name);
     }
     let struct_name = c_name(&format!("struct.dsp{class}"))?;
@@ -255,10 +279,18 @@ fn build_layout(
         LLVMStructSetBody(struct_ty, types.as_mut_ptr(), types.len() as u32, 0);
         let data_layout = LLVMGetModuleDataLayout(ir.module);
         let mut fields = HashMap::new();
-        for (index, (name, typ)) in order.iter().zip(fir_types).enumerate() {
+        for (index, (name, (typ, external))) in order.iter().zip(fir_types).enumerate() {
             let index = index as u32;
             let offset = LLVMOffsetOfElement(data_layout, struct_ty, index);
-            fields.insert(name.clone(), Field { index, typ, offset });
+            fields.insert(
+                name.clone(),
+                Field {
+                    index,
+                    typ,
+                    offset,
+                    external,
+                },
+            );
         }
         Ok(Layout {
             struct_ty,
@@ -275,6 +307,7 @@ fn build_statics<'i>(
     ir: &Ir,
     store: &FirStore,
     items: impl Iterator<Item = &'i FirId>,
+    external_statics: &HashSet<String>,
 ) -> Result<HashMap<String, Static>, LlvmError> {
     let mut statics = HashMap::new();
     for &item in items {
@@ -315,16 +348,32 @@ fn build_statics<'i>(
             _ => continue,
         };
         let c_name = c_name(&name)?;
+        let external = !constant && external_statics.contains(&name);
         // SAFETY: a global of the initializer's type in the module.
         let global = unsafe {
-            let ty = ir.ty(&typ)?;
-            let global = LLVMAddGlobal(ir.module, ty, c_name.as_ptr());
-            LLVMSetInitializer(global, init);
-            LLVMSetGlobalConstant(global, i32::from(constant));
-            LLVMSetLinkage(global, LLVMLinkage::LLVMInternalLinkage);
-            global
+            if external {
+                // A pointer slot, null until the host's class storage fills
+                // it; exported so the factory can find its address.
+                let global = LLVMAddGlobal(ir.module, ir.ptr, c_name.as_ptr());
+                LLVMSetInitializer(global, ir.null(ir.ptr));
+                global
+            } else {
+                let ty = ir.ty(&typ)?;
+                let global = LLVMAddGlobal(ir.module, ty, c_name.as_ptr());
+                LLVMSetInitializer(global, init);
+                LLVMSetGlobalConstant(global, i32::from(constant));
+                LLVMSetLinkage(global, LLVMLinkage::LLVMInternalLinkage);
+                global
+            }
         };
-        statics.insert(name, Static { global, typ });
+        statics.insert(
+            name,
+            Static {
+                global,
+                typ,
+                external,
+            },
+        );
     }
     Ok(statics)
 }
@@ -351,7 +400,14 @@ fn declare_externals(
         let c_name = c_name(&name)?;
         // SAFETY: a declaration (no initializer) of a valid type.
         let global = unsafe { LLVMAddGlobal(ir.module, ir.ty(&typ)?, c_name.as_ptr()) };
-        externals.insert(name, Static { global, typ });
+        externals.insert(
+            name,
+            Static {
+                global,
+                typ,
+                external: false,
+            },
+        );
     }
     Ok(externals)
 }

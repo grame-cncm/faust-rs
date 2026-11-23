@@ -7,6 +7,10 @@
  * host written for libfaust-LLVM builds unchanged against libfaust-rs. A
  * process cannot load C++ libfaust and an LLVM-enabled libfaust-rs together.
  *
+ * `-mem0` factories take their storage from a host memory manager, bound
+ * with the C++ `setCMemoryManager` (MemoryManagerGlue) or with the versioned
+ * `setCLLVMMemoryManager` (a faust-rs extension; see faust-memory-manager.h).
+ *
  * Not declared yet (phase L4): the bitcode, IR and machine-code families
  * (`readCDSPFactoryFrom*`, `writeCDSPFactoryTo*`). The mapping status of each
  * family is in porting/llvm-dsp-ffi-parity-matrix-en.md.
@@ -20,6 +24,7 @@
 #include <stdbool.h>
 #include "faust/gui/CInterface.h"
 #include "libfaust-signal-c.h"
+#include "faust-memory-manager.h"
 
 #ifndef FAUSTFLOAT
 #define FAUSTFLOAT float
@@ -113,6 +118,18 @@ void instanceClearCDSPInstance(llvm_dsp* dsp);
 llvm_dsp* cloneCDSPInstance(llvm_dsp* dsp);
 void metadataCDSPInstance(llvm_dsp* dsp, MetaGlue* meta);
 void computeCDSPInstance(llvm_dsp* dsp, int count, FAUSTFLOAT** input, FAUSTFLOAT** output);
+
+/* Binds the C++ MemoryManagerGlue to a -mem0 factory (allocate/destroy only;
+ * the zones are not described to it). Ignored for a factory without -mem0. */
+void setCMemoryManager(llvm_dsp_factory* factory, MemoryManagerGlue* manager);
+
+/* Binds the versioned faust-rs memory manager to a -mem0 factory and
+ * describes its zones to it; false, with `error_msg` (4096 bytes) filled, for
+ * a factory without -mem0, an invalid table, or a replacement after
+ * allocation. A -mem0 factory creates no instance before a manager is bound. */
+bool setCLLVMMemoryManager(llvm_dsp_factory* factory,
+                           const faust_memory_manager* manager,
+                           char* error_msg);
 
 llvm_dsp* createCDSPInstance(llvm_dsp_factory* factory);
 void deleteCDSPInstance(llvm_dsp* dsp);

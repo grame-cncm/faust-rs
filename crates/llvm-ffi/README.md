@@ -4,7 +4,7 @@ The faust-rs LLVM ORC JIT backend. It is in progress: the design and its
 phases are in
 [`porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md`](../../porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md).
 
-Phases L0 to L2 and L3a are done:
+Phases L0 to L3b are done:
 
 - the build: LLVM linking, target initialization, and `self_test()`;
 - `LlvmDspFactory` / `LlvmDspInstance`: FIR, Faust source or a Faust file to
@@ -19,8 +19,12 @@ Phases L0 to L2 and L3a are done:
   `faust::Backend::Llvm` with the `faust` crate's `llvm` feature. Status per
   function: `porting/llvm-dsp-ffi-parity-matrix-en.md`.
 
-Not yet available: `-mem0` and `setCMemoryManager` (phase L3b), and the
-bitcode, IR and machine-code functions (phase L4).
+- `-mem0`: a factory compiled with it takes its tables from a host memory
+  manager, bound with `setCLLVMMemoryManager` (versioned ABI,
+  `include/faust-memory-manager.h`), the C++ `setCMemoryManager`, or
+  `llvm_dsp_factory::setMemoryManager`.
+
+Not yet available: the bitcode, IR and machine-code functions (phase L4).
 
 ```rust
 let factory = llvm_ffi::LlvmDspFactory::from_source("gain.dsp", "process = *(0.5);", &[], 3)?;

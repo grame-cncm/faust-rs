@@ -1988,8 +1988,10 @@ fn LlvmDspFactory::from_fir
 fn LlvmDspFactory::from_source
 fn LlvmDspFactory::ir
 fn LlvmDspFactory::is_double
+fn LlvmDspFactory::is_mem0
 fn LlvmDspFactory::num_inputs
 fn LlvmDspFactory::num_outputs
+fn LlvmDspFactory::set_memory_manager
 fn LlvmDspFactory::state_size
 fn LlvmDspInstance::class_init
 fn LlvmDspInstance::compute
@@ -2015,6 +2017,9 @@ struct Control
 struct LlvmCompileOptions
 struct LlvmDspFactory
 struct LlvmDspInstance
+struct MemoryManagerGlue
+type LegacyAllocateFn
+type LegacyDestroyFn
 use dsp
 use ui
 

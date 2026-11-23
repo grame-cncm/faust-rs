@@ -31,3 +31,17 @@ fn errors_render_their_context() {
     );
     assert!(LlvmError::NotBuilt.to_string().contains("`llvm` feature"));
 }
+
+#[test]
+fn the_memory_manager_header_is_the_cranelift_one() {
+    // One ABI, two copies so each include directory stands alone: they must
+    // not drift.
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ours = std::fs::read(dir.join("include/faust-memory-manager.h")).expect("ours");
+    let theirs = std::fs::read(dir.join("../cranelift-ffi/include/faust-memory-manager.h"))
+        .expect("cranelift's");
+    assert_eq!(
+        ours, theirs,
+        "keep the two faust-memory-manager.h identical"
+    );
+}

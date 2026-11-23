@@ -14,6 +14,11 @@
  *   pointers. Release each with deleteDSPFactory, never with `delete`;
  * - deleting a factory deletes its instances, as in C++: an `llvm_dsp` must
  *   not be deleted after its factory;
+ * - setMemoryManager binds the manager through the versioned faust-rs ABI
+ *   (setCLLVMMemoryManager), so its begin/info/end receive the -mem0 zones,
+ *   as the cranelift_dsp_factory wrapper does; the faust-rs Int64/Bool
+ *   categories map to the generic object categories of
+ *   dsp_memory_manager::MemType;
  * - not declared yet (phase L4): the bitcode, IR and machine-code families.
  ***************************************************************************/
 
@@ -29,6 +34,7 @@
 #include "faust/gui/CInterface.h"
 #include "faust/gui/CGlue.h"
 #include "libfaust-signal-c.h"
+#include "faust-memory-manager.h"
 
 #ifndef FAUSTFLOAT
 #define FAUSTFLOAT float
@@ -83,6 +89,8 @@ void instanceClearCDSPInstance(llvm_rs_cdsp* dsp);
 llvm_rs_cdsp* cloneCDSPInstance(llvm_rs_cdsp* dsp);
 void metadataCDSPInstance(llvm_rs_cdsp* dsp, MetaGlue* meta);
 void computeCDSPInstance(llvm_rs_cdsp* dsp, int count, FAUSTFLOAT** input, FAUSTFLOAT** output);
+bool setCLLVMMemoryManager(llvm_rs_cfactory* factory, const faust_memory_manager* manager,
+                           char* error_msg);
 llvm_rs_cdsp* createCDSPInstance(llvm_rs_cfactory* factory);
 void deleteCDSPInstance(llvm_rs_cdsp* dsp);
 void registerCForeignFunction(const char* function_name);
@@ -195,10 +203,58 @@ class LIBFAUST_API llvm_dsp_factory : public dsp_factory {
 
         llvm_rs_cfactory* fImpl;
         dsp_memory_manager* fManager;
+        faust_memory_manager fManagerApi;
+
+        static llvm_dsp_factory* self(void* context) { return static_cast<llvm_dsp_factory*>(context); }
+
+        static void managerBegin(void* context, size_t count) { self(context)->fManager->begin(count); }
+
+        static void managerInfo(void* context, const char* name, faust_memory_type type, size_t count,
+                                size_t size_bytes, size_t, uint64_t reads, uint64_t writes)
+        {
+            self(context)->fManager->info(name, legacyType(type), count, size_bytes,
+                                          static_cast<size_t>(reads), static_cast<size_t>(writes));
+        }
+
+        static dsp_memory_manager::MemType legacyType(faust_memory_type type)
+        {
+            switch (type) {
+                case kMemInt64:
+                case kMemBool:
+                    return dsp_memory_manager::kObj;
+                case kMemInt64Ptr:
+                case kMemBoolPtr:
+                    return dsp_memory_manager::kObj_ptr;
+                default:
+                    return static_cast<dsp_memory_manager::MemType>(type);
+            }
+        }
+
+        static void managerEnd(void* context) { self(context)->fManager->end(); }
+
+        static void* managerAllocate(void* context, size_t size_bytes, size_t)
+        {
+            return self(context)->fManager->allocate(size_bytes);
+        }
+
+        static void managerDestroy(void* context, void* address, size_t, size_t)
+        {
+            self(context)->fManager->destroy(address);
+        }
 
     public:
 
-        explicit llvm_dsp_factory(llvm_rs_cfactory* impl) : fImpl(impl), fManager(nullptr) {}
+        explicit llvm_dsp_factory(llvm_rs_cfactory* impl) : fImpl(impl), fManager(nullptr)
+        {
+            fManagerApi.abi_version = FAUST_MEMORY_MANAGER_ABI_VERSION;
+            fManagerApi.struct_size = sizeof(fManagerApi);
+            fManagerApi.context = this;
+            fManagerApi.begin = managerBegin;
+            fManagerApi.info = managerInfo;
+            fManagerApi.end = managerEnd;
+            fManagerApi.allocate = managerAllocate;
+            fManagerApi.destroy = managerDestroy;
+        }
 
         virtual ~llvm_dsp_factory() {}
 
@@ -240,8 +296,17 @@ class LIBFAUST_API llvm_dsp_factory : public dsp_factory {
 
         void classInit(int sample_rate) { classCInit(fImpl, sample_rate); }
 
-        /* Phase L3, -mem0: not bound to the backend yet. */
-        void setMemoryManager(dsp_memory_manager* manager) { fManager = manager; }
+        /* Binds `manager` to a -mem0 factory (ignored otherwise, as a failed
+         * binding is: the previous manager stays). */
+        void setMemoryManager(dsp_memory_manager* manager)
+        {
+            char error[4096] = {0};
+            dsp_memory_manager* previous = fManager;
+            fManager = manager;
+            if (!manager || !setCLLVMMemoryManager(fImpl, &fManagerApi, error)) {
+                fManager = previous;
+            }
+        }
 
         dsp_memory_manager* getMemoryManager() { return fManager; }
 };
