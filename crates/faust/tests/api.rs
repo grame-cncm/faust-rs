@@ -111,10 +111,14 @@ fn params_have_the_paths_kinds_ranges_and_metadata_of_the_program() {
             ParamKind::NumEntry
         );
         assert_eq!(dsp.get_param_value("/gain_stage/gain").unwrap(), 0.5);
-        // `metadata()` is the backend's `metadata` entry point; today the FIR
-        // backends do not carry the program's `declare`s (a compiler gap, see
-        // the crate documentation), so only the backend's own entries show
+        // `metadata()` is the backend's `metadata` entry point: the program's
+        // `declare`s, then the backend's own entries
         let metadata = dsp.metadata();
+        assert_eq!(
+            metadata.first(),
+            Some(&("name".to_owned(), "gain_stage".to_owned())),
+            "{backend}: {metadata:?}"
+        );
         if backend == Backend::Cranelift {
             assert!(metadata.contains(&("backend".to_owned(), "cranelift".to_owned())));
         }
@@ -804,6 +808,34 @@ process = hgroup("", hslider("g", 0, 0, 1, 0.1)) + hgroup("", hslider("h", 0, 0,
                 ("/empty/0x00/k", "k"),
             ],
             "{backend}"
+        );
+    }
+}
+
+/// The global `declare`s reach `metadata()` on both backends, in the order
+/// C++ `metadata(Meta*)` lists them (keys sorted, a repeated `author` as
+/// `contributor`); they were missing before 2026-11-23.
+#[test]
+fn metadata_replays_the_global_declares_on_both_backends() {
+    const DECLARES: &str = r#"
+declare version "1.2";
+declare author "x";
+declare author "y";
+process = _;
+"#;
+    for backend in both() {
+        let factory =
+            Factory::from_source("declares", DECLARES, &options(backend, Precision::F32)).unwrap();
+        let metadata = factory.create_dsp_instance(48_000).unwrap().metadata();
+        let declares: Vec<(&str, &str)> = metadata
+            .iter()
+            .take(3)
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(
+            declares,
+            [("author", "x"), ("contributor", "y"), ("version", "1.2")],
+            "{backend}: {metadata:?}"
         );
     }
 }

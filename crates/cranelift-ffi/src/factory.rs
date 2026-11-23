@@ -25,12 +25,14 @@ use codegen::backends::cranelift::{
     CraneliftOptLevel, CraneliftOptions, ExternFunction, HostFunctionSignature, JitDspModule,
     generate_cranelift_module,
 };
-use codegen::json::{JsonBuildOptions, JsonMemoryDescription, build_json_description_from_fir};
+use codegen::json::{
+    JsonBuildOptions, JsonMemoryDescription, JsonMetaEntry, build_json_description_from_fir,
+};
 use codegen::memory_layout::MemoryManagerMode;
 use compiler::{
     AuxFileArtifact, CompileOptionArgs, Compiler as FaustCompiler, CompilerError, DiagnosticBundle,
-    ExpandDspRequest, FaustwasmServiceError, GenerateAuxFilesRequest, SchedulingStrategy,
-    SignalCompileOutput, SignalFirLane, diagnostics_human, merge_import_search_paths,
+    ExpandDspRequest, FaustwasmServiceError, GenerateAuxFilesRequest, SignalCompileOutput,
+    SignalFirLane, diagnostics_human, merge_import_search_paths,
 };
 use ffi_common::{
     CompleteError, FaustMemoryManager, alloc_ptr_array, decode_c_argv as decode_c_argv_shared,
@@ -39,6 +41,9 @@ use ffi_common::{
 };
 use fir::{FirMatch, match_fir};
 
+use self::identity::{
+    canonicalize_cache_identity_argv, format_factory_sha_key, with_top_level_meta_identity,
+};
 use crate::cache::{
     cache_all_sha_keys, cache_clear, cache_insert, cache_lookup, cache_release, start_mt, stop_mt,
 };
@@ -291,6 +296,7 @@ pub unsafe extern "C" fn createCCraneliftDSPFactoryFromFile(
                     argv: args,
                     opt_level,
                     foreign_function_fingerprint: &compiled.foreign_function_fingerprint,
+                    top_level_meta: &compiled.top_level_meta,
                 },
                 &compiled.fir,
                 Some(compiled.jit),
@@ -349,6 +355,7 @@ pub unsafe extern "C" fn createCCraneliftDSPFactoryFromString(
                     opt_level,
                     foreign_function_fingerprint: &compiled.foreign_function_fingerprint,
                     source_is_faust: true,
+                    top_level_meta: &compiled.top_level_meta,
                 },
                 &compiled.fir,
                 Some(compiled.jit),
@@ -417,6 +424,8 @@ pub unsafe extern "C" fn createCCraneliftDSPFactoryFromSignals(
                     opt_level,
                     foreign_function_fingerprint: &foreign_function_fingerprint,
                     source_is_faust: false,
+                    // A signal or box graph has no `declare`s.
+                    top_level_meta: &[],
                 },
                 &fir,
                 Some(jit),
@@ -481,6 +490,8 @@ pub unsafe extern "C" fn createCCraneliftDSPFactoryFromBoxes(
                     opt_level,
                     foreign_function_fingerprint: &foreign_function_fingerprint,
                     source_is_faust: false,
+                    // A signal or box graph has no `declare`s.
+                    top_level_meta: &[],
                 },
                 &fir,
                 Some(jit),
@@ -830,6 +841,8 @@ struct FactoryBuildSpec<'a> {
     opt_level: c_int,
     foreign_function_fingerprint: &'a str,
     source_is_faust: bool,
+    /// The program's global `declare`s ([`compiler::FirCompileOutput::top_level_meta`]).
+    top_level_meta: &'a [JsonMetaEntry],
 }
 
 /// Internal normalized inputs used by the file-backed factory builder.
@@ -839,6 +852,7 @@ struct FileFactoryBuildSpec<'a> {
     argv: &'a [String],
     opt_level: c_int,
     foreign_function_fingerprint: &'a str,
+    top_level_meta: &'a [JsonMetaEntry],
 }
 
 /// Build one factory object from a source file path and compiled backend artifacts.
@@ -857,6 +871,7 @@ fn build_scaffold_factory_from_file(
         argv,
         opt_level,
         foreign_function_fingerprint,
+        top_level_meta,
         ..
     } = spec;
     build_scaffold_factory_common(
@@ -867,79 +882,10 @@ fn build_scaffold_factory_from_file(
             opt_level,
             foreign_function_fingerprint,
             source_is_faust: true,
+            top_level_meta,
         },
         fir,
         jit,
-    )
-}
-
-/// Canonical `-ss <n>` token for one decoded [`SchedulingStrategy`], used only
-/// for factory cache identity (see [`canonicalize_cache_identity_argv`]).
-fn canonical_scheduling_strategy_token(strategy: SchedulingStrategy) -> &'static str {
-    match strategy {
-        SchedulingStrategy::DepthFirst => "0",
-        SchedulingStrategy::BreadthFirst => "1",
-        SchedulingStrategy::Special => "2",
-        SchedulingStrategy::ReverseBreadthFirst => "3",
-    }
-}
-
-/// Rewrites the `-ss <n>` value token in `argv` to its canonical decoded form
-/// for factory cache identity (`compile_options`/`sha_key`) purposes only.
-///
-/// `SchedulingStrategy::decode` maps every `n >= 3` to the same
-/// `ReverseBreadthFirst` strategy, so `-ss 3` and `-ss 42` must contribute the
-/// same cache identity even though their raw argv tokens differ — otherwise
-/// two factories that will compile and behave identically would land in
-/// different cache slots. Every other token, and a malformed/missing `-ss`
-/// value (left for [`parse_ffi_compile_args`] to reject during actual
-/// compilation), passes through unchanged, so cache identity for every other
-/// option is byte-identical to the pre-`-ss` behavior.
-fn canonicalize_cache_identity_argv(argv: &[String]) -> Vec<String> {
-    let mut out = Vec::with_capacity(argv.len());
-    let mut i = 0;
-    while i < argv.len() {
-        if matches!(
-            argv[i].as_str(),
-            "-mem" | "-mem0" | "--memory-manager" | "--memory-manager0"
-        ) {
-            if !out.iter().any(|arg| arg == "-mem0") {
-                out.push("-mem0".to_owned());
-            }
-            i += 1;
-            continue;
-        }
-        out.push(argv[i].clone());
-        if argv[i] == "-ss"
-            && let Some(value) = argv.get(i + 1)
-        {
-            if let Ok(n) = value.parse::<u32>() {
-                out.push(
-                    canonical_scheduling_strategy_token(SchedulingStrategy::decode(n)).to_owned(),
-                );
-            } else {
-                out.push(value.clone());
-            }
-            i += 2;
-            continue;
-        }
-        i += 1;
-    }
-    out
-}
-
-fn format_factory_sha_key(
-    opt_level: c_int,
-    identity_argv: &[String],
-    foreign_function_fingerprint: &str,
-    semantic_fingerprint: &str,
-) -> String {
-    format!(
-        "cranelift:{}:{}:{}:{}",
-        opt_level,
-        identity_argv.join("\x1f"),
-        foreign_function_fingerprint,
-        semantic_fingerprint
     )
 }
 
@@ -960,6 +906,7 @@ fn build_scaffold_factory_common(
         opt_level,
         foreign_function_fingerprint,
         source_is_faust,
+        top_level_meta,
     } = spec;
     let compute_body_lowered = jit
         .as_ref()
@@ -968,7 +915,10 @@ fn build_scaffold_factory_common(
     // `canonicalize_cache_identity_argv`) before it contributes to cache
     // identity; `compile_argv` below still stores the caller's raw argv.
     let identity_argv = canonicalize_cache_identity_argv(argv);
-    let semantic_fingerprint = fir::canonical_fir_fingerprint(&fir.store, fir.module);
+    let semantic_fingerprint = with_top_level_meta_identity(
+        fir::canonical_fir_fingerprint(&fir.store, fir.module),
+        top_level_meta,
+    );
     let compile_options = if identity_argv.is_empty() {
         format!(
             "opt_level={opt_level}; compute_body_lowered={compute_body_lowered}; foreign_functions={foreign_function_fingerprint}"
@@ -1021,7 +971,7 @@ fn build_scaffold_factory_common(
             compile_options: Some(compile_options.clone()),
             library_list: Vec::new(),
             include_pathnames: Vec::new(),
-            top_level_meta: Vec::new(),
+            top_level_meta: top_level_meta.to_vec(),
             size: None,
             inputs: num_inputs,
             outputs: num_outputs,
@@ -1045,6 +995,7 @@ fn build_scaffold_factory_common(
         memory_state: Mutex::new(FactoryMemoryState::default()),
         compiled_jit: jit,
         runtime,
+        top_level_meta: top_level_meta.to_vec(),
         compute_body_lowered,
         num_inputs,
         num_outputs,
@@ -1154,6 +1105,8 @@ struct CompiledCraneliftFactory {
     fir: BoxFfiFirModule,
     jit: JitDspModule,
     foreign_function_fingerprint: String,
+    /// The program's global `declare`s ([`compiler::FirCompileOutput::top_level_meta`]).
+    top_level_meta: Vec<JsonMetaEntry>,
 }
 
 /// Builds a [`FaustCompiler`] configured from `argv`: the compile options of
@@ -1191,6 +1144,7 @@ fn preflight_compile_file_to_cranelift(
         .map_err(|e| summary_of(&e))?;
     let num_inputs = fir_module_num_inputs(&fir.store, fir.module)?;
     let num_outputs = fir_module_num_outputs(&fir.store, fir.module)?;
+    let top_level_meta = fir.top_level_meta;
     let fir = BoxFfiFirModule {
         store: fir.store,
         module: fir.module,
@@ -1203,6 +1157,7 @@ fn preflight_compile_file_to_cranelift(
         fir,
         jit,
         foreign_function_fingerprint: foreign_function_registry_fingerprint(),
+        top_level_meta,
     })
 }
 
@@ -1233,6 +1188,7 @@ fn preflight_compile_source_to_cranelift(
         .map_err(|e| summary_of(&e))?;
     let num_inputs = fir_module_num_inputs(&fir.store, fir.module)?;
     let num_outputs = fir_module_num_outputs(&fir.store, fir.module)?;
+    let top_level_meta = fir.top_level_meta;
     let fir = BoxFfiFirModule {
         store: fir.store,
         module: fir.module,
@@ -1245,6 +1201,7 @@ fn preflight_compile_source_to_cranelift(
         fir,
         jit,
         foreign_function_fingerprint: foreign_function_registry_fingerprint(),
+        top_level_meta,
     })
 }
 
@@ -1512,6 +1469,15 @@ fn rebuild_factory_from_source(
         &compiled.foreign_function_fingerprint,
         &fir::dump_fir(&compiled.fir.store, compiled.fir.module),
     );
+    // Payloads written before the global `declare`s joined the identity
+    // (2026-11-23, see `with_top_level_meta_identity`) carry the bare FIR
+    // fingerprint; accept it as well.
+    let pre_meta_sha = format_factory_sha_key(
+        opt_level,
+        &canonicalize_cache_identity_argv(argv),
+        &compiled.foreign_function_fingerprint,
+        &fir::canonical_fir_fingerprint(&compiled.fir.store, compiled.fir.module),
+    );
     let mut rebuilt = build_scaffold_factory_common(
         FactoryBuildSpec {
             name,
@@ -1520,12 +1486,13 @@ fn rebuild_factory_from_source(
             opt_level,
             foreign_function_fingerprint: &compiled.foreign_function_fingerprint,
             source_is_faust: true,
+            top_level_meta: &compiled.top_level_meta,
         },
         &compiled.fir,
         Some(compiled.jit),
     )?;
     if rebuilt.sha_key != expected_sha {
-        if legacy_sha == expected_sha {
+        if legacy_sha == expected_sha || pre_meta_sha == expected_sha {
             rebuilt.sha_key = expected_sha.to_owned();
         } else {
             return Err(format!(
@@ -1980,5 +1947,9 @@ fn extract_output_dir(argv: &[String]) -> PathBuf {
     PathBuf::from(".")
 }
 
+mod identity;
+
+#[cfg(test)]
+mod declare_meta_tests;
 #[cfg(test)]
 mod tests;

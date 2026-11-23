@@ -2660,6 +2660,13 @@ Two structures that look like entries for §2 and are not:
   factory created through the FFI was dropped and its caller handed the first.
   Fixed on 2026-09-11: the FFI computes the key libfaust computes, from the
   source and its normalized options, or from the digest of the bitcode text.
+  Re-keyed 2026-11-23: the Cranelift key also carries the program's global
+  `declare`s when there are any (`with_top_level_meta_identity` in
+  `crates/cranelift-ffi/src/factory/identity.rs`). The FIR does not hold
+  them, so two programs differing only by a `declare` coalesced, and the
+  second was handed the first's `metadata()` once it started replaying them.
+  Test:
+  `programs_differing_only_by_a_declare_get_distinct_factories`.
 
 ## 5. Rollout Discipline
 

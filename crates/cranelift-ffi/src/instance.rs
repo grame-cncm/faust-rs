@@ -494,7 +494,19 @@ pub unsafe extern "C" fn metadataCCraneliftDSPInstance(
         let Some(declare) = (*meta).declare else {
             return;
         };
-        for (key, value) in &factory.runtime.meta_entries {
+        // The global `declare`s first, as C++ `metadata()` lists them, then
+        // the FIR `metadata` body's entries, then the backend's own keys.
+        let declares = factory
+            .top_level_meta
+            .iter()
+            .map(|entry| (&entry.key, &entry.value));
+        for (key, value) in declares.chain(
+            factory
+                .runtime
+                .meta_entries
+                .iter()
+                .map(|(key, value)| (key, value)),
+        ) {
             let key = std::ffi::CString::new(key.as_str()).ok();
             let value = std::ffi::CString::new(value.as_str()).ok();
             if let (Some(key), Some(value)) = (key, value) {

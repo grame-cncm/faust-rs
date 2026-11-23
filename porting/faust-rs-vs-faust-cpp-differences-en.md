@@ -2,7 +2,7 @@
 
 Status: living compatibility registry
 
-Last reviewed: 2026-11-21 (`-ftz 0|1|2` ported, with the `-ftz 2` code-generation fixes of Faust 2.95.1 / grame-cncm/faust#1407: DIFF-BEH-031 recorded, the missing option an unrecorded difference closed); 2026-11-16 (slider scale warnings checked at evaluation, ported from Faust `master-dev` `0fc389b66`: DIFF-BEH-030 recorded); 2026-11-10 (`--outline` turns locals only passed to outlined methods into members: DIFF-CLI-018 updated); 2026-11-10 (`--outline` for C++, large methods split into methods of their own: DIFF-CLI-018 recorded); 2026-11-10 (`-json` made a C++-style companion and `-O` ported: DIFF-CLI-017 recorded); 2026-11-10 (generated tables shared across clock domains also when their generator has state: DIFF-BEH-029 corrected); 2026-11-09 (Mojo large methods outlined, long straight-line blocks cut into runs, large tables packed: DIFF-BACK-010 extended); 2026-11-08 (Mojo batch `compute` state promoted to locals: DIFF-BACK-010 extension updated); 2026-11-07 (`-lang mojo` from grame-cncm/faust#1293: DIFF-BACK-010 recorded, then extended with the Rust-only batch contract `MojoOptions::batch`); 2026-11-02 (guidance for an evaluation cycle through a delay, an unresolved import and the operator a composition mismatch may have wanted: added to DIFF-BEH-005 and DIFF-BEH-018); 2026-11-01 (guidance for a section of `-`, a name of an imported file and a size beside a `waveform`: added to DIFF-BEH-005); 2026-10-31 (syntax errors in the tokens of the language: DIFF-CLI-016 recorded); 2026-10-30 (`--color` for human diagnostics, `faust-rs` and `faustprobe`: DIFF-CLI-015 recorded); 2026-10-26 (C/C++ helpers guarded as in C++, `faust_wrap_*` under `FAUST_INT_WRAP` with the C++ ones as upstream's, C `faustmaxi`/`faustmini` under `FAUSTMAXI`: DIFF-BEH-028 recorded; one bargraph per bargraph signal: DIFF-BEH-027 recorded, the merged meters of `vumeter.dsp` an unrecorded difference closed; control characters of string literals: C++ `Symbol::get` turns every newline, tab and carriage return of a label, tooltip, `declare` value or foreign-function string into a space, and the parser now does the same, an unrecorded difference closed, test `crates/compiler/tests/string_literal_control_chars.rs`; `-uim` user-interface macros ported for C and C++: DIFF-CLI-014 recorded); 2026-10-18 (codegen factorization, [analysis §9](codegen-factorization-analysis-2026-10-18-en.md#9-outcome-2026-10-18): JSON widget `address` built as C++ `PathBuilder::buildPath` builds it, an unrecorded difference closed; codebox `min`/`max` and cmajor/codebox `>>>` now as upstream; DIFF-BACK-006 extended to rust, julia and asc; DIFF-BEH-005 backend module-shape diagnostics unified; the c, cpp, rust and cmajor banners copy upstream's `author`/`copyright`/`license`/`name`/`version` keys and the rust `metadata()` replays the compilation metadata, unrecorded differences closed); 2026-10-18 (reference spelling of the applied Box constructors: DIFF-API-009 narrowed; RAD through bargraphs: DIFF-SRC-002 gap closed; partial C++ Box/Signal headers: DIFF-API-009 recorded; `freeCMemory` missing from `libfaust-c.h`: DIFF-API-010 recorded, then closed (the header now declares it); `-mdoc` not ported: DIFF-GAP-020 recorded); 2026-10-17 (block-rate work in a boolean `ondemand`: DIFF-BEH-024 recorded; `pow(x, 1)` of an init-local constant: DIFF-BEH-022 updated); 2026-10-16 (shared pattern matchers: DIFF-GAP-018 recorded, then closed; isomorphic recursion merging: DIFF-BEH-021 recorded; small real powers: DIFF-BEH-022 recorded; late state join in sums: DIFF-BEH-023 recorded; reserved-word, unary-minus and arity-location diagnostics added to DIFF-SRC-001/002 and DIFF-BEH-005); full review 2026-08-13
+Last reviewed: 2026-11-23 (global `declare`s replayed by the JIT `metadata()` — Cranelift and interpreter C APIs, `faust` crate — and in the Cranelift factory JSON and the interpreter `.fbc` `meta_block`, an unrecorded difference closed; the `compile_options`/`filename`/implicit `name` keys C++ adds there: DIFF-API-011 recorded); 2026-11-21 (`-ftz 0|1|2` ported, with the `-ftz 2` code-generation fixes of Faust 2.95.1 / grame-cncm/faust#1407: DIFF-BEH-031 recorded, the missing option an unrecorded difference closed); 2026-11-16 (slider scale warnings checked at evaluation, ported from Faust `master-dev` `0fc389b66`: DIFF-BEH-030 recorded); 2026-11-10 (`--outline` turns locals only passed to outlined methods into members: DIFF-CLI-018 updated); 2026-11-10 (`--outline` for C++, large methods split into methods of their own: DIFF-CLI-018 recorded); 2026-11-10 (`-json` made a C++-style companion and `-O` ported: DIFF-CLI-017 recorded); 2026-11-10 (generated tables shared across clock domains also when their generator has state: DIFF-BEH-029 corrected); 2026-11-09 (Mojo large methods outlined, long straight-line blocks cut into runs, large tables packed: DIFF-BACK-010 extended); 2026-11-08 (Mojo batch `compute` state promoted to locals: DIFF-BACK-010 extension updated); 2026-11-07 (`-lang mojo` from grame-cncm/faust#1293: DIFF-BACK-010 recorded, then extended with the Rust-only batch contract `MojoOptions::batch`); 2026-11-02 (guidance for an evaluation cycle through a delay, an unresolved import and the operator a composition mismatch may have wanted: added to DIFF-BEH-005 and DIFF-BEH-018); 2026-11-01 (guidance for a section of `-`, a name of an imported file and a size beside a `waveform`: added to DIFF-BEH-005); 2026-10-31 (syntax errors in the tokens of the language: DIFF-CLI-016 recorded); 2026-10-30 (`--color` for human diagnostics, `faust-rs` and `faustprobe`: DIFF-CLI-015 recorded); 2026-10-26 (C/C++ helpers guarded as in C++, `faust_wrap_*` under `FAUST_INT_WRAP` with the C++ ones as upstream's, C `faustmaxi`/`faustmini` under `FAUSTMAXI`: DIFF-BEH-028 recorded; one bargraph per bargraph signal: DIFF-BEH-027 recorded, the merged meters of `vumeter.dsp` an unrecorded difference closed; control characters of string literals: C++ `Symbol::get` turns every newline, tab and carriage return of a label, tooltip, `declare` value or foreign-function string into a space, and the parser now does the same, an unrecorded difference closed, test `crates/compiler/tests/string_literal_control_chars.rs`; `-uim` user-interface macros ported for C and C++: DIFF-CLI-014 recorded); 2026-10-18 (codegen factorization, [analysis §9](codegen-factorization-analysis-2026-10-18-en.md#9-outcome-2026-10-18): JSON widget `address` built as C++ `PathBuilder::buildPath` builds it, an unrecorded difference closed; codebox `min`/`max` and cmajor/codebox `>>>` now as upstream; DIFF-BACK-006 extended to rust, julia and asc; DIFF-BEH-005 backend module-shape diagnostics unified; the c, cpp, rust and cmajor banners copy upstream's `author`/`copyright`/`license`/`name`/`version` keys and the rust `metadata()` replays the compilation metadata, unrecorded differences closed); 2026-10-18 (reference spelling of the applied Box constructors: DIFF-API-009 narrowed; RAD through bargraphs: DIFF-SRC-002 gap closed; partial C++ Box/Signal headers: DIFF-API-009 recorded; `freeCMemory` missing from `libfaust-c.h`: DIFF-API-010 recorded, then closed (the header now declares it); `-mdoc` not ported: DIFF-GAP-020 recorded); 2026-10-17 (block-rate work in a boolean `ondemand`: DIFF-BEH-024 recorded; `pow(x, 1)` of an init-local constant: DIFF-BEH-022 updated); 2026-10-16 (shared pattern matchers: DIFF-GAP-018 recorded, then closed; isomorphic recursion merging: DIFF-BEH-021 recorded; small real powers: DIFF-BEH-022 recorded; late state join in sums: DIFF-BEH-023 recorded; reserved-word, unary-minus and arity-location diagnostics added to DIFF-SRC-001/002 and DIFF-BEH-005); full review 2026-08-13
 
 C++ reference: `master-dev-ocpp-od-fir-2-FIR19` at `8eebea429`
 
@@ -2025,6 +2025,44 @@ to `FaustInstallPaths`. Evidence: `crates/compiler/tests/cli_architecture_paths.
 - Evidence: the comparison above (reference `8eebea429`); the headers'
   syntax check and the `box-overloads.cpp` client in
   `cargo run -p xtask -- libfaust-export-check`.
+
+### DIFF-API-011 — JIT `metadata()` lacks the keys the C++ compiler adds to the `declare`s
+
+- Status: `narrower`.
+- Closed 2026-11-23 (an unrecorded difference): the program's global
+  `declare`s never reached the JIT `metadata()`. The Cranelift factory built
+  it from the fast-lane FIR `metadata` body, which is empty, and the
+  interpreter's `meta_block` came from the same body, so
+  `metadataCCraneliftDSPInstance`, `metadataCInterpreterDSPInstance`, the
+  `faust` crate's `Dsp::metadata`, the Cranelift factory JSON `meta` and the
+  `-lang interp` `.fbc` `meta_block` all lacked them. The compiler now hands
+  them over in `FirCompileOutput::top_level_meta`, in the JSON `meta` order:
+  keys sorted, a repeated `author` as `contributor`, as C++
+  `metadata(Meta*)` lists them. The Cranelift factory cache key includes them
+  when there are any (two programs differing only by a `declare` lower to the
+  same FIR, and C++ keys its cache on the expanded source, which holds them);
+  a bitcode payload written before keeps restoring.
+- Still narrower: C++ adds keys of its own to the generated `metadata`, and
+  the JITs do not replay them:
+  - `filename` (the source file name, or `name_app` for a string), and `name`
+    when the program declares none (the C++ interpreter's `meta_block` has
+    both, checked with libfaust 2.95.3);
+  - `compile_options`, in the C++ code a `-lang llvm` JIT runs (the C++
+    interpreter leaves it out).
+  The Cranelift JSON `meta` has neither, as the faust-rs `-json` companion
+  has neither.
+- Compatibility impact: a host reading a program's `declare`s through
+  `metadata()` now finds them on both JIT backends; one reading `filename`,
+  an implicit `name` or `compile_options` there still does not (the factory's
+  name and compile options are available through `getName`/
+  `getCompileOptions`).
+- Evidence: `crates/cranelift-ffi/src/factory/declare_meta_tests.rs`
+  (string, file and bitcode-restored factories, the JSON `meta`, and the
+  cache identity), `crates/interp-ffi/tests/metadata_declares.rs` (metadata,
+  JSON and bitcode round trip),
+  `metadata_replays_the_global_declares_on_both_backends` in
+  `crates/faust/tests/api.rs`; the key order compared with the pinned
+  reference (`8eebea429`) `metadata(Meta*)` of a DSP with several `declare`s.
 
 ## 8. Internal architectural adaptations
 

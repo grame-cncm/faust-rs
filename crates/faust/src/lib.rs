@@ -70,11 +70,10 @@
 //! # Known gap
 //!
 //! [`Dsp::metadata`] returns what the backend's `metadata` entry point
-//! declares. The C++ and other text backends receive the program's
-//! `declare` lines from the compiler, but the FIR the interpreter and the
-//! Cranelift backend consume carries an empty `metadata` function, so for
-//! them only the backend's own entries appear (the C API has the same gap).
-//! The name and the parameter metadata (`[unit:dB]`...) are not affected.
+//! declares: the program's global `declare`s, in the C++ order, then the
+//! backend's own entries (Cranelift's `backend`, `cranelift-*`). The
+//! `compile_options` and `filename` entries C++ adds to its generated
+//! `metadata` are not replayed (registry `DIFF-API-011`).
 //!
 //! # Lifecycle behind the scenes
 //!

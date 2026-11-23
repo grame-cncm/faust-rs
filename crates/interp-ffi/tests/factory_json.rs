@@ -2,10 +2,11 @@
 //! `interpreter_dsp_factory::getJSON` returns: the flat `JSONUI` description.
 //! The expected strings are the output of the C++ libfaust 2.89.2 for the
 //! same programs, with two differences that come from the compiler, not from
-//! this function: faust-rs does not yet put the program's metadata in the FIR
-//! (`declare`s, and the `filename` and `name` entries the compiler adds), so
-//! the top-level `meta` is empty and `filename` too. Once it does, the
-//! expected strings become the C++ output verbatim.
+//! this function: faust-rs does not put the `filename` and `name` entries the
+//! C++ compiler adds in the interpreter's `meta_block` (registry
+//! `DIFF-API-011`; the program's `declare`s are there since 2026-11-23, see
+//! `metadata_declares.rs`), so for these programs, which declare nothing, the
+//! top-level `meta` is empty and `filename` too.
 
 use std::ffi::{CStr, CString, c_char};
 

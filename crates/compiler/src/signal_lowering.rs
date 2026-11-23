@@ -239,6 +239,27 @@ pub(crate) struct SignalLoweringContext {
     pub(crate) timing_sink: Option<TimingSink>,
 }
 
+/// Puts the program's global `declare`s at the head of an interpreter factory's
+/// `meta_block`, which `metadata()` replays and the `.fbc` serializes.
+///
+/// The block is built from the FIR `metadata` body, which is empty on the
+/// fast lane; C++ `InterpreterInstVisitor` fills it from the generated
+/// `metadata` function, which holds the `declare`s.
+fn prepend_top_level_meta(
+    meta_block: &mut Vec<codegen::backends::interp::FbcMetaInstruction>,
+    top_level_meta: &[codegen::json::JsonMetaEntry],
+) {
+    meta_block.splice(
+        0..0,
+        top_level_meta.iter().map(|entry| {
+            codegen::backends::interp::FbcMetaInstruction::new(
+                entry.key.clone(),
+                entry.value.clone(),
+            )
+        }),
+    );
+}
+
 /// Lowers signals through the transform fast lane then serializes an interpreter `.fbc`.
 ///
 /// This function reuses `lower_signals_to_fir_transform_fastlane` so that the
@@ -279,7 +300,7 @@ pub(crate) fn lower_signals_to_interp_transform_fastlane(
     })?;
     match ctx.real_type {
         RealType::Float32 => {
-            let factory: FbcDspFactory<f32> =
+            let mut factory: FbcDspFactory<f32> =
                 time_phase_with_sink(timing_sink, "interp-codegen", || {
                     generate_interp_module(&lowered.store, lowered.module, options)
                 })
@@ -287,13 +308,14 @@ pub(crate) fn lower_signals_to_interp_transform_fastlane(
                     error,
                     origins: lowered.origins.clone(),
                 })?;
+            prepend_top_level_meta(&mut factory.meta_block, &lowered.top_level_meta);
             time_phase_with_sink(timing_sink, "interp-serialize", || {
                 serialize_factory(&factory)
             })
             .map_err(LowerToInterpError::Serialize)
         }
         RealType::Float64 => {
-            let factory: FbcDspFactory<f64> =
+            let mut factory: FbcDspFactory<f64> =
                 time_phase_with_sink(timing_sink, "interp-codegen", || {
                     generate_interp_module(&lowered.store, lowered.module, options)
                 })
@@ -301,6 +323,7 @@ pub(crate) fn lower_signals_to_interp_transform_fastlane(
                     error,
                     origins: lowered.origins.clone(),
                 })?;
+            prepend_top_level_meta(&mut factory.meta_block, &lowered.top_level_meta);
             time_phase_with_sink(timing_sink, "interp-serialize", || {
                 serialize_factory(&factory)
             })
@@ -848,6 +871,9 @@ fn lower_signals_to_fir_transform_fastlane_with_timing_step(
         vector_effective_mode: lowered.vector_effective_mode,
         vector_pipeline_detail: lowered.vector_pipeline_detail,
         ui_macros: lowered.ui_macros,
+        top_level_meta: crate::json_naming::json_meta_entries_from_snapshot(
+            &output.compilation_metadata,
+        ),
     })
 }
 

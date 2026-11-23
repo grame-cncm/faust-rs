@@ -324,6 +324,10 @@ pub struct FirCompileOutput {
     /// Widgets of the interface the module shows, for the C/C++ `-uim`
     /// macros.
     pub ui_macros: Vec<transform::signal_fir::UiMacroWidget>,
+    /// The program's global `declare`s, in the JSON `meta` order: FIR
+    /// `metadata` does not carry them, and a JIT's `metadata()` replay and
+    /// factory JSON need them.
+    pub top_level_meta: Vec<codegen::json::JsonMetaEntry>,
 }
 
 /// Request payload for the artifact-centric WASM compile service used by the

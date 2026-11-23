@@ -75,6 +75,10 @@ pub struct CraneliftDspFactory {
     pub(crate) compiled_jit: Option<JitDspModule>,
     /// Native runtime descriptor derived from FIR for UI/meta/state handling.
     pub(crate) runtime: RuntimeDescriptor,
+    /// The program's global `declare`s, in the JSON `meta` order, which
+    /// `metadata()` replays before the FIR `metadata` entries and the
+    /// backend's own keys. Empty for signal and box factories.
+    pub(crate) top_level_meta: Vec<codegen::json::JsonMetaEntry>,
     /// Whether the backend lowered the FIR `compute` body (vs stub fallback).
     pub(crate) compute_body_lowered: bool,
     /// Audio input count.
