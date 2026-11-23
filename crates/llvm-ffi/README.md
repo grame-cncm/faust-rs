@@ -33,7 +33,8 @@ Phases L0 to L4 are done:
 - floating point: no fast-math flags by default, so the output is
   bit-identical to the interpreter's. `LlvmCompileOptions::fast_math` (or
   `FAUST_RS_LLVM_FAST_MATH=1` for the C/C++ API) applies the C++ backend's
-  flags, as an experiment (phase L5, decision D3 open). Its effect is measured
+  flags, as an experiment (phase L5). By decision D3, the default stays
+  without fast math. Its effect is measured
   in `porting/llvm-jit-performance-report-2026-11-23-en.md`, with the harness
   `bench/jit_bench.cpp` (`make llvm-bench` in `tests/impulse-tests`).
 

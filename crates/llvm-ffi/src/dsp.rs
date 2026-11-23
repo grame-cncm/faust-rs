@@ -67,8 +67,8 @@ pub struct LlvmCompileOptions {
     pub mem0: bool,
     /// Experimental: the C++ backend's fast-math flags (`reassoc nnan ninf
     /// nsz arcp contract`) on every floating-point instruction. Off by
-    /// default (decision D3 is open): results then differ from the
-    /// interpreter's. `FAUST_RS_LLVM_FAST_MATH=1` turns it on for the C and
+    /// default (decision D3: the LLVM output stays bit-identical to the
+    /// interpreter's); with it, results differ. `FAUST_RS_LLVM_FAST_MATH=1` turns it on for the C and
     /// C++ API.
     pub fast_math: bool,
 }

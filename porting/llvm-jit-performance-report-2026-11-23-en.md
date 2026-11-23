@@ -9,8 +9,8 @@ Status: done. Two code changes are kept, `noalias` and exact intrinsics.
 Together they take the LLVM JIT from 0.65 to 0.82 of libfaust-LLVM's
 throughput, and from 0.81 to 1.03 of a clang `-O3` build of the same FIR. The
 output stays bit-identical to the interpreter's. The experimental fast math
-reaches 0.98 of libfaust-LLVM; it stays off by default (D3 is the user's to
-decide).
+reaches 0.98 of libfaust-LLVM; it stays off by default, as the user decided
+for D3 after this report.
 
 ## 1. Method
 
@@ -227,7 +227,8 @@ second on the largest programs.
 2. **Keep O3 as the default** of `opt_level = -1`. Hosts that create
    factories interactively can pass 1 (60 % of O3's creation time, 0.96 of
    its throughput). Never recommend 0.
-3. **D3, the user's decision**, with what this report measured:
+3. **D3, decided by the user after this report: no fast math by default.**
+   What the report measured for it:
    - the exact default is 0.82 of libfaust-LLVM, and already 1.03 of clang
      without fast math on the same FIR;
    - fast math brings 0.98 of libfaust-LLVM, at the cost of bit-identity with

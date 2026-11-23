@@ -1,6 +1,6 @@
 # An LLVM JIT backend for faust-rs: what onda does, and how faust-rs could do it (2026-11-23)
 
-Status: phases L0 to L5 implemented (2026-11-23, §7.1–7.7): the FIR →
+Status: phases L0 to L5 implemented and L6 closed (2026-11-23, §7.1–7.8): the FIR →
 LLVM JIT is bit-identical to the interpreter on the self-contained corpus
 and passes the impulse tests 133/133. The libfaust LLVM C/C++ API uses its
 canonical names, with `-mem0` and both memory-manager entry points, and the
@@ -10,7 +10,8 @@ L5 measured the backend against libfaust-LLVM: with `noalias` and exact
 intrinsics it reaches 0.82 of libfaust-LLVM's throughput (0.98 with the
 experimental fast math) and 1.03 of clang `-O3` on the same FIR
 ([report](llvm-jit-performance-report-2026-11-23-en.md)). Open: D3 (fast
-math), `faustprobe --engine llvm` (§7.5), and L6 (SLEEF) if wanted.
+math, decided since: no fast math by default), `faustprobe --engine llvm`
+(§7.5). L6 (SLEEF) was closed as not justified (§7.8, D5).
 
 ## 0. Summary
 
@@ -1075,6 +1076,43 @@ Outcome (2026-11-23), in
 - The target options needed no experiment: the JIT already compiles for the
   host CPU and its features (§5.4).
 
+### 7.8 L6 entry check (2026-11-23)
+
+L6 (SLEEF vector math) was to be undertaken only if L5 showed that
+transcendental loops are where the time goes (§5.9). L5 did not: the gaps
+were aliasing, host calls of exact functions, and floating-point policy. A
+direct check bounds what vector math could bring.
+
+Method:
+
+- each corpus program is compiled by `faust-rs -lang cpp -vec -lv 1` and then
+  by clang `-O3 -march=native`, with and without
+  `-fveclib=Darwin_libsystem_m` (macOS's vector libm, the role SLEEF would
+  play);
+- the build with `-fveclib` is checked for linked `_simd_*` functions;
+- both builds are timed with the L5 harness.
+
+Result:
+
+- 131 programs compiled; 10 link a vector math function; 2 gain:
+  - `pow` (a stateless test of `pow`, 5455 → 8479 MB/s);
+  - `waveform6` (`y * sin(table(x))` per sample, 1567 → 20135 MB/s).
+- The other 8 (`osc`, `osci`, `comb_delay1/2`, `grain3`, `modulations`,
+  `tester`, `tester2`) are unchanged within noise: their vectorized call is
+  outside the hot loop or rarely executed.
+- In scalar mode, the default, a recursion makes the sample loop
+  non-vectorizable, so no program can gain.
+
+Conclusion: the entry condition is not met on this corpus. Vector math helps
+stateless per-sample transcendental code in `-vec` mode only, which the
+corpus's two winners are tests of.
+
+**Decided (user, 2026-11-23): L6 is closed as not justified, and SLEEF is out
+of scope for now (D5).** No code was written. Reopen it if a real workload,
+such as stateless waveshaping or additive synthesis in `-vec` mode, shows
+the need; the check above is the way to measure it. The script is in the
+journal entry of the day.
+
 ## 8. Risks
 
 - **LLVM version churn.** The C API is fairly stable, but `llvm-sys` follows
@@ -1111,11 +1149,15 @@ Outcome (2026-11-23), in
   reference's code paths), and the distribution form: a static minimal build
   like onda's `llvm-bootstrap`, or system shared libraries.
 - **D3**: fast math by default (C++ parity) or not (agreement with the other
-  faust-rs backends).
+  faust-rs backends). **Decided (user, 2026-11-23): no fast math by
+  default.** The LLVM output stays bit-identical to the interpreter's and
+  Cranelift's. The experimental opt-in of L5 (`LlvmCompileOptions::fast_math`,
+  `FAUST_RS_LLVM_FAST_MATH=1`) remains available.
 - **D4**: the exported names: the canonical libfaust LLVM names (recommended,
   for drop-in compatibility), or prefixed names like Cranelift's that can
   coexist with libfaust in one process.
-- **D5**: whether SLEEF vector math (L6) is in scope at all.
+- **D5**: whether SLEEF vector math (L6) is in scope at all. **Decided (user,
+  2026-11-23): not for now.** L6 is closed on the measurement of §7.8.
 
 ## 10. Registry impact
 

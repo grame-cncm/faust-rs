@@ -142,7 +142,7 @@ const FAST_MATH_FLAGS: llvm_sys::LLVMFastMathFlags = llvm_sys::LLVMFastMathAllow
     | llvm_sys::LLVMFastMathAllowReciprocal
     | llvm_sys::LLVMFastMathAllowContract;
 
-/// Experimental (phase L5, decision D3 left open): sets the C++ backend's
+/// Experimental (phase L5; decision D3 keeps it off by default): sets the C++ backend's
 /// fast-math flags on every floating-point instruction of `module` that
 /// takes them. Results then differ from the interpreter and Cranelift by
 /// reassociation, and NaN or infinity tests may fold away.
