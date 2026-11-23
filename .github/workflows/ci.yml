@@ -193,11 +193,17 @@ jobs:
           cargo clippy -p llvm-ffi --all-targets --features llvm -- -D warnings
           cargo clippy -p llvm-ffi --all-targets --features standalone-capi-globals -- -D warnings
           cargo clippy -p faust -p faust-ffi --all-targets --features llvm -- -D warnings
+          # faustprobe's `--engine llvm` (plan §7.9): code under
+          # `cfg(feature = "llvm")` that no other job compiles.
+          cargo clippy -p cranelift-ffi --all-targets --features llvm -- -D warnings
 
       - name: Test (shared LLVM)
         run: |
           cargo test -p llvm-ffi --features llvm
           cargo test -p faust --features llvm
+          # Both probe engines render the same samples
+          # (`tests/llvm_engine_probe.rs`), and faustprobe runs on LLVM.
+          cargo test -p cranelift-ffi --features llvm
 
       - name: Test (static LLVM)
         env:

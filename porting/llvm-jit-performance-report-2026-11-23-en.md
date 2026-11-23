@@ -49,7 +49,7 @@ Apple M5 (10 cores), 32 GB, macOS 26.7.3, Apple clang 21.0.0, MacPorts LLVM
 
 | Variant | What changes | Kept |
 |---|---|---|
-| `base` | HEAD before L5 (`f650b47e`) | |
+| `base` | HEAD before L5 (`daf02c9d`) | |
 | `noalias` | `noalias` on the pointer parameters of the host entry points (`compute`, `instanceConstants`, `instanceResetUserInterface`, `instanceClear`, `staticInit`), as libfaust declares them | yes |
 | `intrinsics` | `noalias`, plus exact LLVM intrinsics in place of 11 host math calls (§3.2) | yes |
 | `intrinsics-fast` | `intrinsics`, plus the experimental fast-math flags (`FAUST_RS_LLVM_FAST_MATH=1`) | opt-in |
