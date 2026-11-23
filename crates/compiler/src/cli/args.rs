@@ -39,6 +39,10 @@ pub enum CliLang {
     Interp,
     #[value(alias = "jl")]
     Julia,
+    /// LLVM IR (text on stdout, bitcode with `-o`), as C++ `faust -lang
+    /// llvm`. Only in the `faust-rs` built by `llvm-ffi` (`--features llvm`),
+    /// which registers the backend ([`super::hooks`]).
+    Llvm,
     Mojo,
     #[value(alias = "rs")]
     Rust,

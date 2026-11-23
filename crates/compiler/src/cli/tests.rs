@@ -358,6 +358,7 @@ fn cli_lang_tokens_are_the_expected_set_in_alphabetical_order() {
             "fir",
             "interp",
             "julia",
+            "llvm",
             "mojo",
             "rust",
             "wasm",

@@ -1016,6 +1016,7 @@ dependencies = [
  "ffi-common",
  "fir",
  "llvm-sys",
+ "mimalloc",
  "serde",
  "serde_json",
 ]

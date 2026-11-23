@@ -108,6 +108,30 @@ pub(crate) fn run_fir_fixture_mode(cli: &CliArgs, fixture_name: &str, mode_count
         return;
     }
 
+    if matches!(cli.lang, Some(CliLang::Llvm)) {
+        let Some(emit) = super::hooks::llvm_emitter() else {
+            eprintln!("{}", super::hooks::LLVM_NOT_BUILT);
+            std::process::exit(2);
+        };
+        let request = super::hooks::LlvmRequest {
+            store: &store,
+            module,
+            double: cli.compile.double,
+            textual: cli.output.is_none(),
+        };
+        match emit(&request) {
+            Ok(bytes) => emit_binary_output(&bytes, cli.output.as_ref()),
+            Err(err) => {
+                eprintln!("LLVM fixture codegen failed: {err}");
+                std::process::exit(1);
+            }
+        }
+        if cli.dump_json {
+            emit_fixture_json_companion(cli, &store, module, "llvm");
+        }
+        return;
+    }
+
     if matches!(cli.lang, Some(CliLang::Wasm)) {
         match generate_wasm_module(
             &store,

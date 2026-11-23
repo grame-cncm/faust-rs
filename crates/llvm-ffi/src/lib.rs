@@ -61,6 +61,8 @@ mod ui;
 #[cfg(feature = "llvm")]
 pub use dsp::{LlvmCompileOptions, LlvmDspFactory, LlvmDspInstance};
 #[cfg(feature = "llvm")]
+pub use serial::emit_for_cli;
+#[cfg(feature = "llvm")]
 pub use ui::{Control, ControlKind};
 
 /// Failure of an LLVM backend operation.

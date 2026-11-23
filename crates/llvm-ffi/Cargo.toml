@@ -30,6 +30,7 @@ llvm = [
   "dep:serde",
   "dep:serde_json",
   "dep:base64",
+  "dep:mimalloc",
 ]
 # Exports the globals every libfaust API shares (`getCLibFaustVersion`,
 # `startMTDSPFactories`, `stopMTDSPFactories`, `freeCMemory`) for an LLVM
@@ -59,6 +60,9 @@ clap = { workspace = true, optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 base64 = { version = "0.23", optional = true }
+# The allocator of the `faust-rs` binary, as `compiler`'s binary chooses it
+# (the front end is allocator-bound); no library code uses it.
+mimalloc = { version = "0.1.52", optional = true }
 
 [dev-dependencies]
 codegen = { path = "../codegen" }
@@ -73,6 +77,18 @@ cc = "1"
 name = "impulse-llvm"
 path = "src/bin/impulse_llvm.rs"
 required-features = ["llvm"]
+
+# `faust-rs` with `-lang llvm` (decision D1, option b): the whole faust-rs
+# command line (`compiler::cli`) with the LLVM emitter registered. The default
+# `faust-rs` is `compiler`'s; this one exists only in an LLVM build. Both share
+# the name, so one cargo invocation must not build both (none of the gates
+# does). `doc = false` as for `compiler`'s, whose rustdoc directory would
+# collide with libfaust-rs's `faust_rs`.
+[[bin]]
+name = "faust-rs"
+path = "src/bin/faust_rs.rs"
+required-features = ["llvm"]
+doc = false
 
 [lints.rust]
 unsafe_code = "allow" # Every LLVM C API call through llvm-sys is an unsafe foreign call.

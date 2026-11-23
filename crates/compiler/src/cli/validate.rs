@@ -283,6 +283,7 @@ pub(crate) fn validate_cli_arguments(cli: &CliArgs) -> Option<usize> {
                 CliLang::Fir
                     | CliLang::Interp
                     | CliLang::Cranelift
+                    | CliLang::Llvm
                     | CliLang::Wasm
                     | CliLang::Wast
                     | CliLang::Asc

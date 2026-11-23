@@ -524,6 +524,62 @@ pub(crate) fn run_source_mode(
         return;
     }
 
+    if matches!(cli.lang, Some(CliLang::Llvm)) {
+        // The backend is in `llvm-ffi`, an adapter `compiler` may not depend
+        // on: its `faust-rs` registers it (`hooks`), this one does not.
+        let Some(emit) = super::hooks::llvm_emitter() else {
+            eprintln!("{}", super::hooks::LLVM_NOT_BUILT);
+            std::process::exit(2);
+        };
+        let mut timer = CompilationTimer::new(
+            cli.timeout,
+            cli.compilation_time,
+            cli.error_format,
+            cli.error_verbosity,
+        );
+        let compiler = compiler_from_cli(cli, Some(std::sync::Arc::clone(cancel)));
+        let result = compiler.compile_file_to_fir_with_lane(
+            input_path,
+            &cli.import_dir,
+            selected_codegen_lane(cli).into_compiler_lane(),
+        );
+        timer.phase("FIR");
+        match result {
+            Ok(out) => {
+                // C++ `faust -lang llvm`: the IR text on stdout, the bitcode
+                // in an `-o` file whatever its extension (`compileLLVM`).
+                let textual = cli.output.is_none();
+                let request = super::hooks::LlvmRequest {
+                    store: &out.store,
+                    module: out.module,
+                    double: cli.compile.double,
+                    textual,
+                };
+                match emit(&request) {
+                    Ok(bytes) => {
+                        timer.phase("llvm-codegen");
+                        emit_binary_output(&bytes, cli.output.as_ref());
+                        if cli.dump_json {
+                            emit_cli_json_companion_for_backend(
+                                &compiler,
+                                cli,
+                                input_path,
+                                CliLang::Llvm,
+                            );
+                        }
+                    }
+                    Err(message) => {
+                        eprintln!("LLVM backend failed: {message}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            Err(err) => report_pipeline_failure("LLVM FIR pipeline failed", &err, cli),
+        }
+        timer.total();
+        return;
+    }
+
     if matches!(cli.lang, Some(CliLang::Asc)) {
         let mut timer = CompilationTimer::new(
             cli.timeout,

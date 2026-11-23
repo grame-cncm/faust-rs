@@ -44,6 +44,24 @@
 // `cargo build`/`check`/`clippy`/`test` directly.
 #![deny(missing_docs)]
 
+// The `faust-rs` command line refers to this crate as `compiler::`, as it did
+// when it lived in the binary alone.
+extern crate self as compiler;
+
+/// The `faust-rs` command line: argument parsing, the per-backend emission
+/// ladders and the launcher ([`cli::launch`]).
+///
+/// In the library rather than in the binary so that a second `faust-rs`,
+/// linked by a crate that may depend on an adapter, can run the same command
+/// line with one more backend registered ([`cli::hooks`]): `llvm-ffi`'s
+/// `faust-rs` adds `-lang llvm` this way (plan
+/// `porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md` §7.10,
+/// decision D1). Not a stable API.
+#[doc(hidden)]
+#[allow(missing_docs)]
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cli;
+
 pub mod diagnostics_human;
 pub mod diagnostics_json;
 pub mod enrobage;

@@ -545,6 +545,7 @@ use soundfile::Soundfile
 
 ## compiler
 const FTZ_MASK_BACKENDS
+const LLVM_NOT_BUILT
 enum CliLang
 enum CliSignalFirLane
 enum CompilerError
@@ -759,6 +760,8 @@ fn format_diagnostics_json
 fn format_diagnostics_json_with_verbosity
 fn golden_snapshot
 fn golden_snapshot_from_file
+fn launch
+fn llvm_emitter
 fn make_output_file
 fn maybe_print_error_format_help
 fn merge_import_search_paths
@@ -766,6 +769,7 @@ fn normalize_legacy_args
 fn open_arch_stream
 fn print_bundle
 fn print_global_usage_and_exit
+fn register_llvm_emitter
 fn render_complete_diagnostics_v2_json
 fn render_cranelift_module_report
 fn render_cranelift_report
@@ -798,6 +802,7 @@ fn wrap_backend_with_architecture
 fn wrap_cpp_with_architecture
 fn wrap_cpp_with_remote_architecture
 mod args
+mod cli
 mod diagnostics
 mod diagnostics_human
 mod diagnostics_json
@@ -805,6 +810,7 @@ mod enrobage
 mod execution
 mod expand
 mod fixture_mode
+mod hooks
 mod remote_fetch
 mod runner
 mod source_mode
@@ -830,6 +836,7 @@ struct FirCompileOutput
 struct FirVerifyOptions
 struct GenerateAuxFilesRequest
 struct HumanRenderOptions
+struct LlvmRequest
 struct SignalCompileOutput
 struct StderrColor
 struct StreamCopyConfig
@@ -839,6 +846,7 @@ struct WasmArtifactBundle
 struct WasmArtifactRequest
 struct WrappedCppCode
 trait RemoteUrlPolicy
+type LlvmEmitter
 use codegen::memory_layout::MemoryLayoutFlavor
 use compile_options
 use compiler::diagnostics_human
@@ -2017,6 +2025,7 @@ fn LlvmDspInstance::instance_reset_user_interface
 fn LlvmDspInstance::num_inputs
 fn LlvmDspInstance::num_outputs
 fn LlvmDspInstance::set_field
+fn emit_for_cli
 fn is_available
 fn llvm_version
 fn self_test
@@ -2034,6 +2043,7 @@ struct MemoryManagerGlue
 type LegacyAllocateFn
 type LegacyDestroyFn
 use dsp
+use serial::emit_for_cli
 use ui
 
 ## normalize

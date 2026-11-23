@@ -12,7 +12,7 @@ experimental fast math) and 1.03 of clang `-O3` on the same FIR
 ([report](llvm-jit-performance-report-2026-11-23-en.md)). Open: D3 (fast
 math, decided since: no fast math by default), `faustprobe --engine llvm`
 (§7.5, done since: §7.9). L6 (SLEEF) was closed as not justified (§7.8,
-D5).
+D5). D1 was decided and `faust-rs -lang llvm` implemented (§7.10).
 
 ## 0. Summary
 
@@ -1182,6 +1182,72 @@ Outcome (2026-11-23): implemented as designed, every criterion met.
 - On this machine, faustprobe's `--time` gives `freeverb` 1325× real time
   on LLVM against 721× on Cranelift, with the same statistics.
 
+### 7.10 `faust-rs -lang llvm` plan (D1, option b, 2026-11-23)
+
+User decision: **D1 is option (b)**, `faust-rs -lang llvm` itself, through a
+registration hook in `compiler`.
+
+The constraint is the layer rule. The `faust-rs` CLI is built in `compiler`,
+a core crate, which may not depend on `llvm-ffi`, an adapter. A `faust-rs`
+binary that knows LLVM must therefore be linked by a crate that depends on
+both, and the CLI must be reachable from such a crate.
+
+Design:
+
+- **The CLI moves into the `compiler` library** as `compiler::cli`
+  (`#[doc(hidden)]`), unchanged. Its sources already sit under `src/cli/`.
+  `extern crate self as compiler;` keeps its `compiler::` paths valid, and
+  `code-graphs` already reads those files, so the public-API baseline does
+  not move.
+  - The launcher (512 MiB compiler thread, panic report) becomes
+    `compiler::cli::launch`.
+  - `crates/compiler/src/main.rs` keeps the allocator choice (`mimalloc`) and
+    calls `launch`.
+- **The hook**: `compiler::cli::hooks::register_llvm_emitter(fn)`. The emitter
+  takes the FIR module, the precision and the `-mem0` mode, and whether the
+  output is text, and returns the bytes.
+  - `CliLang::Llvm` always exists.
+  - With no emitter registered, `-lang llvm` fails with a message that names
+    the build to use, instead of clap's "invalid value".
+- **The second `faust-rs` binary**: `crates/llvm-ffi/src/bin/faust_rs.rs`,
+  `required-features = ["llvm"]`, `doc = false`. Its `main` registers the
+  LLVM emitter and calls `launch`, with the same allocator. Build:
+  `cargo build --release -p llvm-ffi --features llvm --bin faust-rs`.
+  - The default workspace build still produces only `compiler`'s
+    `faust-rs`.
+  - The two binaries share a name, so they collide only in a single cargo
+    invocation that builds both, which no gate does; this is documented.
+- **The output follows C++ `-lang llvm`** (`libcode.cpp`, `compileLLVM` and
+  the factory's `write`):
+  - without `-o`, the module's IR text goes to stdout;
+  - with `-o FILE`, the bitcode, whatever the file's extension;
+  - the module is unoptimized (`opt_level` 0), as C++ writes it before any
+    JIT. A reader (`readDSPFactoryFromBitcode`, `readCDSPFactoryFromIR`)
+    optimizes it at its own level. It carries the faust-rs manifest
+    (phase L4), not C++'s `getJSON`.
+  - `-mem0` is refused (phase L4 limit), and so is `--architecture`.
+  - `--json` writes the companion JSON as for the other backends.
+
+Pass criteria:
+
+- the LLVM `faust-rs` writes IR text to stdout and bitcode to `-o`; both
+  read back through the L4 readers and render like a direct compile;
+- the default `faust-rs` rejects `-lang llvm` with the build hint, and its
+  tests (now library tests) pass unchanged;
+- the `cli-parser-check`, `ffi-boundary-check` and `code-graphs --check`
+  gates pass.
+
+Outcome (2026-11-23): implemented as designed, every criterion met.
+
+- `crates/llvm-ffi/tests/cli.rs`: stdout IR and `-o` bitcode render like a
+  direct compile once read back; `-o x.ll` writes the same bitcode; the rest
+  of the command line (`-lang cpp`) is unchanged; `-mem0` is refused.
+- `crates/compiler/tests/cli_lang_llvm.rs`: the default `faust-rs` exits 2
+  with the build command, not clap's "invalid value".
+- The CLI's own tests now run as library tests (`cargo test -p compiler
+  --lib`), and the `-lang` token list includes `llvm`. `--fir-fixture` mode
+  takes `-lang llvm` too.
+
 ## 8. Risks
 
 - **LLVM version churn.** The C API is fairly stable, but `llvm-sys` follows
@@ -1211,7 +1277,8 @@ Outcome (2026-11-23): implemented as designed, every criterion met.
 
 ## 9. Decisions for the user
 
-- **D1**: where `-lang llvm` lives: (a) a binary of `llvm-ffi`
+- **D1** (decided by the user, 2026-11-23: option (b), implemented in
+  §7.10): where `-lang llvm` lives: (a) a binary of `llvm-ffi`
   (recommended), (b) a registration hook in `compiler`, or (c) an `unsafe`
   exception for a core crate.
 - **D2**: the pinned LLVM major (21 recommended, to match onda and the C++

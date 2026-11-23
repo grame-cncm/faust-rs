@@ -232,7 +232,7 @@ cargo run -p compiler -- --svg tests/corpus/rep_01_passthrough.dsp
 
 See [SVG diagram options](#7-svg-block-diagram-generation) for the layout flags.
 
-### `--lang asc|c|cmajor|codebox|codebox-test|cpp|cranelift|fir|interp|julia|mojo|rust|wasm|wast`
+### `--lang asc|c|cmajor|codebox|codebox-test|cpp|cranelift|fir|interp|julia|llvm|mojo|rust|wasm|wast`
 
 Faust-style backend language selector.
 
@@ -257,6 +257,25 @@ For the backends that also have a dedicated flag, `-lang c`, `-lang cpp`,
 `--dump-c`, `--dump-cpp`, `--dump-fir`, `--dump-interp` and
 `--dump-cranelift`. The rest (`asc`, `cmajor`, `codebox`, `codebox-test`,
 `julia`, `mojo`, `rust`, `wasm`, `wast`) are reachable only through `-lang`.
+
+`llvm` exists only in the `faust-rs` built with LLVM 21, the one `llvm-ffi`
+builds (the LLVM backend lives in that crate, which `compiler` may not depend
+on):
+
+```bash
+LLVM_SYS_211_PREFIX=/path/to/llvm-21 cargo build --release -p llvm-ffi --features llvm --bin faust-rs
+faust-rs -lang llvm foo.dsp              # LLVM IR text on stdout
+faust-rs -lang llvm foo.dsp -o foo.bc    # bitcode
+```
+
+As C++ `faust -lang llvm`, the module is not optimized, and an `-o` file gets
+the bitcode whatever its extension. The module embeds faust-rs's manifest
+instead of C++'s `getJSON` function, so the libfaust-rs LLVM readers
+(`readDSPFactoryFromBitcode`, `readDSPFactoryFromIR`) load it; C++ libfaust
+does not. `-mem0` and `--architecture` are refused. Both `faust-rs` binaries
+are written to `target/<profile>/faust-rs`, the last one built winning; the
+LLVM one does everything the other does. In the default `faust-rs`, `-lang
+llvm` fails with the build command above.
 
 `codebox-test` is a second spelling of the `codebox` backend (RNBO codebox)
 that prefixes generated parameter names with `RB_`; it changes only naming,

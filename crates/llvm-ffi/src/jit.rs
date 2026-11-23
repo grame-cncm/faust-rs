@@ -291,7 +291,7 @@ impl Module {
 
     /// Parses a module from bitcode, in a context of its own.
     pub(crate) fn parse_bitcode(bitcode: &[u8]) -> Result<Self, LlvmError> {
-        let buffer = memory_buffer(bitcode, "faust_bitcode")?;
+        let buffer = memory_buffer(bitcode, "faust_dsp")?;
         // SAFETY: a fresh context owned by its guard; the reader does not take
         // the buffer, whose guard disposes of it. The variant returning a
         // message is used on purpose: `LLVMParseBitcodeInContext2` reports

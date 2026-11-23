@@ -30,6 +30,10 @@ Phases L0 to L4 are done:
   libfaust). This works for the host target only, and not for `-mem0`
   factories. The files embed a faust-rs manifest, so C++ libfaust cannot read
   them, nor faust-rs read C++ libfaust's.
+- `faust-rs -lang llvm` (decision D1): this crate builds a `faust-rs` with
+  the LLVM backend registered (`cargo build --release -p llvm-ffi --features
+  llvm --bin faust-rs`). It writes the module's IR text on stdout, or its
+  bitcode to `-o`, as C++ `faust -lang llvm` does;
 - floating point: no fast-math flags by default, so the output is
   bit-identical to the interpreter's. `LlvmCompileOptions::fast_math` (or
   `FAUST_RS_LLVM_FAST_MATH=1` for the C/C++ API) applies the C++ backend's

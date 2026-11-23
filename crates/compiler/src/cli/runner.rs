@@ -232,6 +232,7 @@ pub fn cli_lang_name(lang: CliLang) -> &'static str {
         CliLang::Codebox => "codebox",
         CliLang::CodeboxTest => "codebox-test",
         CliLang::Julia => "julia",
+        CliLang::Llvm => "llvm",
         CliLang::Mojo => "mojo",
         CliLang::Rust => "rust",
         CliLang::Wasm => "wasm",

@@ -244,3 +244,33 @@ pub(crate) fn from_base64(text: &str) -> Result<Vec<u8>, LlvmError> {
         .decode(text.trim())
         .map_err(|err| LlvmError::Usage(format!("invalid base64: {err}")))
 }
+
+/// The emitter of `faust-rs -lang llvm` (`compiler::cli::hooks`), registered
+/// by this crate's `faust-rs` binary (plan §7.10, decision D1).
+///
+/// As C++ `faust -lang llvm` (`compileLLVM`): the module is not optimized
+/// (`opt_level` 0) and is written as IR text for stdout or as bitcode for an
+/// `-o` file. It carries the faust-rs manifest, so the L4 readers
+/// (`read_bitcode`, `readCDSPFactoryFromIR`, ...) load it, optimizing it at
+/// their own level.
+///
+/// # Errors
+/// The backend's error: an unsupported construct, or a failing LLVM step.
+pub fn emit_for_cli(request: &compiler::cli::hooks::LlvmRequest<'_>) -> Result<Vec<u8>, String> {
+    let factory = LlvmDspFactory::from_fir(
+        request.store,
+        request.module,
+        &LlvmCompileOptions {
+            double: request.double,
+            opt_level: 0,
+            ..LlvmCompileOptions::default()
+        },
+    )
+    .map_err(|err| err.to_string())?;
+    if request.textual {
+        factory.write_ir().map(String::into_bytes)
+    } else {
+        factory.write_bitcode()
+    }
+    .map_err(|err| err.to_string())
+}
