@@ -32,7 +32,8 @@ use crate::jit::{HostJit, Module};
 use crate::lower::ir::Ir;
 use crate::lower::{Field, LowerOptions, lower_module};
 use crate::sys::Owned;
-use crate::ui::{Control, collect_controls};
+use crate::ui::{Control, controls};
+use codegen::backends::runtime_descriptor::{RuntimeDescriptor, build_runtime_descriptor};
 
 type InitFn = unsafe extern "C" fn(*mut c_void, i32);
 type ResetFn = unsafe extern "C" fn(*mut c_void);
@@ -53,6 +54,10 @@ pub struct LlvmCompileOptions {
     /// Host addresses bound to `fvariable` names. An unbound one is looked
     /// up among the process's symbols, as the C++ LLVM backend does.
     pub extern_variables: HashMap<String, usize>,
+    /// Foreign function names to call among the process's symbols, with the
+    /// types of their `ffunction` declaration: C++ `registerForeignFunction`,
+    /// which registers a name only.
+    pub process_functions: Vec<String>,
 }
 
 impl Default for LlvmCompileOptions {
@@ -63,6 +68,7 @@ impl Default for LlvmCompileOptions {
             keep_ir: false,
             extern_functions: HashMap::new(),
             extern_variables: HashMap::new(),
+            process_functions: Vec::new(),
         }
     }
 }
@@ -77,6 +83,7 @@ struct Compiled {
     instance_clear: Option<ResetFn>,
     static_init: Option<InitFn>,
     fields: HashMap<String, Field>,
+    runtime: RuntimeDescriptor,
     controls: Vec<Control>,
     layout: Layout,
     num_inputs: usize,
@@ -126,12 +133,7 @@ impl LlvmDspFactory {
         opt_level: u32,
     ) -> Result<Self, LlvmError> {
         let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
-        let options = CompileOptionArgs::from_argv(&argv).map_err(LlvmError::Frontend)?;
-        refuse_unsupported_options(&options)?;
-        let compiler = options.apply(Compiler::new());
-        let fir = compiler
-            .compile_source_to_fir_with_lane(name, source, SignalFirLane::TransformFastLane)
-            .map_err(|err| LlvmError::Frontend(err.to_string()))?;
+        let (fir, options) = source_to_fir(name, source, &argv)?;
         Self::from_fir(
             &fir.store,
             fir.module,
@@ -155,16 +157,7 @@ impl LlvmDspFactory {
         opt_level: u32,
     ) -> Result<Self, LlvmError> {
         let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
-        let options = CompileOptionArgs::from_argv(&argv).map_err(LlvmError::Frontend)?;
-        refuse_unsupported_options(&options)?;
-        let extra = ffi_common::args::parse_ffi_compile_args(&argv)
-            .map_err(LlvmError::Frontend)?
-            .search_paths;
-        let search_paths = compiler::merge_import_search_paths(path, &extra);
-        let fir = options
-            .apply(Compiler::new())
-            .compile_file_to_fir_with_lane(path, &search_paths, SignalFirLane::TransformFastLane)
-            .map_err(|err| LlvmError::Frontend(err.to_string()))?;
+        let (fir, options) = file_to_fir(path, &argv)?;
         Self::from_fir(
             &fir.store,
             fir.module,
@@ -235,6 +228,11 @@ impl LlvmDspFactory {
         self.compiled.ir.as_deref()
     }
 
+    /// The FIR-derived descriptor the C API replays (UI, metadata).
+    pub(crate) fn runtime(&self) -> &RuntimeDescriptor {
+        &self.compiled.runtime
+    }
+
     /// The widgets of the program, in declaration order.
     #[must_use]
     pub fn controls(&self) -> &[Control] {
@@ -269,9 +267,51 @@ impl LlvmDspFactory {
     }
 }
 
+/// Faust source to FIR (fast lane) with the options of `argv` (`-I` adds
+/// import directories).
+pub(crate) fn source_to_fir(
+    name: &str,
+    source: &str,
+    argv: &[String],
+) -> Result<(compiler::FirCompileOutput, CompileOptionArgs), LlvmError> {
+    let options = CompileOptionArgs::from_argv(argv).map_err(LlvmError::Frontend)?;
+    refuse_unsupported_options(&options)?;
+    let search_paths = ffi_common::args::parse_ffi_compile_args(argv)
+        .map_err(LlvmError::Frontend)?
+        .search_paths;
+    let fir = options
+        .apply(Compiler::new())
+        .compile_source_to_fir_with_lane_and_search_paths(
+            name,
+            source,
+            &search_paths,
+            SignalFirLane::TransformFastLane,
+        )
+        .map_err(|err| LlvmError::Frontend(err.to_string()))?;
+    Ok((fir, options))
+}
+
+/// A Faust file to FIR, with the search-path rules of the Cranelift factory.
+pub(crate) fn file_to_fir(
+    path: &std::path::Path,
+    argv: &[String],
+) -> Result<(compiler::FirCompileOutput, CompileOptionArgs), LlvmError> {
+    let options = CompileOptionArgs::from_argv(argv).map_err(LlvmError::Frontend)?;
+    refuse_unsupported_options(&options)?;
+    let extra = ffi_common::args::parse_ffi_compile_args(argv)
+        .map_err(LlvmError::Frontend)?
+        .search_paths;
+    let search_paths = compiler::merge_import_search_paths(path, &extra);
+    let fir = options
+        .apply(Compiler::new())
+        .compile_file_to_fir_with_lane(path, &search_paths, SignalFirLane::TransformFastLane)
+        .map_err(|err| LlvmError::Frontend(err.to_string()))?;
+    Ok((fir, options))
+}
+
 /// Refuses the compile options the backend does not implement, rather than
 /// compiling something else than what was asked.
-fn refuse_unsupported_options(options: &CompileOptionArgs) -> Result<(), LlvmError> {
+pub(crate) fn refuse_unsupported_options(options: &CompileOptionArgs) -> Result<(), LlvmError> {
     if options.memory_manager {
         return Err(LlvmError::Unsupported(
             "-mem0: the custom memory manager is not implemented by the LLVM backend yet"
@@ -308,10 +348,12 @@ fn compile(
             module,
             &LowerOptions {
                 externs: &options.extern_functions,
+                process_functions: &options.process_functions,
             },
         )?
     };
-    let controls = collect_controls(store, module);
+    let runtime = build_runtime_descriptor(store, module).map_err(LlvmError::Unsupported)?;
+    let controls = controls(&runtime);
     target.verify()?;
     crate::opt::optimize(&target, &triple, options.opt_level)?;
     target.verify()?;
@@ -363,6 +405,7 @@ fn compile(
             instance_clear,
             static_init,
             fields: lowered.fields.into_iter().collect(),
+            runtime,
             controls,
             layout,
             num_inputs: lowered.num_inputs,
@@ -583,6 +626,40 @@ impl LlvmDspInstance {
             }
         }
         true
+    }
+
+    /// The address of the `dsp` field `name` in this instance's state: a
+    /// widget zone for the C API's `UIGlue` replay.
+    pub(crate) fn field_ptr(&mut self, name: &str) -> Option<*mut u8> {
+        let field = self.compiled.fields.get(name)?;
+        Some(self.state.wrapping_add(field.offset as usize))
+    }
+
+    /// The sample rate the compiled `instanceConstants` stored, read from
+    /// the descriptor's sample-rate field (C++ `getSampleRate`), or 0.
+    pub(crate) fn sample_rate(&self) -> i32 {
+        self.compiled
+            .runtime
+            .sample_rate_fields
+            .iter()
+            .find_map(|name| self.field(name))
+            .map_or(0, |rate| rate as i32)
+    }
+
+    /// Runs `compute` on raw channel arrays, as the C API receives them.
+    ///
+    /// # Safety
+    ///
+    /// `inputs` and `outputs` must point to the program's number of channel
+    /// pointers, each to at least `count` samples of its precision.
+    pub(crate) unsafe fn compute_raw(
+        &mut self,
+        count: i32,
+        inputs: *mut *mut c_void,
+        outputs: *mut *mut c_void,
+    ) {
+        // SAFETY: the caller's contract; the state is this instance's.
+        unsafe { (self.compiled.compute)(self.dsp(), count, inputs, outputs) };
     }
 
     /// Writes `pointer` to the pointer field `name`: a soundfile zone, which

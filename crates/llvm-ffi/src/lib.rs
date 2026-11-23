@@ -8,7 +8,7 @@
 //! - It is an adapter crate because every LLVM C API call is `unsafe`, which
 //!   the core crates forbid.
 //!
-//! # Current status: phases L0 to L2
+//! # Current status: phases L0 to L2 and L3a
 //! - The `llvm` cargo feature, off by default, links LLVM 21 (`build.rs`) and
 //!   compiles the C++ target-initialization shim (`native/shim.cpp`). Without
 //!   it the crate is a stub: [`is_available`] is `false` and [`self_test`]
@@ -16,23 +16,28 @@
 //! - `LlvmDspFactory` compiles a FIR module, Faust source or a Faust file to
 //!   native code (`lower`, `opt`, `jit`); `LlvmDspInstance` drives its
 //!   compiled lifecycle and `compute`; `controls()` lists its widgets (`ui`).
-//!   Tables, soundfiles, foreign functions and variables, `-double`, `-vec`
-//!   and clocked domains are lowered: the output is bit-identical to the
-//!   interpreter's on the self-contained corpus and passes the 133 impulse
-//!   tests (`impulse-llvm`, plan §7.2–7.3).
-//! - `-mem0` is refused (`LlvmError::Unsupported`), never ignored: phase L3,
-//!   with the C API; DIFF-GAP-010 is unchanged.
+//!   The output is bit-identical to the interpreter's on the self-contained
+//!   corpus and passes the 133 impulse tests (`impulse-llvm`, plan
+//!   §7.2–7.3).
+//! - `capi` is the libfaust LLVM C API under its canonical names
+//!   (`include/llvm-dsp-c.h`, `include/llvm-dsp.h`), plan §7.4.
+//! - `-mem0` is refused (`LlvmError::Unsupported`), never ignored: phase
+//!   L3b. Serialization is phase L4.
 //!
 //! # C++ provenance
 //! - Counterpart of `compiler/generator/llvm/` (`llvm_dynamic_dsp_aux.cpp`,
 //!   `llvm_instructions.hh`) in the pinned C++ reference. The C++ backend uses
 //!   MCJIT; this crate uses ORC `LLJIT`, as onda does (plan §2.6, §3).
-//!   API mapping status: `deferred` (phase L3).
+//!   API mapping status: per function in
+//!   `porting/llvm-dsp-ffi-parity-matrix-en.md`.
 
 #![allow(unsafe_code)] // LLVM C API calls are unsafe foreign calls.
+#![allow(non_snake_case)] // The C API keeps the libfaust symbol names.
 
 use std::fmt;
 
+#[cfg(feature = "llvm")]
+pub mod capi;
 #[cfg(feature = "llvm")]
 mod dsp;
 #[cfg(feature = "llvm")]

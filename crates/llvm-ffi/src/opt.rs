@@ -85,3 +85,13 @@ pub(crate) fn optimize(module: &Module, triple: &str, level: u32) -> Result<(), 
     }
     Ok(())
 }
+
+/// The host target as C++ `getDSPMachineTarget` gives it: `<triple>:<cpu>`.
+pub(crate) fn host_target() -> String {
+    // SAFETY: both strings are LLVM's and disposed of by `take_message`.
+    unsafe {
+        let triple = take_message(llvm_sys::target_machine::LLVMGetDefaultTargetTriple());
+        let cpu = take_message(LLVMGetHostCPUName());
+        format!("{triple}:{cpu}")
+    }
+}

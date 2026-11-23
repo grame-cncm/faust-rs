@@ -2,7 +2,7 @@
 //!
 //! This crate owns the canonical `libfaust-rs` artifacts (`staticlib` + `cdylib`).
 //! The FFI crates (`interp-ffi`, `cranelift-ffi`, `box-ffi`, `signal-ffi`,
-//! `libfaust-ffi`) are linked as Rust libraries and their exported `extern "C"`
+//! `libfaust-ffi`, and `llvm-ffi` with the `llvm` feature) are linked as Rust libraries and their exported `extern "C"`
 //! symbols are distributed through this single top-level library.
 
 // Same allocator as the `faust-rs` binary, for the same measured reason: the
@@ -33,5 +33,8 @@ pub use interp_ffi as interp;
 /// Backend-agnostic libfaust C API surface (`expandDSP*`, `generateAuxFiles*`,
 /// `generateSHA1`).
 pub use libfaust_ffi as libfaust;
+/// LLVM backend C API surface (`llvm-dsp-c.h`), with the `llvm` feature.
+#[cfg(feature = "llvm")]
+pub use llvm_ffi as llvm;
 /// Signal manipulation C API surface.
 pub use signal_ffi as signal_api;

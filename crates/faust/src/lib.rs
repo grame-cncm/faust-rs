@@ -8,8 +8,9 @@
 //!
 //! # Model
 //!
-//! One model for the two backends, the bytecode interpreter and the Cranelift
-//! JIT, chosen by [`CompileOptions::backend`]:
+//! One model for the backends, the bytecode interpreter, the Cranelift JIT
+//! and, with the `llvm` feature, the LLVM JIT, chosen by
+//! [`CompileOptions::backend`]:
 //!
 //! - a [`Factory`] is a compiled program: its arities, its JSON description,
 //!   and the code (bytecode or machine code) every instance runs. Factories
@@ -116,6 +117,10 @@ pub enum Backend {
     Interp,
     /// The Cranelift JIT: native code, compiled when the factory is created.
     Cranelift,
+    /// The LLVM JIT: optimized native code, compiled when the factory is
+    /// created (the `llvm` feature, which needs LLVM 21).
+    #[cfg(feature = "llvm")]
+    Llvm,
 }
 
 impl fmt::Display for Backend {
@@ -123,6 +128,8 @@ impl fmt::Display for Backend {
         f.write_str(match self {
             Backend::Interp => "interp",
             Backend::Cranelift => "cranelift",
+            #[cfg(feature = "llvm")]
+            Backend::Llvm => "llvm",
         })
     }
 }
@@ -158,7 +165,8 @@ pub struct CompileOptions {
     /// [`Factory::from_file`], in the file's own directory: the order of the
     /// C++ compiler.
     pub import_dirs: Vec<PathBuf>,
-    /// The Cranelift optimisation level, 0 to 3; ignored by the interpreter.
+    /// The JIT optimisation level (Cranelift, LLVM), 0 to 3; ignored by the
+    /// interpreter.
     pub opt_level: i32,
     /// Further compiler arguments, verbatim, after the import directories
     /// (for instance `-double`, `-vec`, `-vs`, `-ss`, `-bra-tape`).

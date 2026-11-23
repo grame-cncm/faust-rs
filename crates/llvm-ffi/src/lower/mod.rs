@@ -53,6 +53,8 @@ const HOST_OBJECT_FUNCTIONS: [&str; 2] = ["buildUserInterface", "metadata"];
 pub(crate) struct LowerOptions<'a> {
     /// Host functions registered for foreign calls.
     pub(crate) externs: &'a HashMap<String, ExternFunction>,
+    /// Foreign function names resolved among the process's symbols.
+    pub(crate) process_functions: &'a [String],
 }
 
 /// A field of the `dsp` struct.
@@ -457,8 +459,22 @@ impl ModuleEnv<'_> {
         args: &[LLVMValueRef],
     ) -> Result<(LLVMValueRef, LLVMTypeRef, Vec<LLVMTypeRef>), LlvmError> {
         let ir = &self.ir;
-        let call = resolve_native_host_call(name, ret, args.len(), ir.double, self.options.externs)
-            .map_err(LlvmError::Unsupported)?;
+        let call = match resolve_native_host_call(
+            name,
+            ret,
+            args.len(),
+            ir.double,
+            self.options.externs,
+        ) {
+            Ok(call) => call,
+            // C++ `registerForeignFunction`: a name only, called with the
+            // types of its declaration and resolved among the process's
+            // symbols by the JIT.
+            Err(_) if self.options.process_functions.iter().any(|f| f == name) => {
+                return self.process_function(name, ret, args);
+            }
+            Err(reason) => return Err(LlvmError::Unsupported(reason)),
+        };
         let (params, ret_ty): (Vec<LLVMTypeRef>, LLVMTypeRef) = match &call.signature {
             Some((params, ret)) => (
                 params.iter().map(|p| self.host_type(*p)).collect(),
@@ -522,6 +538,39 @@ impl ModuleEnv<'_> {
             .borrow_mut()
             .push((llvm_name, call.address));
         Ok((value, fn_ty, params))
+    }
+
+    /// A foreign function declared under its own C name, which the JIT
+    /// resolves among the process's symbols.
+    fn process_function(
+        &self,
+        name: &str,
+        ret: &FirType,
+        args: &[LLVMValueRef],
+    ) -> Result<(LLVMValueRef, LLVMTypeRef, Vec<LLVMTypeRef>), LlvmError> {
+        let ir = &self.ir;
+        // SAFETY: valid values.
+        let mut params: Vec<LLVMTypeRef> = args
+            .iter()
+            .map(|arg| unsafe { llvm_sys::core::LLVMTypeOf(*arg) })
+            .collect();
+        let symbol = c_name(name)?;
+        // SAFETY: a declaration of valid types in the module.
+        unsafe {
+            let fn_ty = LLVMFunctionType(ir.ty(ret)?, params.as_mut_ptr(), params.len() as u32, 0);
+            let existing = LLVMGetNamedFunction(ir.module, symbol.as_ptr());
+            let value = if existing.is_null() {
+                LLVMAddFunction(ir.module, symbol.as_ptr(), fn_ty)
+            } else {
+                existing
+            };
+            if LLVMGlobalGetValueType(value) != fn_ty {
+                return Err(unsupported(format!(
+                    "`{name}` is called with two different signatures"
+                )));
+            }
+            Ok((value, fn_ty, params))
+        }
     }
 
     fn host_type(&self, typ: HostScalarType) -> LLVMTypeRef {

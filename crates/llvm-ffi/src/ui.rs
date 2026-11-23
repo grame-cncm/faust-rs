@@ -1,12 +1,12 @@
-//! The widgets of a program, read from FIR `buildUserInterface`.
+//! The widgets of a program, from the FIR-derived runtime descriptor.
 //!
-//! `buildUserInterface` is not compiled (it calls a host `UI` object): its
-//! widgets are collected here, each with the `dsp` field its zone is. Phase
-//! L2 needs them to drive buttons and install soundfiles; the L3 C API will
-//! replay them through `UIGlue` callbacks, groups and `declare`s included
-//! (the Cranelift counterpart is `cranelift-ffi/src/runtime.rs`).
+//! `buildUserInterface` and `metadata` are not compiled (they call host
+//! objects). The shared descriptor
+//! (`codegen::backends::runtime_descriptor`, also used by the Cranelift FFI)
+//! records what they declare; the C API replays its full callback stream,
+//! and [`controls`] gives the Rust API the widgets alone.
 
-use fir::{BargraphType, ButtonType, FirId, FirMatch, FirStore, SliderType, match_fir};
+use codegen::backends::runtime_descriptor::{RuntimeDescriptor, RuntimeUiItem};
 
 /// The kind of a widget.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,80 +52,72 @@ pub struct Control {
     pub field: String,
 }
 
-/// The widgets of `module`'s `buildUserInterface`, in declaration order.
-pub(crate) fn collect_controls(store: &FirStore, module: FirId) -> Vec<Control> {
-    let FirMatch::Module { functions, .. } = match_fir(store, module) else {
-        return Vec::new();
-    };
-    let FirMatch::Block(functions) = match_fir(store, functions) else {
-        return Vec::new();
-    };
-    let mut controls = Vec::new();
-    for function in functions {
-        if let FirMatch::DeclareFun {
-            name,
-            body: Some(body),
-            ..
-        } = match_fir(store, function)
-            && name == "buildUserInterface"
-        {
-            walk(store, body, &mut controls);
-        }
-    }
-    controls
-}
-
-fn walk(store: &FirStore, id: FirId, controls: &mut Vec<Control>) {
-    let control = match match_fir(store, id) {
-        FirMatch::Block(items) => {
-            for item in items {
-                walk(store, item, controls);
-            }
-            return;
-        }
-        FirMatch::AddButton { typ, label, var } => Control {
-            kind: match typ {
-                ButtonType::Button => ControlKind::Button,
-                ButtonType::Checkbox => ControlKind::CheckButton,
-            },
-            label,
-            field: var,
-        },
-        FirMatch::AddSlider {
-            typ: SliderType::Horizontal | SliderType::Vertical | SliderType::NumEntry,
-            label,
-            var,
-            init,
-            lo,
-            hi,
-            step,
-        } => Control {
-            kind: ControlKind::Slider {
-                init,
-                min: lo,
-                max: hi,
-                step,
-            },
-            label,
-            field: var,
-        },
-        FirMatch::AddBargraph {
-            typ: BargraphType::Horizontal | BargraphType::Vertical,
-            label,
-            var,
-            lo,
-            hi,
-        } => Control {
-            kind: ControlKind::Bargraph { min: lo, max: hi },
-            label,
-            field: var,
-        },
-        FirMatch::AddSoundfile { label, url, var } => Control {
-            kind: ControlKind::Soundfile { url },
-            label,
-            field: var,
-        },
-        _ => return,
-    };
-    controls.push(control);
+/// The widgets of `runtime`, in declaration order.
+pub(crate) fn controls(runtime: &RuntimeDescriptor) -> Vec<Control> {
+    runtime
+        .ui_items
+        .iter()
+        .filter_map(|item| {
+            let (kind, label, zone) = match item {
+                RuntimeUiItem::Button { label, zone } => (ControlKind::Button, label, zone),
+                RuntimeUiItem::CheckButton { label, zone } => {
+                    (ControlKind::CheckButton, label, zone)
+                }
+                RuntimeUiItem::VerticalSlider {
+                    label,
+                    zone,
+                    init,
+                    lo,
+                    hi,
+                    step,
+                }
+                | RuntimeUiItem::HorizontalSlider {
+                    label,
+                    zone,
+                    init,
+                    lo,
+                    hi,
+                    step,
+                }
+                | RuntimeUiItem::NumEntry {
+                    label,
+                    zone,
+                    init,
+                    lo,
+                    hi,
+                    step,
+                } => (
+                    ControlKind::Slider {
+                        init: *init,
+                        min: *lo,
+                        max: *hi,
+                        step: *step,
+                    },
+                    label,
+                    zone,
+                ),
+                RuntimeUiItem::HorizontalBargraph {
+                    label,
+                    zone,
+                    lo,
+                    hi,
+                }
+                | RuntimeUiItem::VerticalBargraph {
+                    label,
+                    zone,
+                    lo,
+                    hi,
+                } => (ControlKind::Bargraph { min: *lo, max: *hi }, label, zone),
+                RuntimeUiItem::Soundfile { label, url, zone } => {
+                    (ControlKind::Soundfile { url: url.clone() }, label, zone)
+                }
+                _ => return None,
+            };
+            Some(Control {
+                kind,
+                label: label.clone(),
+                field: zone.clone(),
+            })
+        })
+        .collect()
 }

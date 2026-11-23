@@ -17,7 +17,7 @@ of `py-faust-rs`, in
 3  Rust API                      faust                           safe Rust, no raw pointer
 2  C API                         interp-ffi, cranelift-ffi,      extern "C", raw pointers
                                  box-ffi, signal-ffi,
-                                 libfaust-ffi
+                                 libfaust-ffi, llvm-ffi (opt-in)
                                  -> libfaust-rs (faust-ffi)
                                  wasm-ffi (faustwasm)
 1  compiler and backends         parser ... codegen, compiler    pure Rust
@@ -71,7 +71,7 @@ crate page gives the whole table.
 | `src/factory.rs` | `Factory`: `from_file`, `from_source`, `create_dsp_instance`, `get_json`, `get_name`, `backend`, `precision` |
 | `src/dsp.rs` | `Dsp`: `compute`, `params`, `param`, `get_param_value`, `set_param_value`, `metadata`, the initialisations (`init`, `instance_init`, `instance_constants`, `instance_reset_user_interface`, `instance_clear`), `get_num_inputs`, `get_num_outputs`, `get_sample_rate`; why it is `Send` and `Sync` |
 | `src/params.rs` | `Param`, `ParamKind`; privately, the `UIGlue` walk that finds the parameters and builds their `MapUI` paths and shortnames with `codegen::shortname` (the workspace's one port of `PathBuilder`, shared with the JSON and `faustprobe`), and the `MetaGlue` sink of `Dsp::metadata` |
-| `src/backend.rs` | private: `RawFactory` and `RawInstance`, the one place that calls the C entry points of `interp-ffi` and `cranelift-ffi`, and so the crate's `unsafe` |
+| `src/backend.rs` | private: `RawFactory` and `RawInstance`, the one place that calls the C entry points of `interp-ffi`, `cranelift-ffi` and, with the `llvm` feature, `llvm-ffi`, and so the crate's `unsafe` |
 | `tests/api.rs`, `tests/ddsp.rs`, `tests/allocation.rs` | the contract on both backends: lifecycle, parameters, precision, threads; DDSP programs through the API; no allocation in `compute` |
 
 Its documentation is rustdoc: `cargo doc -p faust --open` renders it, the

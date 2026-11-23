@@ -10,14 +10,20 @@ description = "The Rust API of faust-rs: compile a Faust program to a factory, i
 name = "faust"
 crate-type = ["rlib"]
 
+[features]
+default = []
+# `Backend::Llvm`, the LLVM JIT; needs LLVM 21 (see crates/llvm-ffi/README.md).
+llvm = ["dep:llvm_ffi", "llvm_ffi/llvm"]
+
 [dependencies]
 codegen = { path = "../codegen" }
 ffi-common = { path = "../ffi-common" }
 interp_ffi = { package = "interp-ffi", path = "../interp-ffi" }
 cranelift_ffi = { package = "cranelift-ffi", path = "../cranelift-ffi", default-features = false }
+llvm_ffi = { package = "llvm-ffi", path = "../llvm-ffi", optional = true }
 
 [lints.rust]
-unsafe_code = "allow" # the facade owns the raw factory and instance pointers of the two C APIs
+unsafe_code = "allow" # the facade owns the raw factory and instance pointers of the backend C APIs
 unused_attributes = "warn"
 unused_lifetimes = "warn"
 # the crate is a contract: every public item carries its documentation

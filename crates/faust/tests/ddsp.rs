@@ -26,11 +26,20 @@ fn default_faustlibraries_root() -> std::path::PathBuf {
 const SAMPLE_RATE: i32 = 44_100;
 
 /// The configurations every example runs under.
-const CONFIGS: [(Backend, Precision); 3] = [
-    (Backend::Interp, Precision::F32),
-    (Backend::Cranelift, Precision::F32),
-    (Backend::Cranelift, Precision::F64),
-];
+fn configs() -> Vec<(Backend, Precision)> {
+    #[allow(unused_mut)]
+    let mut configs = vec![
+        (Backend::Interp, Precision::F32),
+        (Backend::Cranelift, Precision::F32),
+        (Backend::Cranelift, Precision::F64),
+    ];
+    #[cfg(feature = "llvm")]
+    configs.extend([
+        (Backend::Llvm, Precision::F32),
+        (Backend::Llvm, Precision::F64),
+    ]);
+    configs
+}
 
 fn workspace_dir(rel: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -86,7 +95,7 @@ fn for_each_config(
         return;
     };
     let body = std::sync::Arc::new(body);
-    for cfg in CONFIGS {
+    for cfg in configs() {
         let body = std::sync::Arc::clone(&body);
         let root = root.clone();
         std::thread::Builder::new()

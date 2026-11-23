@@ -22,8 +22,13 @@ llvm = [
   "dep:compiler",
   "dep:fir",
   "dep:ffi-common",
+  "dep:box-ffi",
   "dep:clap",
 ]
+# Exports the globals every libfaust API shares (`getCLibFaustVersion`,
+# `startMTDSPFactories`, `stopMTDSPFactories`, `freeCMemory`) for an LLVM
+# library linked alone; in libfaust-rs, `interp-ffi` exports them.
+standalone-capi-globals = ["llvm"]
 
 [dependencies]
 # `llvm-sys` supplies declarations only: `build.rs` does the linking
@@ -40,6 +45,7 @@ codegen = { path = "../codegen", optional = true }
 compiler = { path = "../compiler", optional = true }
 fir = { path = "../fir", optional = true }
 ffi-common = { path = "../ffi-common", optional = true }
+box-ffi = { path = "../box-ffi", optional = true, default-features = false }
 # The `impulse-llvm` runner's command line.
 clap = { workspace = true, optional = true }
 

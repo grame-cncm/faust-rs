@@ -46,7 +46,11 @@ fn allocated_by(f: impl FnOnce()) -> usize {
 fn compute_allocates_nothing_after_the_first_block() {
     const FRAMES: usize = 1024;
     let program = "process = par(i, 2, (+ ~ *(0.5)) : @(7));";
-    for backend in [Backend::Interp, Backend::Cranelift] {
+    #[allow(unused_mut)]
+    let mut backends = vec![Backend::Interp, Backend::Cranelift];
+    #[cfg(feature = "llvm")]
+    backends.push(Backend::Llvm);
+    for backend in backends {
         for precision in [Precision::F32, Precision::F64] {
             let options = CompileOptions {
                 backend,

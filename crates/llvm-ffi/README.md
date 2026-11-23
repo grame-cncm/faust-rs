@@ -4,16 +4,23 @@ The faust-rs LLVM ORC JIT backend. It is in progress: the design and its
 phases are in
 [`porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md`](../../porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md).
 
-Phases L0 to L2 are done:
+Phases L0 to L2 and L3a are done:
 
 - the build: LLVM linking, target initialization, and `self_test()`;
 - `LlvmDspFactory` / `LlvmDspInstance`: FIR, Faust source or a Faust file to
   native code through an ORC `LLJIT`, with the C++ lifecycle. Its output is
   bit-identical to the interpreter's on the self-contained corpus, and it
   passes the 133 impulse tests (`impulse-llvm`, `make llvm` in
-  `tests/impulse-tests`).
+  `tests/impulse-tests`);
+- the libfaust LLVM C and C++ API under its canonical names
+  ([`include/llvm-dsp-c.h`](include/llvm-dsp-c.h),
+  [`include/llvm-dsp.h`](include/llvm-dsp.h)), linked into `libfaust-rs`
+  with `cargo build -p faust-ffi --features llvm`, and
+  `faust::Backend::Llvm` with the `faust` crate's `llvm` feature. Status per
+  function: `porting/llvm-dsp-ffi-parity-matrix-en.md`.
 
-There is no C API yet (phase L3), and `-mem0` is refused (phase L3).
+Not yet available: `-mem0` and `setCMemoryManager` (phase L3b), and the
+bitcode, IR and machine-code functions (phase L4).
 
 ```rust
 let factory = llvm_ffi::LlvmDspFactory::from_source("gain.dsp", "process = *(0.5);", &[], 3)?;

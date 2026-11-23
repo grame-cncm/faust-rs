@@ -12,12 +12,19 @@ workspace = true
 name = "faust_rs"
 crate-type = ["cdylib", "staticlib"]
 
+[features]
+default = []
+# The LLVM backend's libfaust C API (`llvm-dsp-c.h`, canonical names); needs
+# LLVM 21 (see crates/llvm-ffi/README.md).
+llvm = ["dep:llvm_ffi", "llvm_ffi/llvm"]
+
 [dependencies]
 interp_ffi = { package = "interp-ffi", path = "../interp-ffi" }
 cranelift_ffi = { package = "cranelift-ffi", path = "../cranelift-ffi", default-features = false }
 box_ffi = { package = "box-ffi", path = "../box-ffi", default-features = false }
 signal_ffi = { package = "signal-ffi", path = "../signal-ffi", default-features = false }
 libfaust_ffi = { package = "libfaust-ffi", path = "../libfaust-ffi" }
+llvm_ffi = { package = "llvm-ffi", path = "../llvm-ffi", optional = true }
 
 # `faust-ffi` is a cdylib/staticlib — the final artifact for its Rust code, not
 # an rlib whose consumer picks the allocator — so selecting one here is the

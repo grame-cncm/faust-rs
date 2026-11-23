@@ -135,6 +135,7 @@ pub enum RealPrecision {
 
 pub mod codegen_error;
 pub mod host_function;
+pub mod runtime_descriptor;
 
 pub mod asc;
 pub mod c;

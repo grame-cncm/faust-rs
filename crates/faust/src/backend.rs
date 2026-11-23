@@ -36,6 +36,8 @@ fn lifecycle() -> MutexGuard<'static, ()> {
 pub(crate) enum RawFactory {
     Interp(*mut interp_ffi::types::InterpreterDspFactory),
     Cranelift(*mut cranelift_ffi::types::CraneliftDspFactory),
+    #[cfg(feature = "llvm")]
+    Llvm(*mut llvm_ffi::capi::CFactory),
 }
 
 /// An instance, owned by the same cache under its factory's entry.
@@ -43,6 +45,8 @@ pub(crate) enum RawFactory {
 pub(crate) enum RawInstance {
     Interp(*mut interp_ffi::types::InterpreterDspInstance),
     Cranelift(*mut cranelift_ffi::types::CraneliftDspInstance),
+    #[cfg(feature = "llvm")]
+    Llvm(*mut llvm_ffi::capi::CInstance),
 }
 
 /// Where a program comes from.
@@ -59,6 +63,8 @@ impl RawFactory {
             match self {
                 Self::Interp(p) => Some(interp_ffi::factory::compiled_is_double(p)),
                 Self::Cranelift(p) => cranelift_ffi::factory::compiled_is_double(p),
+                #[cfg(feature = "llvm")]
+                Self::Llvm(p) => llvm_ffi::capi::factory::compiled_is_double(p),
             }
         }?;
         Some(if double {
@@ -135,6 +141,29 @@ impl RawFactory {
                         opt_level,
                     ),
                 ),
+                #[cfg(feature = "llvm")]
+                (Backend::Llvm, None) => {
+                    RawFactory::Llvm(llvm_ffi::capi::factory::createCDSPFactoryFromFile(
+                        c_name.as_ptr(),
+                        argc,
+                        c_argv.as_ptr(),
+                        std::ptr::null(),
+                        error.as_mut_ptr(),
+                        opt_level,
+                    ))
+                }
+                #[cfg(feature = "llvm")]
+                (Backend::Llvm, Some(text)) => {
+                    RawFactory::Llvm(llvm_ffi::capi::factory::createCDSPFactoryFromString(
+                        c_name.as_ptr(),
+                        text.as_ptr(),
+                        argc,
+                        c_argv.as_ptr(),
+                        std::ptr::null(),
+                        error.as_mut_ptr(),
+                        opt_level,
+                    ))
+                }
             }
         };
         if raw.is_null() {
@@ -157,6 +186,8 @@ impl RawFactory {
         match self {
             RawFactory::Interp(p) => p.is_null(),
             RawFactory::Cranelift(p) => p.is_null(),
+            #[cfg(feature = "llvm")]
+            RawFactory::Llvm(p) => p.is_null(),
         }
     }
 
@@ -164,6 +195,8 @@ impl RawFactory {
         match self {
             RawFactory::Interp(_) => Backend::Interp,
             RawFactory::Cranelift(_) => Backend::Cranelift,
+            #[cfg(feature = "llvm")]
+            RawFactory::Llvm(_) => Backend::Llvm,
         }
     }
 
@@ -179,6 +212,8 @@ impl RawFactory {
             let ptr = match self {
                 RawFactory::Interp(f) => interp_ffi::factory::getCInterpreterDSPFactoryJSON(f),
                 RawFactory::Cranelift(f) => cranelift_ffi::factory::getCCraneliftDSPFactoryJSON(f),
+                #[cfg(feature = "llvm")]
+                RawFactory::Llvm(f) => llvm_ffi::capi::factory::getCDSPFactoryJSON(f),
             };
             take_c_string(self, ptr)
         }
@@ -196,6 +231,10 @@ impl RawFactory {
                 RawFactory::Cranelift(f) => {
                     cranelift_ffi::factory::deleteCCraneliftDSPFactory(f);
                 }
+                #[cfg(feature = "llvm")]
+                RawFactory::Llvm(f) => {
+                    llvm_ffi::capi::factory::deleteCDSPFactory(f);
+                }
             }
         }
     }
@@ -212,6 +251,10 @@ impl RawFactory {
                 }
                 RawFactory::Cranelift(f) => {
                     RawInstance::Cranelift(cranelift_ffi::instance::createCCraneliftDSPInstance(f))
+                }
+                #[cfg(feature = "llvm")]
+                RawFactory::Llvm(f) => {
+                    RawInstance::Llvm(llvm_ffi::capi::instance::createCDSPInstance(f))
                 }
             }
         };
@@ -231,6 +274,8 @@ unsafe fn take_c_string(factory: RawFactory, ptr: *mut c_char) -> String {
         match factory {
             RawFactory::Interp(_) => interp_ffi::factory::freeCMemory(ptr.cast::<c_void>()),
             RawFactory::Cranelift(_) => cranelift_ffi::factory::freeCMemory(ptr.cast::<c_void>()),
+            #[cfg(feature = "llvm")]
+            RawFactory::Llvm(_) => ffi_common::free_c_memory(ptr.cast::<c_void>()),
         }
         text
     }
@@ -242,80 +287,82 @@ fn c_string(text: &str) -> Result<CString, Error> {
 }
 
 macro_rules! on_instance {
-    ($raw:expr, $dsp:ident => $interp:expr, $cranelift:expr) => {
+    ($raw:expr, $dsp:ident => $interp:expr, $cranelift:expr, $llvm:expr) => {
         match $raw {
             RawInstance::Interp($dsp) => $interp,
             RawInstance::Cranelift($dsp) => $cranelift,
+            #[cfg(feature = "llvm")]
+            RawInstance::Llvm($dsp) => $llvm,
         }
     };
 }
 
 impl RawInstance {
     fn is_null(self) -> bool {
-        on_instance!(self, p => p.is_null(), p.is_null())
+        on_instance!(self, p => p.is_null(), p.is_null(), p.is_null())
     }
 
     pub(crate) fn delete(self) {
         let _serialised = lifecycle();
         // SAFETY: the instance is live and deleted exactly once, by `Dsp`'s Drop.
         unsafe {
-            on_instance!(self, p => interp_ffi::instance::deleteCInterpreterDSPInstance(p), cranelift_ffi::instance::deleteCCraneliftDSPInstance(p));
+            on_instance!(self, p => interp_ffi::instance::deleteCInterpreterDSPInstance(p), cranelift_ffi::instance::deleteCCraneliftDSPInstance(p), llvm_ffi::capi::instance::deleteCDSPInstance(p));
         }
     }
 
     pub(crate) fn num_inputs(self) -> c_int {
         // SAFETY: live instance.
         unsafe {
-            on_instance!(self, p => interp_ffi::instance::getNumInputsCInterpreterDSPInstance(p), cranelift_ffi::instance::getNumInputsCCraneliftDSPInstance(p))
+            on_instance!(self, p => interp_ffi::instance::getNumInputsCInterpreterDSPInstance(p), cranelift_ffi::instance::getNumInputsCCraneliftDSPInstance(p), llvm_ffi::capi::instance::getNumInputsCDSPInstance(p))
         }
     }
 
     pub(crate) fn num_outputs(self) -> c_int {
         // SAFETY: live instance.
         unsafe {
-            on_instance!(self, p => interp_ffi::instance::getNumOutputsCInterpreterDSPInstance(p), cranelift_ffi::instance::getNumOutputsCCraneliftDSPInstance(p))
+            on_instance!(self, p => interp_ffi::instance::getNumOutputsCInterpreterDSPInstance(p), cranelift_ffi::instance::getNumOutputsCCraneliftDSPInstance(p), llvm_ffi::capi::instance::getNumOutputsCDSPInstance(p))
         }
     }
 
     pub(crate) fn sample_rate(self) -> c_int {
         // SAFETY: live instance.
         unsafe {
-            on_instance!(self, p => interp_ffi::instance::getSampleRateCInterpreterDSPInstance(p), cranelift_ffi::instance::getSampleRateCCraneliftDSPInstance(p))
+            on_instance!(self, p => interp_ffi::instance::getSampleRateCInterpreterDSPInstance(p), cranelift_ffi::instance::getSampleRateCCraneliftDSPInstance(p), llvm_ffi::capi::instance::getSampleRateCDSPInstance(p))
         }
     }
 
     pub(crate) fn init(self, sample_rate: c_int) {
         // SAFETY: live instance.
         unsafe {
-            on_instance!(self, p => interp_ffi::instance::initCInterpreterDSPInstance(p, sample_rate), cranelift_ffi::instance::initCCraneliftDSPInstance(p, sample_rate));
+            on_instance!(self, p => interp_ffi::instance::initCInterpreterDSPInstance(p, sample_rate), cranelift_ffi::instance::initCCraneliftDSPInstance(p, sample_rate), llvm_ffi::capi::instance::initCDSPInstance(p, sample_rate));
         }
     }
 
     pub(crate) fn instance_init(self, sample_rate: c_int) {
         // SAFETY: live instance.
         unsafe {
-            on_instance!(self, p => interp_ffi::instance::instanceInitCInterpreterDSPInstance(p, sample_rate), cranelift_ffi::instance::instanceInitCCraneliftDSPInstance(p, sample_rate));
+            on_instance!(self, p => interp_ffi::instance::instanceInitCInterpreterDSPInstance(p, sample_rate), cranelift_ffi::instance::instanceInitCCraneliftDSPInstance(p, sample_rate), llvm_ffi::capi::instance::instanceInitCDSPInstance(p, sample_rate));
         }
     }
 
     pub(crate) fn instance_constants(self, sample_rate: c_int) {
         // SAFETY: live instance.
         unsafe {
-            on_instance!(self, p => interp_ffi::instance::instanceConstantsCInterpreterDSPInstance(p, sample_rate), cranelift_ffi::instance::instanceConstantsCCraneliftDSPInstance(p, sample_rate));
+            on_instance!(self, p => interp_ffi::instance::instanceConstantsCInterpreterDSPInstance(p, sample_rate), cranelift_ffi::instance::instanceConstantsCCraneliftDSPInstance(p, sample_rate), llvm_ffi::capi::instance::instanceConstantsCDSPInstance(p, sample_rate));
         }
     }
 
     pub(crate) fn instance_reset_user_interface(self) {
         // SAFETY: live instance.
         unsafe {
-            on_instance!(self, p => interp_ffi::instance::instanceResetUserInterfaceCInterpreterDSPInstance(p), cranelift_ffi::instance::instanceResetUserInterfaceCCraneliftDSPInstance(p));
+            on_instance!(self, p => interp_ffi::instance::instanceResetUserInterfaceCInterpreterDSPInstance(p), cranelift_ffi::instance::instanceResetUserInterfaceCCraneliftDSPInstance(p), llvm_ffi::capi::instance::instanceResetUserInterfaceCDSPInstance(p));
         }
     }
 
     pub(crate) fn instance_clear(self) {
         // SAFETY: live instance.
         unsafe {
-            on_instance!(self, p => interp_ffi::instance::instanceClearCInterpreterDSPInstance(p), cranelift_ffi::instance::instanceClearCCraneliftDSPInstance(p));
+            on_instance!(self, p => interp_ffi::instance::instanceClearCInterpreterDSPInstance(p), cranelift_ffi::instance::instanceClearCCraneliftDSPInstance(p), llvm_ffi::capi::instance::instanceClearCDSPInstance(p));
         }
     }
 
@@ -324,7 +371,7 @@ impl RawInstance {
     pub(crate) unsafe fn build_user_interface(self, glue: *mut UIGlue) {
         // SAFETY: live instance; the caller guarantees the glue.
         unsafe {
-            on_instance!(self, p => interp_ffi::instance::buildUserInterfaceCInterpreterDSPInstance(p, glue), cranelift_ffi::instance::buildUserInterfaceCCraneliftDSPInstance(p, glue));
+            on_instance!(self, p => interp_ffi::instance::buildUserInterfaceCInterpreterDSPInstance(p, glue), cranelift_ffi::instance::buildUserInterfaceCCraneliftDSPInstance(p, glue), llvm_ffi::capi::instance::buildUserInterfaceCDSPInstance(p, glue));
         }
     }
 
@@ -333,14 +380,14 @@ impl RawInstance {
     pub(crate) fn control_ranges(self) -> Vec<ControlRange> {
         // SAFETY: live instance.
         unsafe {
-            on_instance!(self, p => interp_ffi::instance::control_ranges(p), cranelift_ffi::instance::control_ranges(p))
+            on_instance!(self, p => interp_ffi::instance::control_ranges(p), cranelift_ffi::instance::control_ranges(p), llvm_ffi::capi::instance::control_ranges(p))
         }
     }
 
     pub(crate) unsafe fn metadata(self, glue: *mut MetaGlue) {
         // SAFETY: live instance; the caller guarantees the glue.
         unsafe {
-            on_instance!(self, p => interp_ffi::instance::metadataCInterpreterDSPInstance(p, glue), cranelift_ffi::instance::metadataCCraneliftDSPInstance(p, glue));
+            on_instance!(self, p => interp_ffi::instance::metadataCInterpreterDSPInstance(p, glue), cranelift_ffi::instance::metadataCCraneliftDSPInstance(p, glue), llvm_ffi::capi::instance::metadataCDSPInstance(p, glue));
         }
     }
 
@@ -381,6 +428,15 @@ impl RawInstance {
                         count,
                         inputs.as_mut_ptr().cast::<*mut f32>(),
                         outputs.as_mut_ptr().cast::<*mut f32>(),
+                    );
+                }
+                #[cfg(feature = "llvm")]
+                (RawInstance::Llvm(p), _) => {
+                    llvm_ffi::capi::instance::computeCDSPInstance(
+                        p,
+                        count,
+                        inputs.as_mut_ptr().cast::<*mut c_void>(),
+                        outputs.as_mut_ptr().cast::<*mut c_void>(),
                     );
                 }
             }

@@ -84,10 +84,12 @@ digraph workspace_crates {
     "faust" -> "cranelift-ffi";
     "faust" -> "ffi-common";
     "faust" -> "interp-ffi";
+    "faust" -> "llvm-ffi";
     "faust-ffi" -> "box-ffi";
     "faust-ffi" -> "cranelift-ffi";
     "faust-ffi" -> "interp-ffi";
     "faust-ffi" -> "libfaust-ffi";
+    "faust-ffi" -> "llvm-ffi";
     "faust-ffi" -> "signal-ffi";
     "fir" -> "tlib";
     "impulse-runner" -> "codegen";
@@ -99,6 +101,7 @@ digraph workspace_crates {
     "interp-ffi" -> "foreign-call";
     "libfaust-ffi" -> "compiler";
     "libfaust-ffi" -> "ffi-common";
+    "llvm-ffi" -> "box-ffi";
     "llvm-ffi" -> "codegen";
     "llvm-ffi" -> "compiler";
     "llvm-ffi" -> "ffi-common";

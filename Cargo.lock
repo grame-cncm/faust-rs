@@ -613,6 +613,7 @@ dependencies = [
  "cranelift-ffi",
  "ffi-common",
  "interp-ffi",
+ "llvm-ffi",
 ]
 
 [[package]]
@@ -623,6 +624,7 @@ dependencies = [
  "cranelift-ffi",
  "interp-ffi",
  "libfaust-ffi",
+ "llvm-ffi",
  "mimalloc",
  "signal-ffi",
 ]
@@ -1004,6 +1006,7 @@ checksum = "92daf443525c4cce67b150400bc2316076100ce0b3686209eb8cf3c31612e6f0"
 name = "llvm-ffi"
 version = "0.9.6"
 dependencies = [
+ "box-ffi",
  "cc",
  "clap",
  "codegen",

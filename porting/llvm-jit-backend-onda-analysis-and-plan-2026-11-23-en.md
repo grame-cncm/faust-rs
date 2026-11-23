@@ -1,9 +1,11 @@
 # An LLVM JIT backend for faust-rs: what onda does, and how faust-rs could do it (2026-11-23)
 
-Status: phases L0 to L2 implemented (2026-11-23, §7.1–7.3): a Rust-level
-FIR → LLVM JIT, bit-identical to the interpreter on the self-contained
-corpus and 133/133 on the impulse tests. `-mem0` moved to L3. No C API
-yet; DIFF-GAP-010 stays open until phase L3 below.
+Status: phases L0 to L2 and L3a implemented (2026-11-23, §7.1–7.4): the
+FIR → LLVM JIT is bit-identical to the interpreter on the self-contained
+corpus and passes the impulse tests 133/133. The libfaust LLVM C/C++ API
+uses its canonical names, and the backend is reachable from libfaust-rs and
+the `faust` crate. Open: L3b (`-mem0`, the memory manager, `faustprobe`),
+then L4 (serialization).
 
 ## 0. Summary
 
@@ -759,6 +761,75 @@ Validation:
   `-mem0` is refused. The interpreter parity test keeps its three
   exclusions; `rep_77` (its `fvariable` has no binding) is the case these
   contract tests cover.
+
+### 7.4 L3a as implemented (2026-11-23)
+
+L3 is split in two:
+
+- **L3a** (this section): the API;
+- **L3b**: `-mem0` with both memory-manager entry points (user decision), the
+  automated C++ header check, and `faustprobe --engine llvm`.
+
+The function-by-function status is in
+[`llvm-dsp-ffi-parity-matrix-en.md`](llvm-dsp-ffi-parity-matrix-en.md).
+
+Decisions taken by the user on 2026-11-23:
+
+- **D4 is the canonical libfaust names.** A process cannot load C++
+  libfaust and an LLVM-enabled libfaust-rs together.
+- **`-mem0` gets both entry points**: the C++ `setCMemoryManager` /
+  `setMemoryManager` through the legacy adapter, and the versioned
+  `faust_memory_manager` ABI.
+
+What landed:
+
+- **`crates/llvm-ffi/src/capi/`**, the C API of `llvm-dsp-c.h`, minus
+  serialization (L4) and `setCMemoryManager` (L3b):
+  - the factory cache is `ffi_common::FactoryCache`, with the reference's
+    reference-count contract;
+  - factories are built from file, string, signals and boxes;
+  - the getters, `classCInit`, the instance lifecycle and `compute`;
+  - `UIGlue`/`MetaGlue` replay;
+  - `registerCForeignFunction`, a name resolved among the process's symbols
+    with the types of its `ffunction` declaration (new
+    `LlvmCompileOptions::process_functions`);
+  - the shared globals are exported only with `standalone-capi-globals`.
+- **`crates/llvm-ffi/include/llvm-dsp-c.h` and `llvm-dsp.h`**, the
+  reference's declarations. The C++ classes are inline over the C API, as in
+  `cranelift-dsp.h`.
+- **The runtime descriptor** moved from `cranelift-ffi/src/runtime.rs` to
+  `codegen::backends::runtime_descriptor` (public), shared by both JIT
+  adapters; `cranelift-ffi` re-exports it under its old path.
+  `LlvmDspFactory::controls()` now reads it.
+- **`compiler::FirCompileOutput::top_level_meta`**: the global `declare`s,
+  which FIR `metadata` lacks, for `metadata()` and the factory JSON. The field
+  landed on `main-dev` with the Cranelift and interpreter fix (`69b7068d`),
+  onto which this branch was rebased. As in that fix, the declares are part
+  of the factory's cache key (two programs differing only by a declare lower
+  to the same FIR), and `metadata()` lists them first. The keys C++ adds
+  itself (`compile_options`, `filename`) are not replayed (DIFF-API-011).
+- **`libfaust-rs` (`faust-ffi`)** gains an `llvm` feature that links the
+  API; **`faust`** gains `Backend::Llvm` under its own `llvm` feature.
+
+Validation:
+
+- `tests/capi.rs`: 6 tests calling the C functions as a host, one of
+  them for programs that differ only by a declare.
+- The `faust` crate's API, DDSP and allocation tests run on three backends
+  with `--features llvm`: 25 + 12 + 1 pass, so `compute` allocates nothing.
+- A C++ client of `llvm-dsp.h`, built by hand against the debug
+  `libfaust-rs` with `--features llvm`, ran correctly: `MapUI`, `metadata`
+  with a global `declare`, the cache, and deletion.
+- Impulse tests still 133/133.
+- fmt, and clippy for every feature combination (`llvm`,
+  `standalone-capi-globals`, `faust` and `faust-ffi` with `llvm`, and the
+  workspace).
+- The five structure gates.
+
+Not yet automated: the C++ client check needs an LLVM-enabled
+`libfaust-rs` in `xtask libfaust-export-check` (L3b). When `libfaust-rs` links
+a shared LLVM, a host also needs LLVM's library directory on its loader path;
+a static LLVM link avoids that.
 
 ## 8. Risks
 

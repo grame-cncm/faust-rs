@@ -14,8 +14,14 @@ const ONE_POLE: &str = r#"
 process = _ : *(checkbox("on")) : + ~ *(0.5) <: attach(_, abs : hbargraph("level", 0, 10));
 "#;
 
-fn both() -> [Backend; 2] {
-    [Backend::Interp, Backend::Cranelift]
+/// Every backend of this build: the interpreter, Cranelift, and LLVM with
+/// the `llvm` feature.
+fn both() -> Vec<Backend> {
+    #[allow(unused_mut)]
+    let mut backends = vec![Backend::Interp, Backend::Cranelift];
+    #[cfg(feature = "llvm")]
+    backends.push(Backend::Llvm);
+    backends
 }
 
 fn options(backend: Backend, precision: Precision) -> CompileOptions {

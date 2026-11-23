@@ -207,6 +207,8 @@ enum MemoryRole
 enum MemoryScope
 enum MemoryType
 enum RealPrecision
+enum RuntimeFieldInit
+enum RuntimeUiItem
 enum SampleType
 enum StructFieldKind
 enum UiMacroKind
@@ -363,6 +365,7 @@ fn build_json_description_from_fir
 fn build_math_intrinsics_test_module
 fn build_passthrough_test_module
 fn build_path
+fn build_runtime_descriptor
 fn build_sine_phasor_test_module
 fn build_table_state_delay_test_module
 fn clear_foreign_functions
@@ -439,6 +442,7 @@ mod mojo
 mod opcode
 mod optimizer
 mod real
+mod runtime_descriptor
 mod rust
 mod sdf3
 mod serial
@@ -496,6 +500,7 @@ struct MemoryZoneId
 struct MojoOptions
 struct NativeHostCall
 struct Program
+struct RuntimeDescriptor
 struct RustOptions
 struct Soundfile
 struct StaticMemorySlot
@@ -1484,6 +1489,7 @@ use box_ffi
 use cranelift_ffi
 use interp_ffi
 use libfaust_ffi
+use llvm_ffi
 use signal_ffi
 
 ## ffi-common
@@ -2000,6 +2006,11 @@ fn LlvmDspInstance::set_field
 fn is_available
 fn llvm_version
 fn self_test
+mod capi
+mod factory
+mod instance
+struct CFactory
+struct CInstance
 struct Control
 struct LlvmCompileOptions
 struct LlvmDspFactory

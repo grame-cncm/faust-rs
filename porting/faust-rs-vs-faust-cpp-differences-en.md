@@ -2051,6 +2051,13 @@ to `FaustInstallPaths`. Evidence: `crates/compiler/tests/cli_architecture_paths.
     interpreter leaves it out).
   The Cranelift JSON `meta` has neither, as the faust-rs `-json` companion
   has neither.
+- The LLVM C API (`metadataCDSPInstance`, `crates/llvm-ffi`, plan phase
+  L3a) follows the same rule: the declares first, from the same field, also
+  part of its factory cache key, and without the keys C++ adds.
+  `compile_options` is the one a C++ `llvm_dsp` host could most expect, since
+  the C++ LLVM JIT's `metadata()` replays its JSON `meta`. Evidence:
+  `crates/llvm-ffi/tests/capi.rs`, and the `faust` crate test below with
+  `--features llvm`.
 - Compatibility impact: a host reading a program's `declare`s through
   `metadata()` now finds them on both JIT backends; one reading `filename`,
   an implicit `name` or `compile_options` there still does not (the factory's
@@ -2132,7 +2139,7 @@ remain visible until closed or explicitly reclassified.
 | DIFF-GAP-007 | `narrower` | The Rust CLI/backend set is smaller than the complete Faust C++ backend catalog; unsupported `-lang` values are rejected. |
 | DIFF-GAP-008 | `excluded` | `backend-java` is outside the Rust port target scope. |
 | DIFF-GAP-009 | `excluded` | Legacy `-lang ocpp` is outside the Rust port target scope. |
-| DIFF-GAP-010 | `narrower` | There is no direct Rust LLVM backend matching the C++ LLVM factory/target/object toolchain; Cranelift is a distinct extension, not a drop-in identity mapping. A design for an LLVM ORC JIT backend exporting the libfaust LLVM API (analysis of the onda compiler's LLVM usage, phases L0–L6, open decisions D1–D5) is in [`llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md`](llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md). Implemented: phases L0 to L2 (133/133 on the impulse tests, opt-in lane `make llvm`; `-mem0` refused, planned in L3), the `llvm-ffi` adapter crate behind an off-by-default `llvm` feature (LLVM 21): a Rust-only `LlvmDspFactory`/`LlvmDspInstance` surface compiling FIR to native code, bit-identical to the interpreter on the self-contained corpus, including the interpreter's definition of integer division by zero and of shift amounts beyond the width, where the C++ LLVM backend emits undefined LLVM operations (plan §7.2, `crates/llvm-ffi/tests/interp_parity.rs`). There is no `llvm_dsp` C/C++ API yet, so nothing a libfaust host can use. |
+| DIFF-GAP-010 | `narrower` | There is no direct Rust LLVM backend matching the C++ LLVM factory/target/object toolchain; Cranelift is a distinct extension, not a drop-in identity mapping. A design for an LLVM ORC JIT backend exporting the libfaust LLVM API (analysis of the onda compiler's LLVM usage, phases L0–L6, open decisions D1–D5) is in [`llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md`](llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md). Implemented: phases L0 to L2 and L3a. L3a is the libfaust LLVM C/C++ API under its canonical names (`createCDSPFactoryFromString`, `llvm_dsp_factory`, ...), in `libfaust-rs` with its `llvm` feature and in `faust::Backend::Llvm`, mapped function by function in [`llvm-dsp-ffi-parity-matrix-en.md`](llvm-dsp-ffi-parity-matrix-en.md). Still narrower than C++: no cross target, no bitcode/IR/machine serialization (L4), and `-mem0`/`setCMemoryManager` refused until L3b. Earlier phases: 133/133 on the impulse tests (opt-in lane `make llvm`), and the `llvm-ffi` adapter crate behind an off-by-default `llvm` feature (LLVM 21): a Rust-only `LlvmDspFactory`/`LlvmDspInstance` surface compiling FIR to native code, bit-identical to the interpreter on the self-contained corpus, including the interpreter's definition of integer division by zero and of shift amounts beyond the width, where the C++ LLVM backend emits undefined LLVM operations (plan §7.2, `crates/llvm-ffi/tests/interp_parity.rs`). There is no `llvm_dsp` C/C++ API yet, so nothing a libfaust host can use. |
 | DIFF-GAP-014 | `narrower` | `rep_19_primitive_family` has different numerical results for the `control`/`enable` wrapper portion under the shared interpreter-runtime differential. |
 | DIFF-GAP-015 | `narrower` | `rep_37_table_rwtable_negative_indices` has different numerical behavior for negative read/write table indices. |
 | DIFF-GAP-016 | `narrower` | `rep_67_variable_delay_shifted_slider` differs for a variable delay whose shifted slider produces a negative intermediate delay expression. |

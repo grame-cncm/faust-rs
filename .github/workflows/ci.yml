@@ -189,10 +189,15 @@ jobs:
           "$LLVM_SYS_211_PREFIX/bin/llvm-config" --version
 
       - name: Clippy (llvm feature)
-        run: cargo clippy -p llvm-ffi --all-targets --features llvm -- -D warnings
+        run: |
+          cargo clippy -p llvm-ffi --all-targets --features llvm -- -D warnings
+          cargo clippy -p llvm-ffi --all-targets --features standalone-capi-globals -- -D warnings
+          cargo clippy -p faust -p faust-ffi --all-targets --features llvm -- -D warnings
 
       - name: Test (shared LLVM)
-        run: cargo test -p llvm-ffi --features llvm
+        run: |
+          cargo test -p llvm-ffi --features llvm
+          cargo test -p faust --features llvm
 
       - name: Test (static LLVM)
         env:

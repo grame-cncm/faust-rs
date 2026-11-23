@@ -82,10 +82,12 @@ flowchart LR
     crate_faust --> crate_cranelift_ffi
     crate_faust --> crate_ffi_common
     crate_faust --> crate_interp_ffi
+    crate_faust --> crate_llvm_ffi
     crate_faust_ffi --> crate_box_ffi
     crate_faust_ffi --> crate_cranelift_ffi
     crate_faust_ffi --> crate_interp_ffi
     crate_faust_ffi --> crate_libfaust_ffi
+    crate_faust_ffi --> crate_llvm_ffi
     crate_faust_ffi --> crate_signal_ffi
     crate_fir --> crate_tlib
     crate_impulse_runner --> crate_codegen
@@ -97,6 +99,7 @@ flowchart LR
     crate_interp_ffi --> crate_foreign_call
     crate_libfaust_ffi --> crate_compiler
     crate_libfaust_ffi --> crate_ffi_common
+    crate_llvm_ffi --> crate_box_ffi
     crate_llvm_ffi --> crate_codegen
     crate_llvm_ffi --> crate_compiler
     crate_llvm_ffi --> crate_ffi_common
