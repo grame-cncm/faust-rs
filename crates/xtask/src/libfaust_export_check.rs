@@ -662,14 +662,19 @@ int main() {
         std::cerr << "the fix of the report did not repair the program: " << error_msg << std::endl;
         return 1;
     }
-    std::string many;
-    for (int i = 0; i < 200; ++i) {
-        many += "a_rather_long_definition_name_" + std::to_string(i) + " = 0;\n";
+    // A message past the 4096 bytes of the C buffer comes back whole. The
+    // undefined name is itself longer than the buffer, so the message holds it
+    // only if nothing cut it. (A long scope list no longer does: since
+    // 2026-10-31 the text sums up lists past twelve names.)
+    std::string long_name;
+    for (int i = 0; i < 250; ++i) {
+        long_name += "a_rather_long_name_";
     }
-    many += "process = _ : missing_symbol;\n";
-    expandDSPFromString("probe", many, 0, nullptr, sha_key, error_msg);
+    long_name += "end_of_the_name";
+    expandDSPFromString("probe", "process = _ : " + long_name + ";\n", 0, nullptr, sha_key,
+                        error_msg);
     if (error_msg.size() <= 4096 ||
-        error_msg.find("a_rather_long_definition_name_199") == std::string::npos) {
+        error_msg.find("undefined symbol `" + long_name + "`") == std::string::npos) {
         std::cerr << "a long compile error was cut: " << error_msg.size() << " bytes" << std::endl;
         return 1;
     }

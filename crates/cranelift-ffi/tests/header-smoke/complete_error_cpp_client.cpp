@@ -98,22 +98,25 @@ int main()
     expect(from_string(unclosed, error_msg) == nullptr, "the program compiled", error_msg);
     expect(!diagnostics().empty(), "a typed failure has its report", diagnostics());
 
-    // More than the C buffer holds: an undefined symbol lists the visible scope.
-    std::string many;
-    for (int i = 0; i < 200; ++i) {
-        many += "a_rather_long_definition_name_" + std::to_string(i) + " = " + std::to_string(i) + ";\n";
+    // More than the C buffer holds: an undefined name longer than the buffer,
+    // which the message holds whole only if nothing cut it. (A long scope list
+    // no longer does: since 2026-10-31 the text sums up lists past twelve names.)
+    std::string long_name;
+    for (int i = 0; i < 250; ++i) {
+        long_name += "a_rather_long_name_";
     }
-    many += "process = _ : missing_symbol;\n";
-    expect(from_string(many, error_msg) == nullptr, "the program compiled", error_msg);
+    long_name += "end_of_the_name";
+    expect(from_string("process = _ : " + long_name + ";\n", error_msg) == nullptr,
+           "the program compiled", error_msg);
     expect(error_msg.size() > 4096, "a text over 4096 bytes is whole", std::to_string(error_msg.size()));
-    expect(has(error_msg, "undefined symbol `missing_symbol`"), "the undefined symbol", error_msg);
-    expect(has(error_msg, "a_rather_long_definition_name_199"), "the end of the scope", error_msg);
+    expect(has(error_msg, "undefined symbol `" + long_name + "`"), "the whole undefined name",
+           error_msg);
 
     // A success clears the string; the failure after it reports itself.
     dsp_factory* factory = from_string("process = _;", error_msg);
     expect(factory != nullptr && error_msg.empty(), "a success leaves no message", error_msg);
     expect(expand(unclosed, error_msg).empty(), "the expansion succeeded", error_msg);
-    expect(has(error_msg, "[FRS-PARSE-0001]") && !has(error_msg, "missing_symbol"),
+    expect(has(error_msg, "[FRS-PARSE-0001]") && !has(error_msg, "end_of_the_name"),
            "an expansion failure carries its own diagnostic", error_msg);
 
     if (failures == 0) std::cout << WRAPPER << ": ok" << std::endl;
