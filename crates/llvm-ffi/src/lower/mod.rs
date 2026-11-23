@@ -50,6 +50,24 @@ use crate::LlvmError;
 /// are not compiled.
 const HOST_OBJECT_FUNCTIONS: [&str; 2] = ["buildUserInterface", "metadata"];
 
+/// The entry points the host calls: their pointer parameters are the `dsp`
+/// struct and, for `compute`, the input and output pointer arrays, which
+/// never overlap one another. They are declared `noalias`, as the C++ LLVM
+/// backend declares them (`LLVMInstVisitor` function generation): without
+/// it, a store to an output buffer may alias the struct, and LLVM keeps every
+/// state field in memory across the sample loop (phase L5, §7.7). The arrays
+/// are only read, so a host passing one array as both is still valid; the
+/// sample buffers they point to are not covered, so in-place processing is
+/// unaffected. Internal FIR functions are left alone: they could receive two
+/// pointers into the same struct.
+const HOST_ENTRY_POINTS: [&str; 5] = [
+    "compute",
+    "instanceConstants",
+    "instanceResetUserInterface",
+    "instanceClear",
+    "staticInit",
+];
+
 pub(crate) struct LowerOptions<'a> {
     /// Host functions registered for foreign calls.
     pub(crate) externs: &'a HashMap<String, ExternFunction>,
@@ -490,6 +508,13 @@ fn declare_functions<'i>(
             );
             (LLVMAddFunction(ir.module, symbol.as_ptr(), fn_ty), fn_ty)
         };
+        if HOST_ENTRY_POINTS.contains(&name.as_str()) {
+            for (index, param) in params.iter().enumerate() {
+                if matches!(param, FirType::Ptr(_) | FirType::Obj) {
+                    function::add_param_attribute(ir, value, index, "noalias");
+                }
+            }
+        }
         declared.push((
             name,
             Function {
@@ -503,6 +528,32 @@ fn declare_functions<'i>(
         ));
     }
     Ok(declared)
+}
+
+/// The LLVM intrinsic that computes exactly what the host math function
+/// `symbol` computes, so LLVM can inline, vectorize and fold it (phase L5,
+/// §7.7). Each host function is the Rust method that LLVM itself lowers
+/// through this intrinsic (`f32::sqrt` → `llvm.sqrt`, `f32::min` →
+/// `llvm.minnum`, `f32::round_ties_even` → `llvm.roundeven`, `i32::min` →
+/// `llvm.smin`, ...), so the result is the same bit for bit. The other host
+/// functions (trigonometry, `pow`, `fmod`, ...) stay calls: their results
+/// depend on the implementation. `abs` on `i32` is left out, since
+/// `llvm.abs` takes an extra operand.
+fn exact_intrinsic(symbol: &str) -> Option<&'static str> {
+    Some(match symbol {
+        "sqrtf" | "sqrt" => "llvm.sqrt",
+        "fabsf" | "fabs" => "llvm.fabs",
+        "floorf" | "floor" => "llvm.floor",
+        "ceilf" | "ceil" => "llvm.ceil",
+        "roundf" | "round" => "llvm.round",
+        "rintf" | "rint" => "llvm.roundeven",
+        "fminf" | "fmin" => "llvm.minnum",
+        "fmaxf" | "fmax" => "llvm.maxnum",
+        "copysignf" | "copysign" => "llvm.copysign",
+        "min_i" => "llvm.smin",
+        "max_i" => "llvm.smax",
+        _ => return None,
+    })
 }
 
 impl ModuleEnv<'_> {
@@ -546,6 +597,13 @@ impl ModuleEnv<'_> {
                 ir.ty(ret)?,
             ),
         };
+        if call.signature.is_some()
+            && !self.options.externs.contains_key(call.symbol.as_str())
+            && let Some(intrinsic) = exact_intrinsic(&call.symbol)
+        {
+            let (value, fn_ty) = ir.intrinsic(intrinsic, &[ret_ty])?;
+            return Ok((value, fn_ty, params));
+        }
         let llvm_name = format!("faust.host.{}", call.symbol);
         if let Some(existing) = self.host.borrow().get(&llvm_name) {
             if existing.params != params {

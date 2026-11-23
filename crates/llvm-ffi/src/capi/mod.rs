@@ -171,6 +171,7 @@ pub(crate) fn build_factory(
             opt_level: opt_level(level),
             process_functions: process_functions.clone(),
             mem0: options.memory_manager,
+            fast_math: crate::opt::fast_math_from_env(),
             ..LlvmCompileOptions::default()
         },
     )
@@ -192,8 +193,9 @@ pub(crate) fn build_factory(
     );
     let sha_key = ffi_common::sha1::sha1_hex(
         format!(
-            "llvm\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{fingerprint}",
+            "llvm\u{1f}{}{}\u{1f}{}\u{1f}{}\u{1f}{fingerprint}",
             opt_level(level),
+            if factory.fast_math() { "f" } else { "" },
             argv.join("\u{1f}"),
             process_functions.join(",")
         )

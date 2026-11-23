@@ -65,6 +65,12 @@ pub struct LlvmCompileOptions {
     /// allocates ([`LlvmDspFactory::set_memory_manager`]); instances cannot
     /// be created before one is bound.
     pub mem0: bool,
+    /// Experimental: the C++ backend's fast-math flags (`reassoc nnan ninf
+    /// nsz arcp contract`) on every floating-point instruction. Off by
+    /// default (decision D3 is open): results then differ from the
+    /// interpreter's. `FAUST_RS_LLVM_FAST_MATH=1` turns it on for the C and
+    /// C++ API.
+    pub fast_math: bool,
 }
 
 impl Default for LlvmCompileOptions {
@@ -77,6 +83,7 @@ impl Default for LlvmCompileOptions {
             extern_variables: HashMap::new(),
             process_functions: Vec::new(),
             mem0: false,
+            fast_math: false,
         }
     }
 }
@@ -263,6 +270,11 @@ impl LlvmDspFactory {
     /// What the writers serialize; `None` under `-mem0`.
     pub(crate) fn code(&self) -> Option<&Code> {
         self.compiled.code.as_ref()
+    }
+
+    /// Whether the experimental fast-math flags were applied.
+    pub(crate) fn fast_math(&self) -> bool {
+        self.compiled.manifest.fast_math
     }
 
     /// The class name of the compiled module (the suffix of its functions).
@@ -478,7 +490,7 @@ fn compile(
     };
     let runtime = build_runtime_descriptor(store, module).map_err(LlvmError::Unsupported)?;
     let functions: Vec<String> = lowered.functions.iter().cloned().collect();
-    let manifest = Manifest::build(
+    let mut manifest = Manifest::build(
         &lowered.class,
         lowered.num_inputs,
         lowered.num_outputs,
@@ -491,10 +503,14 @@ fn compile(
         &lowered.host_symbols,
         &runtime,
     )?;
+    manifest.fast_math = options.fast_math;
     // Under -mem0 the struct holds pointers into the host's storage, which
     // a reloaded factory could not rebind yet (phase L4 refuses it).
     if analysis.is_none() {
         target.set_string_constant(MANIFEST_SYMBOL, &manifest.to_json()?)?;
+    }
+    if options.fast_math {
+        crate::opt::apply_fast_math(&target);
     }
     target.verify()?;
     crate::opt::optimize(&target, &triple, options.opt_level)?;

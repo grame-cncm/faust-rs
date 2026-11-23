@@ -1,12 +1,16 @@
 # An LLVM JIT backend for faust-rs: what onda does, and how faust-rs could do it (2026-11-23)
 
-Status: phases L0 to L4 implemented (2026-11-23, §7.1–7.6): the FIR →
+Status: phases L0 to L5 implemented (2026-11-23, §7.1–7.7): the FIR →
 LLVM JIT is bit-identical to the interpreter on the self-contained corpus
 and passes the impulse tests 133/133. The libfaust LLVM C/C++ API uses its
 canonical names, with `-mem0` and both memory-manager entry points, and the
 backend is reachable from libfaust-rs and the `faust` crate. Factories are
 written and read back as bitcode, IR and machine code (133/133 through each).
-Open: `faustprobe --engine llvm` (§7.5), then L5 (performance).
+L5 measured the backend against libfaust-LLVM: with `noalias` and exact
+intrinsics it reaches 0.82 of libfaust-LLVM's throughput (0.98 with the
+experimental fast math) and 1.03 of clang `-O3` on the same FIR
+([report](llvm-jit-performance-report-2026-11-23-en.md)). Open: D3 (fast
+math), `faustprobe --engine llvm` (§7.5), and L6 (SLEEF) if wanted.
 
 ## 0. Summary
 
@@ -1003,6 +1007,73 @@ Validation:
   forms through `llvm-dsp.h`, in the LLVM step of `xtask
   libfaust-export-check`, which passes end to end since the rebase onto
   `main-dev` `daf70315` (§7.5).
+
+### 7.7 L5 plan (2026-11-23)
+
+User decisions for this phase:
+
+- **The measuring tool** is one shared C++ harness, not `faustprobe
+  --engine llvm`, which stays deferred.
+- **Fast math (D3)** is measured as an experimental opt-in only. The default
+  stays without it, bit-identical to the interpreter and Cranelift, and the
+  report recommends a default.
+
+Deliverables:
+
+- **`jit-bench`** (`crates/llvm-ffi/bench/jit_bench.cpp`), built from one
+  source against three libraries, so every backend is timed by the same
+  code: `measure_dsp_real` of `faust/dsp/dsp-bench.h`, the code
+  `faustbench-llvm -single` uses. It times factory creation (front end plus
+  JIT), then compute throughput in MB/s. The three builds are:
+  - upstream libfaust with LLVM (`faust/dsp/llvm-dsp.h`), the libfaust-LLVM
+    reference;
+  - libfaust-rs with LLVM (this crate's `llvm-dsp.h`);
+  - libfaust-rs Cranelift (`cranelift-dsp.h`).
+
+  `faustbench` (generated C++ built with clang `-O3`) is the ceiling.
+- **A driver** in `tests/impulse-tests` (`Make.llvmbench`) that runs the
+  corpus and writes one CSV.
+- **Experiments**, each kept only if it pays and keeps parity:
+  - `noalias` on `compute`'s buffers and the `dsp` pointer;
+  - exact LLVM intrinsics in place of host calls (`llvm.sqrt`, `llvm.smin`,
+    `llvm.minnum`, ...), added during the phase after the first campaign
+    showed `min_i`/`max_i` calls in inner loops;
+  - the target options of the JIT;
+  - opt levels 0 to 3 for JIT time against compute time;
+  - fast math as an opt-in.
+- **The report**, `porting/llvm-jit-performance-report-2026-11-23-en.md`:
+  compute and JIT time per backend, the effect of each experiment, a
+  recommended default opt level and fast-math policy, and a recorded JIT-time
+  baseline.
+
+Pass criteria:
+
+- the report and the JIT-time baseline are in `porting/`;
+- every experiment kept passes the interpreter parity test
+  (`tests/interp_parity.rs`) and `make llvm` 133/133, except the fast-math
+  option, which is checked against a tolerance and stays off by default;
+- no performance claim without a measurement in the report.
+
+Outcome (2026-11-23), in
+[`llvm-jit-performance-report-2026-11-23-en.md`](llvm-jit-performance-report-2026-11-23-en.md):
+
+- **Kept**: `noalias` on the host entry points (+10 %), and 11 host math
+  calls emitted as the LLVM intrinsics that compute exactly the same (+14 %).
+  The geometric mean goes from 0.65 to 0.82 of libfaust-LLVM, and from 0.81
+  to 1.03 of a clang `-O3` build of the same FIR. Interpreter parity, a
+  new edge-value test of the intrinsics, and `make llvm`, `llvm-vec1`,
+  `llvm-mem0` and `llvm-via-machine` (133/133 each) pass.
+- **Opt-in**: fast math (`LlvmCompileOptions::fast_math`,
+  `FAUST_RS_LLVM_FAST_MATH=1`) reaches 0.98 of libfaust-LLVM; the default
+  stays exact until the user decides D3.
+- **Opt level**: O3 stays the default. O1 is the cheapest for interactive
+  use, and O0 is never better.
+- **JIT-time baseline**:
+  [`generated/llvm-jit-time-baseline-2026-11-23.csv`](generated/llvm-jit-time-baseline-2026-11-23.csv);
+  the median factory creation takes 15.7 ms at O3, against 10.5 ms for
+  libfaust-LLVM and 6.4 ms for Cranelift.
+- The target options needed no experiment: the JIT already compiles for the
+  host CPU and its features (§5.4).
 
 ## 8. Risks
 

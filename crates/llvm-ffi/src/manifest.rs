@@ -36,6 +36,9 @@ pub(crate) struct Manifest {
     pub(crate) num_inputs: usize,
     pub(crate) num_outputs: usize,
     pub(crate) double: bool,
+    /// Compiled with the experimental fast-math flags.
+    #[serde(default)]
+    pub(crate) fast_math: bool,
     /// `<triple>:<cpu>` the module was compiled for.
     pub(crate) target: String,
     pub(crate) size: u64,
@@ -269,6 +272,7 @@ impl Manifest {
             num_inputs,
             num_outputs,
             double,
+            fast_math: false,
             target,
             size,
             align,

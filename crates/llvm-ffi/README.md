@@ -30,6 +30,12 @@ Phases L0 to L4 are done:
   libfaust). This works for the host target only, and not for `-mem0`
   factories. The files embed a faust-rs manifest, so C++ libfaust cannot read
   them, nor faust-rs read C++ libfaust's.
+- floating point: no fast-math flags by default, so the output is
+  bit-identical to the interpreter's. `LlvmCompileOptions::fast_math` (or
+  `FAUST_RS_LLVM_FAST_MATH=1` for the C/C++ API) applies the C++ backend's
+  flags, as an experiment (phase L5, decision D3 open). Its effect is measured
+  in `porting/llvm-jit-performance-report-2026-11-23-en.md`, with the harness
+  `bench/jit_bench.cpp` (`make llvm-bench` in `tests/impulse-tests`).
 
 ```rust
 let factory = llvm_ffi::LlvmDspFactory::from_source("gain.dsp", "process = *(0.5);", &[], 3)?;

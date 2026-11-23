@@ -41,7 +41,10 @@ See the design write-up in
      unoptimized code, and `llvm-ss<N>`/`llvm-vec1-ss<N>` the scheduling
      strategies. `llvm-via-bitcode`/`llvm-via-ir`/`llvm-via-machine` render
      each factory after a write and a read through the C API (phase L4;
-     133/133 each on 2026-11-23).
+     133/133 each on 2026-11-23). `make llvm-bench` times compute and
+     factory creation of libfaust-LLVM, faust-rs LLVM, Cranelift and a clang
+     build with one harness (`tools/llvmBench.sh`, phase L5; results in
+     `porting/llvm-jit-performance-report-2026-11-23-en.md`).
    - `make wasm` — the faust-rs WASM backend is compiled to `.wasm + .json`
      and executed through Node's native WebAssembly runtime in 64-bit
      (`-double`), scalar prefix, `-part`.

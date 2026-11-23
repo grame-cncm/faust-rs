@@ -109,6 +109,17 @@ pub(super) fn mark_pure(ir: &Ir, function: LLVMValueRef) {
     }
 }
 
+/// Adds the enum attribute `name` to parameter `index` of `function`.
+pub(super) fn add_param_attribute(ir: &Ir, function: LLVMValueRef, index: usize, name: &str) {
+    // SAFETY: a parameter attribute from the context; LLVM numbers
+    // parameters from 1 (0 is the return value).
+    unsafe {
+        let kind = LLVMGetEnumAttributeKindForName(name.as_ptr().cast(), name.len());
+        let attribute = LLVMCreateEnumAttribute(ir.ctx, kind, 0);
+        LLVMAddAttributeAtIndex(function, index as u32 + 1, attribute);
+    }
+}
+
 impl FnLowering<'_, '_> {
     pub(super) fn err(&self, message: impl std::fmt::Display) -> LlvmError {
         unsupported(format!("in `{}`: {message}", self.name))

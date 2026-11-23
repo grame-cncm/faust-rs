@@ -132,6 +132,54 @@ pub(crate) fn emit_object(module: &Module, level: u32) -> Result<Vec<u8>, LlvmEr
     }
 }
 
+/// The fast-math flags of the C++ LLVM backend: `reassoc nnan ninf nsz arcp
+/// contract`, without `afn` (libfaust dropped it, so the host's math
+/// functions are still called exactly).
+const FAST_MATH_FLAGS: llvm_sys::LLVMFastMathFlags = llvm_sys::LLVMFastMathAllowReassoc
+    | llvm_sys::LLVMFastMathNoNaNs
+    | llvm_sys::LLVMFastMathNoInfs
+    | llvm_sys::LLVMFastMathNoSignedZeros
+    | llvm_sys::LLVMFastMathAllowReciprocal
+    | llvm_sys::LLVMFastMathAllowContract;
+
+/// Experimental (phase L5, decision D3 left open): sets the C++ backend's
+/// fast-math flags on every floating-point instruction of `module` that
+/// takes them. Results then differ from the interpreter and Cranelift by
+/// reassociation, and NaN or infinity tests may fold away.
+pub(crate) fn apply_fast_math(module: &Module) {
+    use llvm_sys::core::{
+        LLVMCanValueUseFastMathFlags, LLVMGetFirstBasicBlock, LLVMGetFirstFunction,
+        LLVMGetFirstInstruction, LLVMGetNextBasicBlock, LLVMGetNextFunction,
+        LLVMGetNextInstruction, LLVMSetFastMathFlags,
+    };
+    // SAFETY: a walk over the live module's own functions, blocks and
+    // instructions; only instruction flags change.
+    unsafe {
+        let mut function = LLVMGetFirstFunction(module.raw());
+        while !function.is_null() {
+            let mut block = LLVMGetFirstBasicBlock(function);
+            while !block.is_null() {
+                let mut instruction = LLVMGetFirstInstruction(block);
+                while !instruction.is_null() {
+                    if LLVMCanValueUseFastMathFlags(instruction) != 0 {
+                        LLVMSetFastMathFlags(instruction, FAST_MATH_FLAGS);
+                    }
+                    instruction = LLVMGetNextInstruction(instruction);
+                }
+                block = LLVMGetNextBasicBlock(block);
+            }
+            function = LLVMGetNextFunction(function);
+        }
+    }
+}
+
+/// Whether `FAUST_RS_LLVM_FAST_MATH` asks for the experimental fast-math
+/// flags: the C and C++ API have no option for it (C++ libfaust always uses
+/// them), so the phase L5 measurements switch it from the environment.
+pub(crate) fn fast_math_from_env() -> bool {
+    std::env::var_os("FAUST_RS_LLVM_FAST_MATH").is_some_and(|value| value == "1")
+}
+
 /// The host target as C++ `getDSPMachineTarget` gives it: `<triple>:<cpu>`.
 pub(crate) fn host_target() -> String {
     // SAFETY: both strings are LLVM's and disposed of by `take_message`.

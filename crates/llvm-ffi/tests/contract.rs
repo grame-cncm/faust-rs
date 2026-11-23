@@ -216,6 +216,10 @@ process = _ : + ~ (*(0.9)) : *(g) : sin : pow(_, 2.0);
 "#;
 
 fn compile_with_ir(source: &str) -> LlvmDspFactory {
+    compile_with(source, false)
+}
+
+fn compile_with(source: &str, fast_math: bool) -> LlvmDspFactory {
     let source = source.to_owned();
     on_big_stack(move || {
         let fir = Compiler::new()
@@ -226,6 +230,7 @@ fn compile_with_ir(source: &str) -> LlvmDspFactory {
             fir.module,
             &LlvmCompileOptions {
                 keep_ir: true,
+                fast_math,
                 ..LlvmCompileOptions::default()
             },
         )
@@ -255,6 +260,139 @@ fn the_ir_carries_no_fast_math_and_calls_host_math_privately() {
     assert!(!ir.contains("@sinf("), "{ir}");
     // Functions are named `<name><class>`, as in the C++ LLVM backend.
     assert!(ir.contains("@computeir("), "{ir}");
+}
+
+/// The `define` line of `function` in `ir`.
+fn define_line<'a>(ir: &'a str, function: &str) -> &'a str {
+    ir.lines()
+        .find(|line| line.starts_with("define") && line.contains(&format!("@{function}(")))
+        .unwrap_or_else(|| panic!("no `{function}` in:\n{ir}"))
+}
+
+#[test]
+fn host_entry_points_declare_their_pointers_noalias() {
+    // Phase L5: as the C++ backend, so LLVM keeps the state in registers
+    // across the sample loop instead of reloading it after each output store.
+    let factory = compile_with_ir(ONE_POLE);
+    let ir = factory.ir().expect("kept");
+    let compute = define_line(ir, "computeir");
+    assert_eq!(
+        compute.matches("noalias").count(),
+        3,
+        "dsp, inputs, outputs: {compute}"
+    );
+    for function in ["instanceClearir", "instanceResetUserInterfaceir"] {
+        assert!(define_line(ir, function).contains("noalias"), "{function}");
+    }
+}
+
+#[test]
+fn fast_math_is_an_opt_in_close_to_the_exact_code() {
+    let exact = compile_with_ir(ONE_POLE);
+    let fast = compile_with(ONE_POLE, true);
+    let ir = fast.ir().expect("kept");
+    for flag in ["reassoc", "nnan", "ninf", "nsz", "arcp", "contract"] {
+        assert!(ir.contains(flag), "`{flag}` missing:\n{ir}");
+    }
+    assert!(!ir.contains(" afn "), "libfaust does not use afn");
+    let render = |factory: &LlvmDspFactory| {
+        let mut dsp = factory.create_instance().expect("instance");
+        dsp.init(44_100);
+        let input: Vec<f32> = (0..512).map(|i| ((i % 29) as f32 / 29.0) - 0.5).collect();
+        let mut output = vec![0.0_f32; 512];
+        dsp.compute(512, &[&input], &mut [&mut output])
+            .expect("compute");
+        output
+    };
+    let (a, b) = (render(&exact), render(&fast));
+    let worst = a
+        .iter()
+        .zip(&b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(worst < 1e-4, "fast math drifted by {worst}");
+}
+
+#[test]
+fn exact_intrinsics_compute_what_the_host_functions_compute() {
+    // Phase L5: these math functions are emitted as LLVM intrinsics instead
+    // of host calls. They must agree bit for bit with the Rust methods that
+    // define the host functions, on the edge values too.
+    const PROGRAM: &str = r#"
+process = _ <: min(_, 0.0), max(_, -0.0), sqrt, rint, round, floor, ceil, abs,
+               (int(_) : min(_, 3)), (int(_) : max(_, -3));
+"#;
+    let factory = compile_with(PROGRAM, false);
+    let ir = factory.ir().expect("kept");
+    for intrinsic in [
+        "llvm.minnum",
+        "llvm.maxnum",
+        "llvm.sqrt",
+        "llvm.roundeven",
+        "llvm.round",
+        "llvm.floor",
+        "llvm.ceil",
+        "llvm.fabs",
+        "llvm.smin",
+        "llvm.smax",
+    ] {
+        assert!(ir.contains(intrinsic), "`{intrinsic}` expected:\n{ir}");
+    }
+    let input: Vec<f32> = vec![
+        f32::NAN,
+        -f32::NAN,
+        0.0,
+        -0.0,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        0.5,
+        1.5,
+        2.5,
+        -0.5,
+        -1.5,
+        -2.5,
+        1e-40,
+        -1e-40,
+        7.0,
+        -7.0,
+        3.7,
+        -3.7,
+        4.0,
+        -4.0,
+    ];
+    let n = input.len();
+    let mut outputs = vec![vec![0.0_f32; n]; 10];
+    {
+        let mut dsp = factory.create_instance().expect("instance");
+        dsp.init(44_100);
+        let mut refs: Vec<&mut [f32]> = outputs.iter_mut().map(Vec::as_mut_slice).collect();
+        dsp.compute(n, &[&input], &mut refs).expect("compute");
+    }
+    // `int(x)` saturates and maps NaN to 0, as `llvm.fptosi.sat` does.
+    let to_int = |x: f32| x as i32;
+    let expected: [fn(f32) -> f32; 8] = [
+        |x| x.min(0.0),
+        |x| x.max(-0.0),
+        f32::sqrt,
+        f32::round_ties_even,
+        f32::round,
+        f32::floor,
+        f32::ceil,
+        f32::abs,
+    ];
+    for (channel, f) in expected.iter().enumerate() {
+        for (i, &x) in input.iter().enumerate() {
+            let (got, want) = (outputs[channel][i], f(x));
+            assert!(
+                got.to_bits() == want.to_bits() || (got.is_nan() && want.is_nan()),
+                "channel {channel}, input {x:?}: {got:?} != {want:?}"
+            );
+        }
+    }
+    for (i, &x) in input.iter().enumerate() {
+        assert_eq!(outputs[8][i], to_int(x).min(3) as f32, "int min of {x:?}");
+        assert_eq!(outputs[9][i], to_int(x).max(-3) as f32, "int max of {x:?}");
+    }
 }
 
 #[test]
