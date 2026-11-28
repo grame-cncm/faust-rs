@@ -48,6 +48,9 @@ pub(crate) fn render(args: &Args) -> Result<(String, Samples), String> {
     for pair in args.ats.chunks(2) {
         command.arg("--at").args(pair);
     }
+    for library in &args.foreign_libs {
+        command.arg("--foreign-lib").arg(library);
+    }
     // The compiler's spellings, precision included, which the worker's own
     // normalization reads back.
     command.args(args.compile.to_argv());

@@ -64,6 +64,7 @@ pub mod describe;
 pub mod diagram;
 pub mod engine;
 pub mod eval;
+pub mod foreign_lib;
 pub mod freqresp;
 pub mod number;
 pub mod params;

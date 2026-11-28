@@ -93,6 +93,17 @@ pub(crate) struct Args {
     #[arg(long, value_enum, default_value_t = EngineArg::Cranelift)]
     pub(crate) engine: EngineArg,
 
+    /// Bind the program's foreign functions from a shared library
+    /// (repeatable).
+    ///
+    /// The probe loads the library and binds every foreign function of the
+    /// program it exports (`ffunction` and `nffunction`, both precisions'
+    /// names), on either engine; the first library that exports a name wins.
+    /// A JIT does not compile the header a declaration names: build the
+    /// adapter once, `cc -shared -fPIC -O3 adapter.c -o libnf.so`.
+    #[arg(long = "foreign-lib", value_name = "PATH")]
+    pub(crate) foreign_libs: Vec<std::path::PathBuf>,
+
     /// Optimisation level of the JIT. Default: 0 for Cranelift, -1 (the
     /// maximum, `default<O3>`) for LLVM.
     #[arg(long, allow_hyphen_values = true)]
@@ -547,7 +558,8 @@ pub(crate) struct Args {
         value_name = "DIR",
         help_heading = "Block diagrams",
         conflicts_with_all = [
-            "render", "sr", "block", "opt_level", "engine", "sets", "set_a", "set_b", "clamp",
+            "render", "sr", "block", "opt_level", "engine", "foreign_libs", "sets", "set_a",
+            "set_b", "clamp",
             "input", "skip", "every", "list_params", "bargraphs", "quiet", "precision",
             "out", "compare", "reference", "tolerance", "rel_tolerance",
             "compare_outputs", "checks", "fail_above", "sweeps", "points", "reduce", "f0",

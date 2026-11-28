@@ -141,8 +141,9 @@ fn main() -> ExitCode {
         .spawn(move || {
             // Per thread, and this is the thread that compiles.
             set_complete_error_color(color);
-            let result =
-                cranelift_ffi::probe::engine::set_engine(args.engine.into()).and_then(|()| {
+            let result = cranelift_ffi::probe::engine::set_engine(args.engine.into())
+                .and_then(|()| setup::bind_foreign_libraries(&args))
+                .and_then(|()| {
                     if args.determinism_worker {
                         determinism::worker(&args)
                     } else {

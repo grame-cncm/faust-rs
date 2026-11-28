@@ -7,9 +7,8 @@ date: 2026-11-28
 
 Date: 2026-11-28
 
-Status: **J0 to J3 implemented (2026-11-28, outcomes at the end of each
-phase in §5); J4 not. Decisions D1, D3 and D5 taken (the recommended
-options); D2 open.** Branch `serializeout-spec`
+Status: **J0 to J4 implemented (2026-11-28, outcomes at the end of each
+phase in §5). Decisions D1, D2, D3 and D5 taken (the recommended options).** Branch `serializeout-spec`
 (rebased on `main-dev` `2fcc3d54`, which brought the LLVM JIT). It extends
 `nffunction` (DIFF-SRC-006,
 [proposal §10](nffunction-multiple-outputs-proposal-2026-10-08-en.md#10-version-1-implementation-2026-10-13))
@@ -159,6 +158,8 @@ taken here. Recommendations are marked.
   competes with the FIR kernel of the review's §5.2 (its alternative 1).
 - (c) Nothing: `faustprobe` keeps refusing; only embedding hosts gain the
   feature.
+
+**Decided (user, 2026-11-28): (a).**
 
 **D3. Checked signatures with pointer types.** Extend `HostFunctionSignature`
 with `const float*`, `float*`, `const double*`, `double*`, `const int*`,
@@ -415,6 +416,46 @@ gap 2.3(a)); the probe's byte-for-byte output harness updated on purpose;
 For D2(b), the phase becomes a design note first (names, sizes, real-FFT
 layout, numerical criterion against `an.fft`), to be weighed against the
 FIR kernel.
+
+**Outcome (2026-11-28), D2(a).**
+
+- `faustprobe --foreign-lib PATH` (Clap, repeatable;
+  `src/bin/faustprobe/cli.rs`), bound before any factory is created
+  (`setup::bind_foreign_libraries`, called once per process after the
+  engine is set; the `--check determinism` child receives the option too).
+- `crates/cranelift-ffi/src/probe/foreign_lib.rs`: `ForeignLibraries` loads
+  each library with `libloading` 0.8 (new dependency of `cranelift-ffi`,
+  already in the local registry), `RTLD_NOW | RTLD_GLOBAL` on Unix, and keeps
+  it loaded for the process; `bind` registers each exported name with
+  `registerCCraneliftForeignFunction` (address) and, with the `llvm`
+  feature, `registerCForeignFunction` (name, found among the process's
+  symbols). Names the JITs already resolve (`native_host_symbols`) are left
+  alone. No C entry point is added (D1).
+- The names come from the program's signals, both precisions' (one run may
+  compile either): `compiler::execution::foreign_function_names`, public.
+  A front-end failure there binds nothing; the compilation that follows
+  reports it with its diagnostics.
+- A name no library exports is reported (`faustprobe: `x` is in none of the
+  --foreign-lib libraries (...)`), then the factory fails with the J3
+  message.
+- `tests/corpus/nffunction/nffft.h` gains `NFFFT_LINKAGE` (default
+  `static inline`, unchanged for the C/C++ builds); `-DNFFFT_LINKAGE=`
+  exports its functions for a shared library. With it, the STFT at
+  N = 1024 over vDSP runs in `faustprobe` at 3,128 times real time on LLVM
+  and 739 times on Cranelift (release, this Mac).
+- The faustprobe user guide (§3, "Foreign functions") and the `--help`
+  snapshots.
+
+Tests: `crates/cranelift-ffi/tests/foreign_lib_probe.rs` builds a tiny
+adapter with the system C compiler (skipped with a message without one) and
+runs the probe binary on both engines and both precisions; the outputs are
+the adapter's own arithmetic, bit for bit (a stricter reference than the
+1e-6 against a C++ build of the pass criterion, the functions being the
+same), plus the unbound, missing-name and unloadable-library cases, and the
+names read from the signals. Mutation rejected: the LLVM registration
+removed. Loading without `RTLD_GLOBAL` is not detectable on macOS, where
+`dlopen` makes symbols global by default; the Ubuntu CI job, where the
+default is local, covers it.
 
 ## 6. Order and sizes
 

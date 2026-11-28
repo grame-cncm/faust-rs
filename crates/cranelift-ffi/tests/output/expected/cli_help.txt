@@ -30,6 +30,11 @@ Options:
           
           [default: cranelift]
 
+      --foreign-lib <PATH>
+          Bind the program's foreign functions from a shared library (repeatable).
+          
+          The probe loads the library and binds every foreign function of the program it exports (`ffunction` and `nffunction`, both precisions' names), on either engine; the first library that exports a name wins. A JIT does not compile the header a declaration names: build the adapter once, `cc -shared -fPIC -O3 adapter.c -o libnf.so`.
+
       --opt-level <OPT_LEVEL>
           Optimisation level of the JIT. Default: 0 for Cranelift, -1 (the maximum, `default<O3>`) for LLVM
 

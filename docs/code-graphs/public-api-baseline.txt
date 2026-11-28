@@ -764,6 +764,7 @@ fn file_basename
 fn file_dirname
 fn find_fir_fixture
 fn fopen_search
+fn foreign_function_names
 fn format_bundle
 fn format_diagnostics_human
 fn format_diagnostics_human_with_verbosity
@@ -939,6 +940,10 @@ fn Factory::engine
 fn Factory::sha_key
 fn FdScheme::name
 fn FdScheme::within
+fn ForeignLibraries::bind
+fn ForeignLibraries::describe
+fn ForeignLibraries::lookup
+fn ForeignLibraries::open
 fn Grid::best_assignments
 fn Grid::frequencies
 fn Grid::parse
@@ -1065,6 +1070,7 @@ mod diagram
 mod engine
 mod eval
 mod factory
+mod foreign_lib
 mod freqresp
 mod instance
 mod number
@@ -1097,6 +1103,7 @@ struct Disagreement
 struct EvalProgram
 struct Factory
 struct FdCheck
+struct ForeignLibraries
 struct Grid
 struct Located
 struct NumberFormat

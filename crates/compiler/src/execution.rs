@@ -450,6 +450,62 @@ pub fn validate_backend_primitives(
     Ok(())
 }
 
+/// The C symbols of the foreign functions `signals` call, `ffunction` and
+/// `nffunction`, for both precisions (the first two names of each
+/// declaration: `name_f|name_d`), each once, in a stable order.
+///
+/// A host that binds foreign functions itself, such as `faustprobe
+/// --foreign-lib` (phase J4 of
+/// `porting/nffunction-jit-support-plan-2026-11-28-en.md`), looks these up
+/// before creating a JIT factory; one run may compile the program in either
+/// precision, hence both names. Read from the signals, before the precision
+/// picks a name.
+#[must_use]
+pub fn foreign_function_names(arena: &tlib::TreeArena, signals: &[signals::SigId]) -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    let mut visited = std::collections::HashSet::new();
+    let mut stack = signals.to_vec();
+    let keep = |names: &mut std::collections::BTreeSet<String>, list: &[tlib::TreeId]| {
+        for &name in list.iter().take(2) {
+            if let Some(text) = tlib::tree_to_str(arena, name)
+                && !text.is_empty()
+            {
+                names.insert(text.to_owned());
+            }
+        }
+    };
+    while let Some(sig) = stack.pop() {
+        if !visited.insert(sig) {
+            continue;
+        }
+        match signals::match_sig(arena, sig) {
+            signals::SigMatch::FFun(ff, _) => {
+                // `FFUN(signature, incfile, libfile)`, the signature a list
+                // whose second item lists the names.
+                if let Some(node) = arena.node(ff)
+                    && let tlib::NodeKind::Tag(tag) = node.kind
+                    && arena.tag_name(tag) == Some("FFUN")
+                    && let Some(signature) = node.children.as_slice().first()
+                    && let Some(items) = tlib::list_to_vec(arena, *signature)
+                    && let Some(list) = items.get(1).and_then(|l| tlib::list_to_vec(arena, *l))
+                {
+                    keep(&mut names, &list);
+                }
+            }
+            signals::SigMatch::NFFun(_, ff, _) => {
+                if let Some(descriptor) = signals::decode_nffunction(arena, ff) {
+                    keep(&mut names, &descriptor.names);
+                }
+            }
+            _ => {}
+        }
+        if let Some(children) = arena.children(sig) {
+            stack.extend(children.iter().copied());
+        }
+    }
+    names.into_iter().collect()
+}
+
 /// Whether the FIR `module` calls an `nffunction`: a prototype-only
 /// `DeclareFun` of type `void (T*, U*)` among its globals, the declaration
 /// the `nffunction` lowering emits for the C-family backends. For a path
