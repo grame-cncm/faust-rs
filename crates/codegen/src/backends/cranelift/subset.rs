@@ -286,6 +286,12 @@ pub(crate) fn subset_expr_gap_reason(
             access: AccessType::Stack | AccessType::FunArgs | AccessType::Loop | AccessType::Struct,
             ..
         } => None,
+        // The address of a struct or static array (`nffunction`'s argument and
+        // result arrays).
+        FirMatch::LoadVarAddress {
+            access: AccessType::Struct | AccessType::Static,
+            ..
+        } => None,
         FirMatch::LoadTable {
             access: AccessType::Stack,
             index,
