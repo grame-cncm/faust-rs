@@ -1879,14 +1879,19 @@ fn an_nffunction_call_is_checked_against_a_pointer_signature() {
         Some("void(float*, float*)"),
     ] {
         assert_eq!(
-            check_pointer_call("nf", &floats, &bound(signature)),
+            check_pointer_call("nf", &floats, &bound(signature), "B"),
             Ok(()),
             "{signature:?}"
         );
     }
     let doubles = [ptr(FirType::Float64), ptr(FirType::Float64)];
     assert_eq!(
-        check_pointer_call("nf", &doubles, &bound(Some("void(const double*, double*)"))),
+        check_pointer_call(
+            "nf",
+            &doubles,
+            &bound(Some("void(const double*, double*)")),
+            "B"
+        ),
         Ok(())
     );
     let ints_to_floats = [ptr(FirType::Int32), ptr(FirType::Float32)];
@@ -1894,7 +1899,8 @@ fn an_nffunction_call_is_checked_against_a_pointer_signature() {
         check_pointer_call(
             "nf",
             &ints_to_floats,
-            &bound(Some("void(const int*, float*)"))
+            &bound(Some("void(const int*, float*)")),
+            "B"
         ),
         Ok(())
     );
@@ -1936,22 +1942,23 @@ fn an_nffunction_call_is_checked_against_a_pointer_signature() {
             "void nf(const float*, float*)",
         ),
     ] {
-        let error = check_pointer_call("nf", &args, &bound(Some(signature))).expect_err(signature);
+        let error =
+            check_pointer_call("nf", &args, &bound(Some(signature)), "B").expect_err(signature);
         assert!(error.contains(registered), "{signature}: {error}");
         assert!(error.contains(call), "{signature}: {error}");
     }
     // A scalar signature cannot describe the call.
-    let error =
-        check_pointer_call("nf", &floats, &bound(Some("float(float, float)"))).expect_err("scalar");
+    let error = check_pointer_call("nf", &floats, &bound(Some("float(float, float)")), "B")
+        .expect_err("scalar");
     assert!(
         error.contains("float nf(float, float)") && error.contains("cannot describe"),
         "{error}"
     );
     // Not registered at all.
-    let error = check_pointer_call("nf", &floats, &HashMap::new()).expect_err("unbound");
+    let error = check_pointer_call("nf", &floats, &HashMap::new(), "B").expect_err("unbound");
     assert!(error.contains("void nf(const float*, float*)"), "{error}");
     assert!(
-        error.contains("registerCCraneliftForeignFunction"),
-        "{error}"
+        error.contains("with B, or compile"),
+        "the calling JIT's binding entry points: {error}"
     );
 }

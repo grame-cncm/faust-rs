@@ -344,6 +344,15 @@ impl fmt::Display for ExecutionOptionsError {
                 "'-vec' option cannot be used with the '{backend}' backend, \
                  which emits one sample at a time"
             ),
+            Self::NFFunctionUnsupportedBackend { backend }
+                if matches!(backend.as_str(), "cranelift" | "llvm") =>
+            {
+                write!(
+                    f,
+                    "'nffunction' can only be compiled with the 'c' and 'cpp' backends (got '{backend}'); \
+                 the {backend} JIT runs it only when embedded, with the function bound by the host"
+                )
+            }
             Self::NFFunctionUnsupportedBackend { backend } => write!(
                 f,
                 "'nffunction' can only be compiled with the 'c' and 'cpp' backends (got '{backend}')"
@@ -439,6 +448,32 @@ pub fn validate_backend_primitives(
         }
     }
     Ok(())
+}
+
+/// Whether the FIR `module` calls an `nffunction`: a prototype-only
+/// `DeclareFun` of type `void (T*, U*)` among its globals, the declaration
+/// the `nffunction` lowering emits for the C-family backends. For a path
+/// that has only the FIR, such as `faust-rs -lang llvm`.
+pub(crate) fn fir_calls_nffunction(store: &fir::FirStore, module: fir::FirId) -> bool {
+    use fir::{FirMatch, FirType, match_fir};
+    let FirMatch::Module { globals, .. } = match_fir(store, module) else {
+        return false;
+    };
+    let FirMatch::Block(declarations) = match_fir(store, globals) else {
+        return false;
+    };
+    declarations.into_iter().any(|declaration| {
+        matches!(
+            match_fir(store, declaration),
+            FirMatch::DeclareFun {
+                body: None,
+                typ: FirType::Fun { args, ret },
+                ..
+            } if *ret == FirType::Void
+                && !args.is_empty()
+                && args.iter().all(|arg| matches!(arg, FirType::Ptr(_)))
+        )
+    })
 }
 
 /// Validates one execution-option request against the capability table.

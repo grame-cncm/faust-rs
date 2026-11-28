@@ -1298,7 +1298,9 @@ The LLVM engine optimizes at its maximum unless `--opt-level` says otherwise.
 Its compilation costs more: about 2.5 times Cranelift's at the median of the
 impulse corpus (`porting/llvm-jit-performance-report-2026-11-23-en.md`). A
 compile error is reported with the same diagnostics, the front end being
-shared. The engine needs a faustprobe built with LLVM 21:
+shared; a program the LLVM backend itself refuses (an `nffunction` whose
+function nothing binds, for instance) is reported with LLVM's message,
+prefixed `LLVM:`. The engine needs a faustprobe built with LLVM 21:
 
 ```text
 LLVM_SYS_211_PREFIX=/path/to/llvm-21 cargo build --release -p cranelift-ffi --features llvm --bin faustprobe

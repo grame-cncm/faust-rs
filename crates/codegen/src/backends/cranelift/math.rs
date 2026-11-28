@@ -234,6 +234,11 @@ pub(crate) fn resolve_call<'a>(
     }
 }
 
+/// How a host binds an `nffunction` function for the Cranelift JIT, in the
+/// message of an unbound name ([`check_pointer_call`]).
+pub(crate) const CRANELIFT_NFFUNCTION_BINDING: &str = "`registerCCraneliftForeignFunction` (or \
+     `registerCCraneliftForeignFunctionWithSignature` and that prototype)";
+
 /// Checks the `void` call of an `nffunction`, `name(&in, &out)`, whose
 /// arguments have the FIR types `args` (`Ptr(Int32 | Float32 | Float64)`),
 /// against the host function registered under `name`.
@@ -243,9 +248,11 @@ pub(crate) fn resolve_call<'a>(
 /// passes when it is `void name(const T*, U*)` for the element types of the
 /// two arrays (the input may also be written `T*`); a scalar signature, a
 /// pointer signature of another shape, or no registration at all is refused,
-/// naming the `nffunction` call and the registered prototype. Phase J2 of
-/// `porting/nffunction-jit-support-plan-2026-11-28-en.md`; the Cranelift and
-/// LLVM JITs both call it.
+/// naming the `nffunction` call and the registered prototype. `binding`
+/// names the binding entry points of the calling JIT, for the message of an
+/// unbound name ([`CRANELIFT_NFFUNCTION_BINDING`] for Cranelift). Phases J2
+/// and J3 of `porting/nffunction-jit-support-plan-2026-11-28-en.md`; the
+/// Cranelift and LLVM JITs both call it.
 ///
 /// # Errors
 /// The reason, when the call cannot be made.
@@ -253,6 +260,7 @@ pub fn check_pointer_call(
     name: &str,
     args: &[FirType],
     externs: &HashMap<String, ExternFunction>,
+    binding: &str,
 ) -> Result<(), String> {
     let elem = |ty: &FirType| match ty {
         FirType::Ptr(inner) => match inner.as_ref() {
@@ -283,11 +291,9 @@ pub fn check_pointer_call(
     };
     match externs.get(name) {
         None => Err(format!(
-            "`{name}` has no host function: an `nffunction` call needs one, and the JIT does \
-             not compile the header it names; register `{}` with \
-             `registerCCraneliftForeignFunction` (Cranelift) or bind it in \
-             `LlvmCompileOptions::extern_functions` (LLVM), or compile with `-lang cpp` or \
-             `-lang c`",
+            "`{name}` has no host function: an `nffunction` needs one, as the JIT does not \
+             compile the header it names; bind `{}` with {binding}, or compile with \
+             `-lang cpp` or `-lang c`",
             call.prototype(name)
         )),
         Some(ExternFunction {

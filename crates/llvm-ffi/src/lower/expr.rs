@@ -36,6 +36,11 @@ const SOUNDFILE_CHANNELS: u32 = 4;
 use super::ir::Kind;
 use crate::LlvmError;
 
+/// How a host binds an `nffunction` function for the LLVM JIT, in the
+/// message of an unbound name (`check_pointer_call`).
+const LLVM_NFFUNCTION_BINDING: &str = "`LlvmCompileOptions::extern_functions` (the Rust API), \
+     or `registerCForeignFunction` for a symbol of the process";
+
 impl FnLowering<'_, '_> {
     pub(super) fn expr(&mut self, id: FirId) -> Result<LLVMValueRef, LlvmError> {
         let ir = self.ir;
@@ -381,10 +386,12 @@ impl FnLowering<'_, '_> {
                 ir.coerce(result, typ)
             };
         }
-        // An `nffunction` call (`void name(&in, &out)`) bound in
-        // `extern_functions`: checked against its signature, if any, as on
-        // Cranelift. A name found among the process's symbols has none.
-        if *typ == FirType::Void && self.env.options.externs.contains_key(name) {
+        // An `nffunction` call (`void name(&in, &out)`): checked against
+        // the signature of its `extern_functions` binding, if any, as on
+        // Cranelift, and refused with LLVM's binding entry points when it is
+        // bound neither there nor among the process's symbols (which carry
+        // no signature).
+        if *typ == FirType::Void && !self.env.options.process_functions.iter().any(|f| f == name) {
             let arg_types: Vec<FirType> = args
                 .iter()
                 .map(|&arg| match match_fir(self.env.store, arg) {
@@ -392,8 +399,13 @@ impl FnLowering<'_, '_> {
                     _ => FirType::Void,
                 })
                 .collect();
-            check_pointer_call(name, &arg_types, self.env.options.externs)
-                .map_err(LlvmError::Unsupported)?;
+            check_pointer_call(
+                name,
+                &arg_types,
+                self.env.options.externs,
+                LLVM_NFFUNCTION_BINDING,
+            )
+            .map_err(LlvmError::Unsupported)?;
         }
         let (function, fn_ty, params) = self.env.host_function(name, typ, &values)?;
         let mut converted = Vec::with_capacity(values.len());

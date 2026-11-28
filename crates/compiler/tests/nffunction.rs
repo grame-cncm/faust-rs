@@ -354,6 +354,8 @@ fn other_backends_reject_nffunction() {
         "julia",
         "codebox",
         "cranelift",
+        "mojo",
+        "asc",
     ] {
         let (ok, stderr, _) = run_faust(&dir, &format!("b_{lang}"), &program, lang, &[]);
         assert!(!ok, "{lang} must fail");
@@ -362,6 +364,40 @@ fn other_backends_reject_nffunction() {
             "{lang}: {stderr}"
         );
     }
+}
+
+/// `-lang cranelift` has no host to bind the function (decision D5 of
+/// `porting/nffunction-jit-support-plan-2026-11-28-en.md`): refused by name,
+/// the message saying where the JIT does run it, and the JSON report naming
+/// the refusal.
+#[test]
+fn lang_cranelift_refuses_nffunction_and_says_where_the_jit_runs_it() {
+    let dir = work_dir("cranelift_cli");
+    let program = format!("{SUMDIFF}process = op;\n");
+    let (ok, stderr, _) = run_faust(&dir, "human", &program, "cranelift", &[]);
+    assert!(!ok);
+    assert!(
+        stderr.contains("(got 'cranelift')")
+            && stderr.contains("the cranelift JIT runs it only when embedded"),
+        "{stderr}"
+    );
+    // The JSON report goes to standard output.
+    let dsp = dir.join("json.dsp");
+    std::fs::write(&dsp, &program).expect("write dsp");
+    let output = Command::new(bin_path())
+        .arg(&dsp)
+        .args(["-lang", "cranelift", "--error-format", "json"])
+        .output()
+        .expect("run faust-rs");
+    assert!(!output.status.success());
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("one JSON document");
+    let diagnostic = &report["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "FRS-CODEGEN-0001", "{report}");
+    assert_eq!(
+        diagnostic["detail_code"], "FRS-EXEC-NFFUNCTION-BACKEND",
+        "{report}"
+    );
 }
 
 /// `fad` and `rad` refuse to differentiate through the call.
