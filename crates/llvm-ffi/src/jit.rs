@@ -37,18 +37,42 @@ use crate::sys::{Owned, initialize_native_target, llvm_error, take_message};
 /// Name of the self-test function in its module.
 const SELF_TEST_SYMBOL: &str = "faust_llvm_self_test_add";
 
-/// Consumes a session error the failing call also returns.
-extern "C" fn discard_session_error(
-    _context: *mut std::ffi::c_void,
+/// Keeps a session error for the engine's next failing lookup.
+///
+/// A failed materialization reaches the lookup as "Failed to materialize
+/// symbols: { ... }"; its cause, such as "Symbols not found: [ memset ]",
+/// comes only through the session's error reporter. LLVM's default reporter
+/// prints it to stderr, which a library must not do, so it is kept here and
+/// joined to the lookup's error ([`HostJit::lookup`]).
+extern "C" fn keep_session_error(
+    context: *mut std::ffi::c_void,
     err: llvm_sys::error::LLVMErrorRef,
 ) {
-    // SAFETY: the session hands over an unconsumed error.
-    unsafe { llvm_sys::error::LLVMConsumeError(err) };
+    // SAFETY: `context` is the engine's `SessionErrors`, which outlives the
+    // engine's session (`HostJit` disposes of the engine first); `err` is an
+    // unconsumed error, consumed by `llvm_error`.
+    unsafe {
+        let message = match llvm_error("session", err) {
+            LlvmError::Llvm { message, .. } => message,
+            other => other.to_string(),
+        };
+        if let Some(errors) = context.cast::<SessionErrors>().as_ref()
+            && let Ok(mut errors) = errors.lock()
+        {
+            errors.push(message);
+        }
+    }
 }
+
+/// The session errors an engine reported since its last lookup.
+type SessionErrors = std::sync::Mutex<Vec<String>>;
 
 /// An ORC `LLJIT` instance targeting the host CPU.
 pub(crate) struct HostJit {
     lljit: LLVMOrcLLJITRef,
+    /// The reporter's context; boxed so that its address is stable, and
+    /// dropped after the engine (see `Drop`).
+    session_errors: Box<SessionErrors>,
 }
 
 impl HostJit {
@@ -77,15 +101,21 @@ impl HostJit {
                     message: "null engine".to_owned(),
                 });
             }
-            // Session errors (an unresolved symbol) also come back through
-            // the failing lookup; LLVM's default reporter would print them to
-            // stderr as well, which a library must not do.
+            // A session error (an unresolved symbol) is the cause of the
+            // failing lookup it comes with: kept, then joined to that
+            // lookup's error, rather than printed by LLVM's default reporter.
+            let session_errors = Box::new(SessionErrors::default());
             llvm_sys::orc2::LLVMOrcExecutionSessionSetErrorReporter(
                 llvm_sys::orc2::lljit::LLVMOrcLLJITGetExecutionSession(lljit),
-                discard_session_error,
-                null_mut(),
+                keep_session_error,
+                std::ptr::from_ref::<SessionErrors>(&session_errors)
+                    .cast_mut()
+                    .cast(),
             );
-            Ok(Self { lljit })
+            Ok(Self {
+                lljit,
+                session_errors,
+            })
         }
     }
 
@@ -220,7 +250,19 @@ impl HostJit {
         let err = unsafe { LLVMOrcLLJITLookup(self.lljit, &mut address, c_name.as_ptr()) };
         if !err.is_null() {
             // SAFETY: `err` was just returned and is consumed here.
-            return Err(unsafe { llvm_error("looking up a JIT symbol", err) });
+            let error = unsafe { llvm_error("looking up a JIT symbol", err) };
+            let causes: Vec<String> = self
+                .session_errors
+                .lock()
+                .map(|mut errors| std::mem::take(&mut *errors))
+                .unwrap_or_default();
+            return Err(match error {
+                LlvmError::Llvm { context, message } if !causes.is_empty() => LlvmError::Llvm {
+                    context,
+                    message: format!("{message}; {}", causes.join("; ")),
+                },
+                other => other,
+            });
         }
         if address == 0 {
             return Err(LlvmError::Llvm {

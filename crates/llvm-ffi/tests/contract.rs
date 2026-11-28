@@ -510,6 +510,16 @@ fn an_unbound_foreign_variable_fails_to_compile() {
         .map(|_| ())
     });
     assert!(matches!(result, Err(LlvmError::Llvm { .. })), "{result:?}");
+    // The cause, which LLVM reports apart from the failing lookup, is in the
+    // error: the symbol nothing defines.
+    let message = result
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(
+        message.contains("faust_rs_no_such_symbol"),
+        "the unresolved symbol is named: {message}"
+    );
 }
 
 #[test]
