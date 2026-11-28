@@ -10,6 +10,7 @@
 //! - no fast-math flag is set: results are IEEE, bit-identical to the
 //!   interpreter and Cranelift (plan §5.3, D3 open).
 
+use codegen::backends::cranelift::check_pointer_call;
 use fir::{FirBinOp, FirId, FirMatch, FirType, match_fir};
 use llvm_sys::LLVMIntPredicate::{
     LLVMIntEQ, LLVMIntNE, LLVMIntSGE, LLVMIntSGT, LLVMIntSLE, LLVMIntSLT,
@@ -379,6 +380,20 @@ impl FnLowering<'_, '_> {
             } else {
                 ir.coerce(result, typ)
             };
+        }
+        // An `nffunction` call (`void name(&in, &out)`) bound in
+        // `extern_functions`: checked against its signature, if any, as on
+        // Cranelift. A name found among the process's symbols has none.
+        if *typ == FirType::Void && self.env.options.externs.contains_key(name) {
+            let arg_types: Vec<FirType> = args
+                .iter()
+                .map(|&arg| match match_fir(self.env.store, arg) {
+                    FirMatch::LoadVarAddress { typ, .. } => typ,
+                    _ => FirType::Void,
+                })
+                .collect();
+            check_pointer_call(name, &arg_types, self.env.options.externs)
+                .map_err(LlvmError::Unsupported)?;
         }
         let (function, fn_ty, params) = self.env.host_function(name, typ, &values)?;
         let mut converted = Vec::with_capacity(values.len());

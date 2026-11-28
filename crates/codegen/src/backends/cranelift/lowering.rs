@@ -4,7 +4,7 @@
 //! expressions, statements, stack slots, and struct-field access. Unsupported
 //! shapes are filtered by `subset` before this lowering path is used.
 
-use super::math::resolve_call;
+use super::math::{check_pointer_call, resolve_call};
 use super::*;
 use cranelift_frontend::Variable;
 
@@ -1627,29 +1627,20 @@ impl<'a, 'b, 'c> ComputeLowering<'a, 'b, 'c> {
     /// Lowers a call with no result, as a statement (`Drop` of a `void`
     /// `FunCall`): an `nffunction` call, `void name(const T* in, U* out)`.
     ///
-    /// Only a host function registered without a signature can take this
-    /// shape: the C math library and the backend's math functions all return
-    /// a value, and a signature (`HostFunctionSignature`) has no `void`
-    /// result. The arguments keep the types of the FIR declaration, as for
-    /// an unsigned `ffunction`.
+    /// [`check_pointer_call`] decides whether the registered host function
+    /// can take it: registered without a signature (called with the types
+    /// of the FIR declaration), or with the pointer signature of the two
+    /// arrays.
     fn lower_void_fun_call(&mut self, name: &str, args: &[FirId]) -> Result<(), LoweringError> {
-        if !self.extern_function_symbols.contains_key(name) {
-            return Err(LoweringError::Unsupported(format!(
-                "`{name}` has no Cranelift implementation: no host function is registered \
-                 under that name (the JIT does not compile the header an `nffunction` \
-                 names); register it with `registerCCraneliftForeignFunction`"
-            )));
-        }
-        if self
-            .extern_function_symbols
-            .get(name)
-            .is_some_and(|function| function.signature.is_some())
-        {
-            return Err(LoweringError::Unsupported(format!(
-                "`{name}` is registered with a signature, which cannot describe the \
-                 `void name(T*, U*)` call of an `nffunction`; register it without one"
-            )));
-        }
+        let arg_types: Vec<FirType> = args
+            .iter()
+            .map(|&arg| match match_fir(self.store, arg) {
+                FirMatch::LoadVarAddress { typ, .. } => typ,
+                _ => FirType::Void,
+            })
+            .collect();
+        check_pointer_call(name, &arg_types, self.extern_function_symbols)
+            .map_err(LoweringError::Unsupported)?;
         let mut lowered_args = Vec::with_capacity(args.len());
         let mut param_types = Vec::with_capacity(args.len());
         for arg in args {

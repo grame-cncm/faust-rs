@@ -255,12 +255,9 @@ fn an_unbound_call_is_refused_and_named() {
 }
 
 #[test]
-fn a_signed_registration_is_refused_for_an_nffunction() {
-    // A signature (`HostFunctionSignature`) has scalar types only: it cannot
-    // describe `void name(const float*, float*)`, so the call is refused
-    // (by the shape check of the signed call, which names the `void` result)
-    // rather than converted to the wrong types. Checked signatures with
-    // pointer types are phase J2.
+fn a_scalar_signature_is_refused_for_an_nffunction() {
+    // A scalar signature cannot describe `void name(const float*, float*)`:
+    // the call is refused rather than converted to the wrong types.
     let name = CString::new("clif_nf_signed").unwrap();
     let signature = CString::new("float(float, float)").unwrap();
     // SAFETY: C strings and a callable function.
@@ -274,8 +271,11 @@ fn a_signed_registration_is_refused_for_an_nffunction() {
     assert!(registered);
     let source = "process = nffunction((float[3]) clif_nf_signed|clif_nf_signedd(float[2]), \"nf.h\", \"\");\n";
     let message = create(source, &[]).expect_err("refused");
-    assert!(message.contains("`clif_nf_signed`"), "{message}");
-    assert!(message.contains("Void result"), "{message}");
+    assert!(
+        message.contains("float clif_nf_signed(float, float)"),
+        "{message}"
+    );
+    assert!(message.contains("cannot describe"), "{message}");
 }
 
 // ── One call per frame, inside `ondemand` ────────────────────────────────────
@@ -517,4 +517,141 @@ fn both_jits_render_the_same_samples() {
         .expect("compute");
     assert_eq!(bits(&from_cranelift), bits(&outs));
     assert_eq!(LLVM_FRAME_CALLS.load(Ordering::Relaxed), 2 * 256 / 4);
+}
+
+// ── Pointer signatures (phase J2) ────────────────────────────────────────────
+
+fn register_signed(name: &str, f: *mut c_void, signature: &str) {
+    let name = CString::new(name).unwrap();
+    let signature = CString::new(signature).unwrap();
+    // SAFETY: C strings and a callable function.
+    let registered = unsafe {
+        registerCCraneliftForeignFunctionWithSignature(name.as_ptr(), f, signature.as_ptr())
+    };
+    assert!(registered, "the prototype parses");
+}
+
+static SIGNED_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "C" fn clif_nf_signed_ok(input: *const f32, output: *mut f32) {
+    SIGNED_CALLS.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: as `clif_nf_sumdiff`.
+    unsafe {
+        let (a, b) = (*input, *input.add(1));
+        *output = a + b;
+        *output.add(1) = a - b;
+        *output.add(2) = a * b;
+    }
+}
+
+static SIGNED_D_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "C" fn clif_nf_signed_okd(input: *const f64, output: *mut f64) {
+    SIGNED_D_CALLS.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: as `clif_nf_sumdiffd`.
+    unsafe {
+        let (a, b) = (*input, *input.add(1));
+        *output = a + b;
+        *output.add(1) = a - b;
+        *output.add(2) = a * b;
+    }
+}
+
+#[test]
+fn a_pointer_signature_of_the_right_shape_runs_like_an_unsigned_one() {
+    register_signed(
+        "clif_nf_signed_ok",
+        clif_nf_signed_ok as *mut c_void,
+        "void(const float*, float*)",
+    );
+    register_signed(
+        "clif_nf_signed_okd",
+        clif_nf_signed_okd as *mut c_void,
+        "void clif_nf_signed_okd(const double*, double*)",
+    );
+    let source = "process = nffunction((float[3]) clif_nf_signed_ok|clif_nf_signed_okd(float[2]), \"nf.h\", \"\");\n";
+
+    let mut dsp = Dsp::new(create(source, &[]).expect("single"));
+    dsp.init(44_100);
+    let (a, b) = (signal(32, 1), signal(32, 2));
+    let before = SIGNED_CALLS.load(Ordering::Relaxed);
+    let out = dsp.render(&[a.clone(), b.clone()], 3, 32);
+    assert_eq!(SIGNED_CALLS.load(Ordering::Relaxed) - before, 32);
+    for i in 0..32 {
+        assert_eq!(out[0][i].to_bits(), (a[i] + b[i]).to_bits(), "sum {i}");
+        assert_eq!(out[2][i].to_bits(), (a[i] * b[i]).to_bits(), "product {i}");
+    }
+
+    let mut dsp = Dsp::new(create(source, &["-double"]).expect("double"));
+    dsp.init(44_100);
+    let a: Vec<f64> = signal(32, 3)
+        .into_iter()
+        .map(|x| f64::from(x) / 3.0)
+        .collect();
+    let b: Vec<f64> = signal(32, 4)
+        .into_iter()
+        .map(|x| f64::from(x) / 7.0)
+        .collect();
+    let before = SIGNED_D_CALLS.load(Ordering::Relaxed);
+    let out = dsp.render_f64(&[a.clone(), b.clone()], 3, 32);
+    assert_eq!(SIGNED_D_CALLS.load(Ordering::Relaxed) - before, 32);
+    for i in 0..32 {
+        assert_eq!(out[1][i].to_bits(), (a[i] - b[i]).to_bits(), "diff {i}");
+    }
+}
+
+#[test]
+fn a_pointer_signature_of_another_shape_fails_factory_creation() {
+    // Each case registers its own name; the program declares float lists
+    // unless the case says otherwise.
+    let program = |name: &str, lists: &str| {
+        format!("process = nffunction(({lists}[3]) {name}|{name}d({lists}[2]), \"nf.h\", \"\");\n")
+    };
+    for (name, signature, lists, argv, registered, call) in [
+        // `float*` against an `int` list.
+        (
+            "clif_nf_bad_int",
+            "void(const float*, float*)",
+            "int",
+            &[][..],
+            "void clif_nf_bad_int(const float*, float*)",
+            "void clif_nf_bad_int(const int*, int*)",
+        ),
+        // `double*` under `-single`.
+        (
+            "clif_nf_bad_double",
+            "void(const double*, double*)",
+            "float",
+            &[][..],
+            "void clif_nf_bad_double(const double*, double*)",
+            "void clif_nf_bad_double(const float*, float*)",
+        ),
+        // One parameter instead of two.
+        (
+            "clif_nf_bad_arity",
+            "void(const float*)",
+            "float",
+            &[][..],
+            "void clif_nf_bad_arity(const float*)",
+            "void clif_nf_bad_arity(const float*, float*)",
+        ),
+        // A `float` result.
+        (
+            "clif_nf_bad_ret",
+            "float(const float*, float*)",
+            "float",
+            &[][..],
+            "float clif_nf_bad_ret(const float*, float*)",
+            "void clif_nf_bad_ret(const float*, float*)",
+        ),
+    ] {
+        register_signed(name, clif_nf_signed_ok as *mut c_void, signature);
+        let message = create(&program(name, lists), argv).expect_err(name);
+        assert!(
+            message.contains("[FRS-CGEN-CLIF-0002]"),
+            "{name}: {message}"
+        );
+        assert!(message.contains(registered), "{name}: {message}");
+        assert!(message.contains(call), "{name}: {message}");
+    }
 }

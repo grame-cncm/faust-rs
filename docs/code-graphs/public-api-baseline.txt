@@ -199,7 +199,9 @@ enum FbcSerialError
 enum FbcStackKind
 enum ForeignScalarType
 enum HeapType
+enum HostParam
 enum HostScalarType
+enum HostSignature
 enum JsonBuildError
 enum JsonUiItem
 enum LayoutValueSource
@@ -315,7 +317,11 @@ fn ForeignSignature::decode
 fn ForeignSignature::encode
 fn HostFunctionSignature::parse
 fn HostFunctionSignature::prototype
+fn HostParam::c_name
+fn HostPointerSignature::prototype
 fn HostScalarType::c_name
+fn HostSignature::parse
+fn HostSignature::prototype
 fn InterpBatch::from_layout
 fn JitDspModule::compute_body_lowered
 fn JitDspModule::compute_entry_addr
@@ -371,6 +377,7 @@ fn build_path
 fn build_runtime_descriptor
 fn build_sine_phasor_test_module
 fn build_table_state_delay_test_module
+fn check_pointer_call
 fn clear_foreign_functions
 fn clear_registered_foreign_functions_for_tests
 fn codebox_var_name
@@ -485,6 +492,7 @@ struct FieldLayout
 struct FirToFbcCompiler
 struct ForeignSignature
 struct HostFunctionSignature
+struct HostPointerSignature
 struct InterpBatch
 struct InterpOptions
 struct JitDspModule

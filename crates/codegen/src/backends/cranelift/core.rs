@@ -38,11 +38,13 @@ pub enum CraneliftOptLevel {
 pub struct ExternFunction {
     /// The address the JIT calls.
     pub address: *const c_void,
-    /// The signature the host declared, if any. With one, a call converts
-    /// its arguments and result to it, as a C prototype makes C do, and a
-    /// call of another shape is refused. Without one, the JIT trusts the
-    /// `ffunction` declaration, as C++ does.
-    pub signature: Option<HostFunctionSignature>,
+    /// The signature the host declared, if any. With a scalar one, an
+    /// `ffunction` call converts its arguments and result to it, as a C
+    /// prototype makes C do, and a call of another shape is refused; a
+    /// pointer one (`void(const float*, float*)`) is checked against the
+    /// arrays of an `nffunction` call ([`check_pointer_call`]). Without one,
+    /// the JIT trusts the declaration, as C++ does.
+    pub signature: Option<HostSignature>,
 }
 
 /// Options controlling Cranelift backend compilation (scaffold).

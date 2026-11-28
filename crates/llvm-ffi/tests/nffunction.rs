@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use codegen::backends::cranelift::ExternFunction;
+use codegen::backends::cranelift::{ExternFunction, HostSignature};
 use compiler::{CompileOptionArgs, Compiler, SignalFirLane};
 use ffi_common::{FAUST_MEMORY_MANAGER_ABI_VERSION, FaustMemoryManager, FaustMemoryType};
 use llvm_ffi::{LlvmCompileOptions, LlvmDspFactory, LlvmDspInstance};
@@ -34,6 +34,20 @@ fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T 
 /// Compiles `source` with the Faust options of `argv`, the named host
 /// functions bound by address.
 fn compile(source: &str, argv: &[&str], bindings: &[(&str, *const c_void)]) -> LlvmDspFactory {
+    let bindings: Vec<(&str, *const c_void, Option<&str>)> = bindings
+        .iter()
+        .map(|(name, address)| (*name, *address, None))
+        .collect();
+    try_compile(source, argv, &bindings).expect("compiles")
+}
+
+/// As [`compile`], each binding with an optional C prototype
+/// (`HostSignature`); the factory error on failure.
+fn try_compile(
+    source: &str,
+    argv: &[&str],
+    bindings: &[(&str, *const c_void, Option<&str>)],
+) -> Result<LlvmDspFactory, llvm_ffi::LlvmError> {
     let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
     let source = source.to_owned();
     let options = CompileOptionArgs::from_argv(&argv).expect("options");
@@ -44,12 +58,12 @@ fn compile(source: &str, argv: &[&str], bindings: &[(&str, *const c_void)]) -> L
             .expect("front end")
     });
     let mut extern_functions = HashMap::new();
-    for (name, address) in bindings {
+    for (name, address, signature) in bindings {
         extern_functions.insert(
             (*name).to_owned(),
             ExternFunction {
                 address: *address,
-                signature: None,
+                signature: signature.map(|text| HostSignature::parse(text, None).expect(text)),
             },
         );
     }
@@ -59,7 +73,7 @@ fn compile(source: &str, argv: &[&str], bindings: &[(&str, *const c_void)]) -> L
         extern_functions,
         ..LlvmCompileOptions::default()
     };
-    LlvmDspFactory::from_fir(&fir.store, fir.module, &llvm).expect("compiles")
+    LlvmDspFactory::from_fir(&fir.store, fir.module, &llvm)
 }
 
 fn address(f: unsafe extern "C" fn(*const f32, *mut f32)) -> *const c_void {
@@ -424,5 +438,97 @@ fn a_process_symbol_is_found_by_name() {
     for i in 0..16 {
         assert_eq!(out[0][i].to_bits(), (a[i] + b[i]).to_bits(), "sum {i}");
         assert_eq!(out[2][i].to_bits(), (a[i] * b[i]).to_bits(), "product {i}");
+    }
+}
+
+// ── Pointer signatures (phase J2) ────────────────────────────────────────────
+
+static SIGNED_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "C" fn nf_signed(input: *const f32, output: *mut f32) {
+    SIGNED_CALLS.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: as `nf_sumdiff`.
+    unsafe {
+        let (a, b) = (*input, *input.add(1));
+        *output = a + b;
+        *output.add(1) = a - b;
+        *output.add(2) = a * b;
+    }
+}
+
+#[test]
+fn a_pointer_signature_of_the_right_shape_runs_like_an_unsigned_one() {
+    let source =
+        "process = nffunction((float[3]) nf_signed|nf_signedd(float[2]), \"nf.h\", \"\");\n";
+    let factory = try_compile(
+        source,
+        &[],
+        &[(
+            "nf_signed",
+            address(nf_signed),
+            Some("void(const float*, float*)"),
+        )],
+    )
+    .expect("compiles");
+    let mut instance = factory.create_instance().expect("instance");
+    instance.init(44_100);
+    let (a, b) = (signal(32, 1), signal(32, 2));
+    let before = SIGNED_CALLS.load(Ordering::Relaxed);
+    let out = render(&mut instance, &[a.clone(), b.clone()], 3);
+    assert_eq!(SIGNED_CALLS.load(Ordering::Relaxed) - before, 32);
+    for i in 0..32 {
+        assert_eq!(out[0][i].to_bits(), (a[i] + b[i]).to_bits(), "sum {i}");
+        assert_eq!(out[2][i].to_bits(), (a[i] * b[i]).to_bits(), "product {i}");
+    }
+}
+
+#[test]
+fn a_pointer_signature_of_another_shape_fails_factory_creation() {
+    for (name, signature, lists, registered, call) in [
+        (
+            "nf_bad_int",
+            "void(const float*, float*)",
+            "int",
+            "void nf_bad_int(const float*, float*)",
+            "void nf_bad_int(const int*, int*)",
+        ),
+        (
+            "nf_bad_double",
+            "void(const double*, double*)",
+            "float",
+            "void nf_bad_double(const double*, double*)",
+            "void nf_bad_double(const float*, float*)",
+        ),
+        (
+            "nf_bad_arity",
+            "void(const float*)",
+            "float",
+            "void nf_bad_arity(const float*)",
+            "void nf_bad_arity(const float*, float*)",
+        ),
+        (
+            "nf_bad_ret",
+            "float(const float*, float*)",
+            "float",
+            "float nf_bad_ret(const float*, float*)",
+            "void nf_bad_ret(const float*, float*)",
+        ),
+        (
+            "nf_bad_scalar",
+            "float(float, float)",
+            "float",
+            "float nf_bad_scalar(float, float)",
+            "void nf_bad_scalar(const float*, float*)",
+        ),
+    ] {
+        let source = format!(
+            "process = nffunction(({lists}[3]) {name}|{name}d({lists}[2]), \"nf.h\", \"\");\n"
+        );
+        let error = try_compile(&source, &[], &[(name, address(nf_signed), Some(signature))])
+            .err()
+            .unwrap_or_else(|| panic!("{name}: accepted"))
+            .to_string();
+        assert!(error.contains(registered), "{name}: {error}");
+        assert!(error.contains(call), "{name}: {error}");
     }
 }
