@@ -1,199 +1,159 @@
 # Session Handoff
 
-Date: 2026-11-07
+Date: 2026-11-28
 
 ## Repo State
 
-- Branch: `mojo-backend`, from `main` at `16c414d7`, in the main checkout.
-  Not pushed (the user pushes).
-- HEAD: the commit containing this handoff. Its parent is `32b1eea1`.
-- **Ready to merge into `main-dev`** as a fast-forward: `main-dev` is still at
-  `16c414d7`, so the 22 commits sit directly on it and no rebase is needed.
+- Branch: `llvm-jit-backend-plan`, in the main checkout. Not pushed (the user
+  pushes).
+- HEAD: the commit containing this handoff. Its parent is `eead5a95`.
+- **Ready to merge into `main-dev`** as a fast-forward: `main-dev` (`fb82dd2f`)
+  is an ancestor of the branch, so no rebase is needed.
 
-Commits since `main` (oldest first):
+Commits since `main-dev` (oldest first):
 
-- `8fefe4ed` — the Mojo backend analysis and port plan.
-- `b3f04be4` — `-lang mojo`, the backend of grame-cncm/faust#1293.
-- `ebbc6995` — the Mojo lanes on 132 programs, on the Mojo 1.1 and 1.3 toolchains.
-- `50e73099` — `make mojo` stops early when the Mojo command is missing.
-- `dfd4ae6d`, `7a97d8df` — the GPU batch plan; the decision to use Mojo 1.3.
-- `45c494f6` — G1, `make mojo-gpu`.
-- `8a104629` — G2, `make mojo-gpu-bench`.
-- `a1767d8f`, `c88696be` — the G3 design and its decisions D1 to D4.
-- `30ec34db` — G3.2, `fir::batch::layout_voices`.
-- `e1fbc5a2` — G3.3, its independent checker.
-- `854e23b3` — G3.4, batch modules in the interpreter and the CPU differential.
-- `052df77a` — G3.5, `MojoOptions::batch` and the GPU batch lanes.
-- `8477baac` — G4, `make mojo-gpu-poly`.
-- `6a935ed5` — the first version of this handoff.
-- `fa47453a` — `porting/faust-gpu-audio-synthesis-2026-11-07-en.md`, does GPU
-  audio with Faust make sense.
-- `a77cb7bd` — the GPU voices in the golden corpus (`tests/corpus/gpu_*.dsp`).
-- `4a2f8eb6`, `42af1df7` — the carillon, `make mojo-gpu-bells`, and its two
-  tunes.
-- `32b1eea1` — the carillon against an ordinary CPU program: the GPU gains
-  ×1.15 to ×1.9 from about 220 bells, not ×5.7 to ×9.7; the synthesis states
-  which CPU baseline each figure uses.
+- `5aa06f31` — the LLVM JIT backend plan, from an analysis of onda's LLVM usage.
+- `7dbe3313` — L0, the `llvm-ffi` build skeleton and an LLJIT self-test.
+- `41705b95` — L1, FIR → native code, bit-identical to the interpreter.
+- `df39eb4d` — L2, soundfiles and foreign variables; impulse tests 133/133.
+- `0643801b` — L3a, the libfaust LLVM C/C++ API under its canonical names.
+- `c505cc28` — L3b, `-mem0` and both memory-manager entry points.
+- `daf02c9d` — L4, bitcode, IR and machine-code serialization.
+- `493080ed` — L5, performance against libfaust-LLVM.
+- `ef8997e1` — decisions D3 and D5, L6 closed.
+- `9998afd0` — `faustprobe --engine llvm`.
+- `3a3284be` — `faust-rs -lang llvm`, decision D1 option (b).
+- `eead5a95` — the CI LLVM job also checks and tests `cranelift-ffi --features llvm`.
 
 ## Working Tree
 
-- Tracked changes: `crates/sigtype/src/rules.rs`. This change predates the
-  session, belongs to the user, and was kept out of every commit.
-- Untracked: `tests/impulse-tests/reference-spectral/`. Also the user's, not
-  touched.
+- Tracked changes: none.
+- Untracked, the user's, not touched: `.claude/`, `FAD-svg/`, `FOO-svg/`,
+  `tests/impulse-tests/reference-spectral/`.
 
 ## Current Goal(s)
 
-- None open; the branch waits for the user's merge. Both streams are complete:
-  - the Mojo backend (`porting/mojo-backend-port-analysis-and-plan-2026-11-06-en.md`, §9);
-  - the GPU batch plan, G1 to G4 (`porting/mojo-gpu-batch-of-voices-plan-2026-11-07-en.md`
-    §7 to §9; G3 in `porting/mojo-gpu-batch-g3-voice-layout-design-2026-11-07-en.md`
-    §7 to §10).
+- None open; the branch waits for the user's merge. The plan
+  (`porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md`) is
+  complete: L0 to L5 implemented, L6 closed (§7.8), §7.9 and §7.10 done, and
+  decisions D1 to D5 taken (§9).
 
 ## What Changed This Session
 
-- `-lang mojo`: an emitter with the contract of PR 1293, pinned at `05ac86fb1`, in
-  `crates/codegen/src/backends/mojo/` (`mod.rs`, `batch.rs`, `names.rs`, `tests.rs`).
-  Registry entry: DIFF-BACK-010.
-- `fir::batch` (`crates/fir/src/batch/`): `layout_voices` lays out per-voice state
-  as a structure of arrays, `(base + k) * N + v`. `check::check_voice_layout` is its
-  independent checker, and `layout_voices` fails closed on it.
-- The interpreter runs batch modules: `generate_interp_batch_module`,
-  `instance_init_voice`, `compute_voice`.
-- `MojoOptions::batch` emits the Rust-only batch contract, `struct
-  mydsp(FaustDspBatch)`:
-  - the struct is built over one state buffer of `state_bytes(voices)` bytes;
-  - `voice` comes after `dsp` in every lifecycle method that runs per voice;
-  - controls go through `set_control`.
-  It has no CLI switch (decision D3). `crates/compiler/examples/mojo_batch.rs`
-  emits it for the lanes.
-- `tests/impulse-tests` gains six opt-in lanes, all needing `MOJO=`:
-
-  | lane | what it does |
-  |---|---|
-  | `mojo` | the scalar backend; also `mojo-vec0` and `mojo-vec1` |
-  | `mojo-gpu` | G1, the original per-voice structs on the GPU |
-  | `mojo-gpu-batch` | the batch contract on the GPU |
-  | `mojo-gpu-bench` | G2, timings for the per-voice structs |
-  | `mojo-gpu-bench-batch` | timings for the batch contract |
-  | `mojo-gpu-poly` | G4, the real-time runner |
-
-  Harnesses live in `archs/*mojo*.mojo`. The GPU voices (the runner's
-  instrument, the additive partial, the modal resonator) are in
-  `tests/corpus/gpu_*.dsp`.
+- `crates/llvm-ffi`: an LLVM 21 ORC `LLJIT` backend behind the off-by-default
+  `llvm` feature (`llvm-sys` 211, onda's link-mode `build.rs`, RAII wrappers).
+  FIR is lowered through the `LLVMBuild*` builder, optimized with `default<O3>`
+  for the host `TargetMachine`, and output is bit-identical to the interpreter
+  (`tests/interp_parity.rs`).
+- The libfaust LLVM C and C++ API under its canonical names
+  (`createCDSPFactoryFromString`, `llvm_dsp_factory`, ...), mapped function by
+  function in `porting/llvm-dsp-ffi-parity-matrix-en.md`; reachable from
+  libfaust-rs (`faust-ffi --features llvm`) and `faust::Backend::Llvm`.
+- `-mem0` (`setCMemoryManager`, `setMemoryManager`, the versioned
+  `setCLLVMMemoryManager`) and factory serialization as bitcode, IR and machine
+  code.
+- `codegen` gains public, additive helpers shared by both native JITs:
+  `resolve_native_host_call`, `native_host_symbols`, `runtime_descriptor`. No
+  emitter output changes.
+- `compiler::cli`: the CLI moved from the binary into the library, with a hook
+  (`register_llvm_emitter`). The `faust-rs` built by `llvm-ffi` registers
+  `-lang llvm`; the default `faust-rs` refuses it with the build command.
+- `faustprobe --engine cranelift|llvm` (`cranelift-ffi` gains an `llvm`
+  feature; both engines render the same samples, `tests/llvm_engine_probe.rs`).
+- Impulse lanes `llvm`, `llvm-vec0`, `llvm-vec1`, `llvm-o0`, `llvm-mem0`,
+  `llvm-via-{bitcode,ir,machine}`, `llvm-bench`.
+- CI: a new Ubuntu job `llvm_backend` installs LLVM 21 from apt.llvm.org,
+  runs clippy and tests for `llvm-ffi` (shared and static link), `faust`,
+  `faust-ffi` and `cranelift-ffi` with `--features llvm`.
+- Registry: DIFF-GAP-010 (narrowed and extended), DIFF-CLI-010 (`-mem0` on
+  LLVM), DIFF-CLI-011 (`--engine llvm`).
 
 ## Decisions / Constraints (important for resume)
 
-- **Mojo toolchain.** The GPU work uses the latest 1.3 nightly
-  (`1.3.0.dev2026110705`) with `modular` `26.8.0.dev2026110705`. The scalar Mojo
-  lanes were also run on 1.1, the version PR 1293 pins.
-- **Receiver alias.** Methods with loops alias their receiver (`ref dsp = self`).
-  This works around a Mojo 1.1 compiler hang that is fixed in 1.3; keep the alias
-  while the PR pins 1.1.
-- **G3 decisions** (user, 2026-11-07):
-  - D1: N is a run-time value.
-  - D2: controls are per voice, through the control table.
-  - D3: emitter option only, no CLI switch.
-  - D4: the CPU differential runs in the Rust suite, through the interpreter.
-- **G3.5 landed with a gap.** `zita_rev1` at 1,024 voices gains ×1.9, under the ×2
-  criterion. The user decided to land it, and the gap is recorded in the design
-  (§10) and in DIFF-BACK-010.
-- **G4 choices** (user): PortAudio from conda-forge in a pixi environment, test
-  runs muted, scripted notes.
-- **GPU harness rules found on Metal.** Each was a silent failure:
-  - Channel tables must live in device memory. A pointer into thread-private
-    memory loses its writes through a `compute` that is not inlined.
-  - Every buffer a kernel reaches must be one of its arguments, otherwise it reads
-    zeros or stale data.
-  - Kernel arguments must be fixed-width types, not `Int`.
+- D1 (user): option (b), `faust-rs -lang llvm` through a registration hook,
+  since `compiler` may not depend on an adapter crate.
+- D3 (user): no fast math by default. The experimental opt-in stays:
+  `LlvmCompileOptions::fast_math`, `FAUST_RS_LLVM_FAST_MATH=1`.
+- D4: the canonical libfaust LLVM names are exported.
+- D5 (user): SLEEF out of scope; L6 closed on the measurement of §7.8.
+- The default build never depends on `llvm-sys`; only the `llvm` features do.
+- Build with `LLVM_SYS_211_PREFIX=/opt/local/libexec/llvm-21` on this Mac.
 - Never push. Run the AGENTS §3 gates before every commit.
 
 ## Validation Run
 
-Merge readiness, on `32b1eea1`, in a clean worktree (without the user's
-`rules.rs` change):
+Merge readiness, on `eead5a95` (2026-11-28, this Mac):
 
-- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -D
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -D
   warnings`: clean.
-- `cargo test --workspace --all-targets`: 3,576 passed, 0 failed.
+- `cargo test --workspace --all-targets`: pass.
 - The five structure gates (`cli-parser-check`, `error-model-check`,
   `ffi-boundary-check`, `structure-check`, `code-graphs --check`) and
-  `golden-check` pass.
-- Compilation cost, by hand because `compile-budget-check` cannot run on this
-  machine: the 18 measurements of the basket (5 codegen cases, scalar and
-  vector, and 8 `--check` cases), best of 5, release `faust-rs` of `main-dev`
-  against HEAD: every ratio between 0.991 and 1.010, total 0.996.
+  `golden-check`: pass.
+- With `LLVM_SYS_211_PREFIX=/opt/local/libexec/llvm-21`: `cargo clippy -p
+  llvm-ffi -p faust -p faust-ffi -p cranelift-ffi --all-targets --features llvm
+  -D warnings` clean; `cargo test -p llvm-ffi|faust|cranelift-ffi --features
+  llvm` pass.
 
-Earlier:
+Earlier (2026-11-23, journal of the day):
 
-- Codegen identity: default Mojo output is byte-identical to the build before
-  G3.5 over the 634 `.dsp` of `tests/` and `examples/`. The 79 outputs that differ
-  are errors in both builds, from missing libraries.
-- Opt-in lanes (Apple M5, Mojo 1.3), program counts out of 132 with
-  `CPP_ORACLE_UNSUPPORTED=` empty:
-  - `make mojo` 132/132; `mojo-vec0` and `mojo-vec1` 132/132 on Mojo 1.1;
-  - `mojo-gpu` 131/131 and `mojo-gpu-batch` 131/131 (`sound` and `math` excluded);
-  - `mojo-gpu-poly`: 256 voices for 30 s with no underruns, at 256 frames and 48 kHz
-    with 43 ms latency.
-- The carillon (`make mojo-gpu-bells`): one bell matches `pm.standardBell` to
-  1.5e-4; 37, 64, 256 and 1,024 bells play without an underrun.
+- `make llvm`, `llvm-vec1`, `llvm-mem0`, `llvm-via-bitcode`, `llvm-via-ir`,
+  `llvm-via-machine`: 133/133 each.
+- L5: 0.82 of libfaust-LLVM's throughput (geomean over 86 programs), 0.98
+  with the fast-math opt-in, 1.03 of clang `-O3` on the same FIR
+  (`porting/llvm-jit-performance-report-2026-11-23-en.md`).
+
+Not run:
+
+- `compile-budget-check`: it cannot run on this machine (calibration under the
+  floor). The pipeline crates change additively only; CI runs the gate.
+- The CI job `llvm_backend` has never run, since the branch was never pushed.
+  Its apt.llvm.org install is the step most likely to need a fix.
 
 ## Open Issues / Blockers
 
 - No blocker.
-- **Not reported upstream (Mojo):**
-  - writes lost through a private-memory pointer across a call;
-  - a buffer that is not a kernel argument is not visible to the kernel.
-  Each needs a reduced reproducer first.
-- **Possible follow-ups, none requested:**
-  - a callback-based PortAudio runner, for latency near the block length (the
-    blocking API gives 43 ms at 256 frames);
-  - sharing `fConst*` across voices;
-  - DIFF-BACK-010 must be re-checked when PR 1293 merges.
+- Performance leftovers from L5 (none requested): nested-domain `ondemand`
+  code (0.34 of clang), the FIR behind `karplus32` and `prefix`, `bells`' O3
+  compile time, a `tester2` regression under fast math.
+- Narrower than C++ (DIFF-GAP-010): host target only, no `-mem0` factory
+  written, machine-code factories write machine code only, serialized files
+  not interchangeable with C++ libfaust.
 
 ## Next Steps (ordered)
 
-1. The user merges `mojo-backend` into `main-dev` (fast-forward) and pushes.
-2. If wanted: reduce and report the two Metal/Mojo findings above.
-3. If wanted: a callback-based PortAudio runner (G4 follow-up).
-4. If the GPU's relevance is to be settled: a CPU baseline with SIMD across
-   voices (the most important caveat of the synthesis, §4), then an offline
-   batch case (variant rendering or population calibration with `fad`/`rad`),
-   the use case most favourable to the GPU and the only one not yet shown.
+1. The user fast-forwards `main-dev` to this branch and pushes.
+2. Watch the first run of the `llvm_backend` CI job and of
+   `compile-budget-check`.
+3. If wanted: the L5 performance leftovers above.
 
 ## Useful Commands to Resume
 
-The scratch pixi environments of the session were under `/private/tmp` and are
-gone. Recreate one with Mojo 1.3, `modular` and `portaudio` (for example
-`pixi init`, then `pixi add mojo modular portaudio` with the channels
-`https://conda.modular.com/max-nightly` and `conda-forge`), then:
-
 ```bash
-M="pixi run --manifest-path <env>/pixi.toml -q mojo"
+export LLVM_SYS_211_PREFIX=/opt/local/libexec/llvm-21
 ```
 
 ```bash
-make -C tests/impulse-tests mojo-gpu-batch MOJO="$M" CPP_ORACLE_UNSUPPORTED=
+cargo test -p llvm-ffi --features llvm
 ```
 
 ```bash
-make -C tests/impulse-tests mojo-gpu-bench-batch MOJO="$M"
+cargo build --release -p llvm-ffi --features llvm --bin faust-rs
 ```
 
 ```bash
-make -C tests/impulse-tests mojo-gpu-poly MOJO="$M" PORTAUDIO_LIB=<env>/.pixi/envs/default/lib
+make -C tests/impulse-tests llvm
 ```
 
 ```bash
-cargo test -p compiler --test batch_voices_interp
+make -C tests/impulse-tests llvm-bench
 ```
 
 ## Notes
 
-- `tests/impulse-tests/build/ref/cpp-oracle-manifest.mk` is a local, untracked file.
-  It excludes 40 clock-domain programs from the lanes. Pass
+- The impulse LLVM lanes need the `impulse-llvm` runner
+  (`target/release/impulse-llvm`, see `tests/impulse-tests/Make.llvm`), built
+  with `cargo build --release -p llvm-ffi --features llvm --bin impulse-llvm`.
+- `tests/impulse-tests/build/ref/cpp-oracle-manifest.mk` is a local, untracked
+  file that excludes clock-domain programs from the lanes; pass
   `CPP_ORACLE_UNSUPPORTED=` to include them.
-- `RUST/faust-pr1293` is a git worktree of the C++ repository at `05ac86fb1`, with
-  PR 1293's compiler and its Mojo 1.1 pixi environment. It is used only for
-  comparisons. Remove it with:
-  `git -C ../faust worktree remove --force ../faust-pr1293`.
