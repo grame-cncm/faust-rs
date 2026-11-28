@@ -36,6 +36,7 @@ fn host_machine(
     triple: &str,
     level: u32,
     code_model: LLVMCodeModel,
+    reloc: LLVMRelocMode,
 ) -> Result<Owned<LLVMTargetMachineRef>, LlvmError> {
     let triple = std::ffi::CString::new(triple).map_err(|_| LlvmError::Llvm {
         context: "creating the host target machine",
@@ -59,7 +60,7 @@ fn host_machine(
             cpu,
             features,
             codegen_level(level),
-            LLVMRelocMode::LLVMRelocDefault,
+            reloc,
             code_model,
         );
         take_message(cpu);
@@ -83,7 +84,12 @@ pub(crate) fn optimize(module: &Module, triple: &str, level: u32) -> Result<(), 
             context: "optimizing",
             message: "invalid pipeline".to_owned(),
         })?;
-    let machine = host_machine(triple, level, LLVMCodeModel::LLVMCodeModelJITDefault)?;
+    let machine = host_machine(
+        triple,
+        level,
+        LLVMCodeModel::LLVMCodeModelJITDefault,
+        LLVMRelocMode::LLVMRelocDefault,
+    )?;
     // SAFETY: owned LLVM objects, each disposed of by its guard; the module
     // is live and built for `triple`.
     unsafe {
@@ -107,8 +113,21 @@ pub(crate) fn optimize(module: &Module, triple: &str, level: u32) -> Result<(), 
 /// Compiles `module`, built for the host triple, to a host object file: the
 /// machine code of `writeDSPFactoryToMachine` and
 /// `writeDSPFactoryToObjectcodeFile` (phase L4).
+///
+/// Position-independent (`LLVMRelocPIC`). The default relocation model of an
+/// x86-64 ELF object is static: 32-bit absolute relocations
+/// (`R_X86_64_32S`), which a reader's JIT cannot apply, its memory lying
+/// above 2 GiB ("relocation target ... is out of range of Pointer32Signed
+/// fixup", CI run 46151568870 on Linux). Darwin arm64 objects are
+/// position-independent anyway, which is why macOS never saw it; an object
+/// linked into a PIE executable needs it too.
 pub(crate) fn emit_object(module: &Module, level: u32) -> Result<Vec<u8>, LlvmError> {
-    let machine = host_machine(&module.triple(), level, LLVMCodeModel::LLVMCodeModelDefault)?;
+    let machine = host_machine(
+        &module.triple(),
+        level,
+        LLVMCodeModel::LLVMCodeModelDefault,
+        LLVMRelocMode::LLVMRelocPIC,
+    )?;
     // SAFETY: a live module and machine; the output buffer is ours and its
     // guard disposes of it after the copy.
     unsafe {
