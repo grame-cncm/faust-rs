@@ -168,6 +168,12 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       LLVM_SYS_211_PREFIX: /usr/lib/llvm-21
+      # The `cranelift-ffi` tests run here with the `llvm` feature are the
+      # ones `lint_and_test` runs without it, and some compile corpus DSPs
+      # that import `stdfaust.lib` (`compare_probe.rs`): the same pinned
+      # standard-library checkout and FAUST_LIB_PATH as that job (CI run
+      # 46157416198 failed on `cannot resolve import stdfaust.lib`).
+      FAUST_LIB_PATH: ${{ github.workspace }}/faustlibraries:${{ github.workspace }}/faustlibraries/old
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -179,6 +185,13 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+
+      - name: Check out the Faust standard libraries
+        uses: actions/checkout@v5
+        with:
+          repository: grame-cncm/faustlibraries
+          ref: ecf2fdc238148c44c18352102333a1229ca7a8d3
+          path: faustlibraries
 
       - name: Install LLVM 21
         run: |
