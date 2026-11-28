@@ -60,7 +60,7 @@ impl FnLowering<'_, '_> {
                 let value = self.load(ir.ty(&elem)?, ptr);
                 ir.coerce(value, &typ)?
             }
-            FirMatch::LoadVarAddress { name, access, .. } => self.var_ptr(&name, access)?.0,
+            FirMatch::LoadVarAddress { name, access, .. } => self.var_address(&name, access)?,
             FirMatch::TeeVar {
                 name,
                 access,

@@ -7,7 +7,8 @@ date: 2026-11-28
 
 Date: 2026-11-28
 
-Status: **plan; nothing in it is implemented.** Branch `serializeout-spec`
+Status: **J0 implemented (2026-11-28, outcome at the end of §5 J0); J1 to
+J4 not.** Branch `serializeout-spec`
 (rebased on `main-dev` `2fcc3d54`, which brought the LLVM JIT). It extends
 `nffunction` (DIFF-SRC-006,
 [proposal §10](nffunction-multiple-outputs-proposal-2026-10-08-en.md#10-version-1-implementation-2026-10-13))
@@ -202,6 +203,36 @@ structural artifact).
 the test, both precisions; `-mem0` covered once (the arrays live in the
 struct, the manager path must not move them); `instanceClear` resets
 `fNfOut` (a second `init` gives the same first frames).
+
+**Outcome (2026-11-28).** `crates/llvm-ffi/tests/nffunction.rs`, six
+tests, all passing:
+
+- one call per sample, results bit-exact, `-single`;
+- `-double` binds the second name (`nf_sumdiffd`, the first one unbound);
+- inside `ondemand`, one call per frame (64 calls for 256 samples, a frame
+  every 4), outputs bit-identical to the pure Faust twin of the callee
+  compiled by the same JIT, and a second `init` repeats the first frames;
+- constant arguments: one call per `init` (in `instanceConstants`), none in
+  `compute`, results kept by the `instanceClear` that follows;
+- `-mem0`: same outputs and call count as the plain build;
+- a process symbol found by name (`process_functions`, the path of
+  `registerCForeignFunction`), macOS only: on Linux a test executable's
+  symbols are not in its dynamic symbol table without `-rdynamic`, so the
+  CI job (Ubuntu) cannot run it; the process lookup itself stays covered on
+  every system by `capi.rs` (`fdimf`).
+
+**A defect found and fixed.** Under `-mem0` the program crashed (SIGBUS):
+a table moved to the manager's storage leaves only its address in the
+struct field, which `element_ptr` follows but `var_ptr`, used for
+`LoadVarAddress`, did not; the callee wrote its results over the fields
+around the slot. `lower/function.rs` gains `var_address`, which follows the
+slot of an external struct field or static. `nffunction` is the only
+producer of `LoadVarAddress`, so no other program's code changes. J1 must
+handle the same case in Cranelift.
+
+Mutations rejected: the constant call moved to the sample loop (the
+`instanceConstants` test fails); `var_address` reverted (the `-mem0` test
+crashes). Not run locally: the static LLVM link mode of the CI job.
 
 ### J1 — Cranelift lowering (M)
 

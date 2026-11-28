@@ -710,6 +710,48 @@ impl FnLowering<'_, '_> {
         }
     }
 
+    /// The address a `LoadVarAddress` takes: the storage of `name` itself.
+    ///
+    /// Under `-mem0` a table moved to the manager's storage leaves only its
+    /// address in the struct field (or the static global), as
+    /// [`Self::element_ptr`] reads it; the address of that slot would be the
+    /// address of a pointer, and a callee writing the table through it
+    /// overwrites the fields around it. `nffunction` is the only producer of
+    /// `LoadVarAddress` (its argument and result arrays).
+    pub(super) fn var_address(
+        &self,
+        name: &str,
+        access: AccessType,
+    ) -> Result<LLVMValueRef, LlvmError> {
+        match access {
+            AccessType::Struct => {
+                let field = self
+                    .env
+                    .layout
+                    .fields
+                    .get(name)
+                    .ok_or_else(|| self.err(format!("unknown field `{name}`")))?;
+                let slot = self.field_ptr(field)?;
+                if field.external {
+                    return Ok(self.load(self.ir.ptr, slot));
+                }
+                Ok(slot)
+            }
+            AccessType::Static => {
+                let var = self
+                    .env
+                    .statics
+                    .get(name)
+                    .ok_or_else(|| self.err(format!("unknown static `{name}`")))?;
+                if var.external {
+                    return Ok(self.load(self.ir.ptr, var.global));
+                }
+                Ok(var.global)
+            }
+            _ => Ok(self.var_ptr(name, access)?.0),
+        }
+    }
+
     /// The address and element type of `name[index]`.
     pub(super) fn element_ptr(
         &mut self,
