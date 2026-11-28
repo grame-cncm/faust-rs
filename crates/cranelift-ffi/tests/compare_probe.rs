@@ -501,14 +501,24 @@ fn a_block_dependent_output_fails_the_block_check_and_a_sound_one_passes() {
         &program,
     ];
     let (ok, stdout, stderr) = probe(&args);
-    assert!(!ok, "the gradient lanes move with the block size");
+    // Both streams in every message: on a failure, what the probe printed is
+    // the diagnosis (CI run 46155961489 failed here with no line for out0).
+    let run = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(!ok, "the gradient lanes move with the block size\n{run}");
     assert_eq!(
         lines_of(&stdout, "check block=256 out0"),
-        ["# check block=256 out0: identical"]
+        ["# check block=256 out0: identical"],
+        "{run}"
     );
     for lane in ["out1", "out2"] {
-        let line = lines_of(&stdout, &format!("check block=256 {lane}"))[0];
-        assert!(line.contains("first beyond tolerance: frame "), "{line}");
+        let line = lines_of(&stdout, &format!("check block=256 {lane}"))
+            .first()
+            .copied()
+            .unwrap_or_else(|| panic!("no line for {lane}\n{run}"));
+        assert!(
+            line.contains("first beyond tolerance: frame "),
+            "{line}\n{run}"
+        );
     }
     assert!(stderr.contains("--check block=256 failed"), "{stderr}");
     // the lane that is no gradient
