@@ -17,6 +17,8 @@ Options:
           Add a Faust library import directory (repeatable)
       --engine <ENGINE>
           The JIT that compiles and runs the program. `llvm` needs a faustprobe built with `--features llvm` (LLVM 21) [default: cranelift] [possible values: cranelift, llvm]
+      --foreign-lib <PATH>
+          Bind the program's foreign functions from a shared library (repeatable)
       --opt-level <OPT_LEVEL>
           Optimisation level of the JIT. Default: 0 for Cranelift, -1 (the maximum, `default<O3>`) for LLVM
       --sr <SR>

@@ -19,11 +19,23 @@
  * vDSP plans are created on first use and shared by every instance.
  *
  * Usable from C and C++.
+ *
+ * The functions are `static inline` (NFFFT_LINKAGE). Define NFFFT_LINKAGE
+ * empty to export them, for a shared library that a JIT host binds
+ * (`faustprobe --foreign-lib`; the JITs do not compile this header):
+ *
+ *   cc -shared -fPIC -O3 -DNFFFT_LINKAGE= -x c nffft.h -o libnffft.so
+ *
+ * adding -DNFFFT_USE_VDSP -framework Accelerate for vDSP.
  */
 #ifndef NFFFT_H
 #define NFFFT_H
 
 #include <math.h>
+
+#ifndef NFFFT_LINKAGE
+#define NFFFT_LINKAGE static inline
+#endif
 
 #if defined(NFFFT_USE_VDSP)
 #include <Accelerate/Accelerate.h>
@@ -64,7 +76,7 @@ static inline void nffft_complex(double* re, double* im, int n, int inverse)
 }
 
 #define NFFFT_DEFINE_PORTABLE(N, T, SUFFIX)                                   \
-    static inline void nf_rfft##N##SUFFIX(const T* in, T* out)                \
+    NFFFT_LINKAGE void nf_rfft##N##SUFFIX(const T* in, T* out)                \
     {                                                                         \
         double re[N], im[N];                                                  \
         for (int i = 0; i < N; i++) {                                         \
@@ -77,7 +89,7 @@ static inline void nffft_complex(double* re, double* im, int n, int inverse)
             out[2 * k + 1] = (T)im[k];                                        \
         }                                                                     \
     }                                                                         \
-    static inline void nf_irfft##N##SUFFIX(const T* in, T* out)               \
+    NFFFT_LINKAGE void nf_irfft##N##SUFFIX(const T* in, T* out)               \
     {                                                                         \
         double re[N], im[N];                                                  \
         for (int k = 0; k <= N / 2; k++) {                                    \
@@ -98,7 +110,7 @@ static inline void nffft_complex(double* re, double* im, int n, int inverse)
 /* vDSP real DFT: packed split format, DC in the real part of slot 0 and
  * Nyquist in its imaginary part, the forward result scaled by 2. */
 #define NFFFT_DEFINE_FLOAT(N)                                                 \
-    static inline void nf_rfft##N##f(const float* in, float* out)             \
+    NFFFT_LINKAGE void nf_rfft##N##f(const float* in, float* out)             \
     {                                                                         \
         static vDSP_DFT_Setup setup = 0;                                      \
         if (!setup) setup = vDSP_DFT_zrop_CreateSetup(0, N, vDSP_DFT_FORWARD); \
@@ -115,7 +127,7 @@ static inline void nffft_complex(double* re, double* im, int n, int inverse)
             out[2 * k + 1] = 0.5f * oi[k];                                    \
         }                                                                     \
     }                                                                         \
-    static inline void nf_irfft##N##f(const float* in, float* out)            \
+    NFFFT_LINKAGE void nf_irfft##N##f(const float* in, float* out)            \
     {                                                                         \
         static vDSP_DFT_Setup setup = 0;                                      \
         if (!setup) setup = vDSP_DFT_zrop_CreateSetup(0, N, vDSP_DFT_INVERSE); \

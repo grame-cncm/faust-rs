@@ -75,6 +75,7 @@ summary reach the terminal.
 |---|---|
 | `-I, --import-dir DIR` | Faust library search path, repeatable |
 | `--engine cranelift\|llvm` | the JIT that compiles and runs the program (default `cranelift`); `llvm` needs a faustprobe built with `--features llvm` (§15) |
+| `--foreign-lib PATH` | bind the program's foreign functions (`ffunction`, `nffunction`) from a shared library, repeatable (see "Foreign functions" below) |
 | `--opt-level N` | the JIT's optimisation level (default 0 for Cranelift, -1, the maximum, for LLVM) |
 | `--sr HZ` | sample rate (default 44100) |
 | `--block N` | frames per `compute` call (default 64) |
@@ -253,6 +254,32 @@ in the DSP.
 `--block` changes how the render is chopped, not what it computes: a correct DSP
 gives the same samples at any block size. A result that moves with `--block` is
 itself a finding.
+
+### Foreign functions: `--foreign-lib`
+
+A JIT does not compile the header an `ffunction` or an `nffunction` names, so
+a program that calls one runs only when its functions are bound. Build them
+once as a shared library and name it with `--foreign-lib`: the probe loads
+it and binds every foreign function of the program it exports, both
+precisions' names, on either engine, before compiling. The library must
+export the functions: a header of `static inline` functions needs them made
+external first. `tests/corpus/nffunction/nffft.h`, the FFT adapter of the
+`nffunction` examples, has a switch for that:
+
+```text
+$ cc -shared -fPIC -O3 -DNFFFT_LINKAGE= -DNFFFT_USE_VDSP -framework Accelerate -x c nffft.h -o libnffft.dylib
+$ faustprobe --engine llvm --foreign-lib libnffft.dylib -I <libraries> --time --quiet stft.dsp
+```
+
+`--foreign-lib` is repeatable, and the first library that exports a name
+wins. A name no library exports is reported with the libraries searched,
+then the compilation fails on it with the JIT's own message. An
+`nffunction` adapter is called as `void name(const T* in, U* out)`, unchecked:
+a function of another shape corrupts memory rather than failing. The
+mechanism: the Cranelift engine is given each address
+(`registerCCraneliftForeignFunction`), the LLVM engine each name
+(`registerCForeignFunction`), the library being loaded with its symbols
+global so that LLVM finds them among the process's.
 
 ## 4. Excitation
 

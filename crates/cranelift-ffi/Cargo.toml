@@ -28,6 +28,8 @@ eval = { path = "../eval" }
 fir = { path = "../fir" }
 ffi-common = { path = "../ffi-common" }
 llvm-ffi = { path = "../llvm-ffi", optional = true }
+# `faustprobe --foreign-lib`: shared libraries loaded on the three CI systems.
+libloading = "0.8"
 serde_json = "1"
 
 [dev-dependencies]

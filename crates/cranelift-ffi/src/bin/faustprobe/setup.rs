@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use cranelift_ffi::probe::engine::{Factory, Probe, RenderSpec};
 use cranelift_ffi::probe::eval::EvalProgram;
+use cranelift_ffi::probe::foreign_lib::ForeignLibraries;
 use cranelift_ffi::probe::number::{NumberFormat, Precision};
 use cranelift_ffi::probe::render::InputMode;
 use cranelift_ffi::probe::schedule::{Schedule, parse_at, parse_chord, parse_note};
@@ -167,6 +168,61 @@ pub(crate) fn parse_assignment(text: &str) -> Result<(&str, f64), String> {
         .parse()
         .map_err(|_| format!("`{value}` is not a number in `{text}`"))?;
     Ok((path, parsed))
+}
+
+/// `--foreign-lib`: loads the libraries and binds every foreign function of
+/// the program one of them exports, on both engines, before any factory is
+/// created (`cranelift_ffi::probe::foreign_lib`). A name none exports is
+/// reported, with the libraries searched; the compilation that follows then
+/// fails on it with the JIT's own message.
+pub(crate) fn bind_foreign_libraries(args: &Args) -> Result<(), String> {
+    if args.foreign_libs.is_empty() {
+        return Ok(());
+    }
+    let libraries = ForeignLibraries::open(&args.foreign_libs)?;
+    for name in libraries.bind(&program_foreign_names(args)) {
+        eprintln!(
+            "faustprobe: `{name}` is in none of the --foreign-lib libraries ({})",
+            libraries.describe()
+        );
+    }
+    Ok(())
+}
+
+/// The foreign function names of the program, both precisions', read from
+/// its signals. A program the front end refuses has none here: the
+/// compilation that follows reports its error, with its diagnostics.
+fn program_foreign_names(args: &Args) -> Vec<String> {
+    let Ok(options) = compiler::CompileOptionArgs::from_argv(&compiler_args(args)) else {
+        return Vec::new();
+    };
+    let compiler = options.apply(compiler::Compiler::new());
+    let file = std::path::Path::new(&args.file);
+    let mut dirs: Vec<std::path::PathBuf> = args
+        .import_dirs
+        .iter()
+        .map(std::path::PathBuf::from)
+        .collect();
+    if let Some(parent) = file.parent() {
+        dirs.push(parent.to_path_buf());
+    }
+    let output = if args.evals.is_empty() {
+        compiler.compile_file_to_signals(file, &dirs)
+    } else {
+        let Ok(text) = std::fs::read_to_string(file) else {
+            return Vec::new();
+        };
+        let Ok(eval) = EvalProgram::new(&text, &args.evals) else {
+            return Vec::new();
+        };
+        compiler.compile_source_to_signals_with_search_paths(&args.file, &eval.source(), &dirs)
+    };
+    output.map_or_else(
+        |_| Vec::new(),
+        |output| {
+            compiler::execution::foreign_function_names(&output.parse.state.arena, &output.signals)
+        },
+    )
 }
 
 /// The program to probe: FILE, or under `--eval` the expressions evaluated in
