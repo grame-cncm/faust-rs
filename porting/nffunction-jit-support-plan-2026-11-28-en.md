@@ -7,8 +7,8 @@ date: 2026-11-28
 
 Date: 2026-11-28
 
-Status: **J0 implemented (2026-11-28, outcome at the end of §5 J0); J1 to
-J4 not.** Branch `serializeout-spec`
+Status: **J0 and J1 implemented (2026-11-28, outcomes at the end of §5 J0
+and J1); J2 to J4 not.** Branch `serializeout-spec`
 (rebased on `main-dev` `2fcc3d54`, which brought the LLVM JIT). It extends
 `nffunction` (DIFF-SRC-006,
 [proposal §10](nffunction-multiple-outputs-proposal-2026-10-08-en.md#10-version-1-implementation-2026-10-13))
@@ -254,6 +254,36 @@ Cranelift output of any program without `nffunction` (the impulse lanes
 `cranelift` 133/133, and the generated CLIF of the self-contained corpus
 unchanged); mutations rejected: an address offset by one element, the
 output array passed first.
+
+**Outcome (2026-11-28).** `crates/codegen/src/backends/cranelift/`:
+
+- `lowering.rs`: `lower_load_var_address` (struct field through
+  `struct_table_base`, static through `static_table_base`, so a `-mem0`
+  table is followed through its slot from the start); `lower_void_fun_call`,
+  reached from `Drop` of a `void` `FunCall`, for a host function registered
+  without a signature; `ensure_import` takes an optional result (the cache
+  key of every existing import is unchanged);
+- `subset.rs`: `LoadVarAddress` of a struct or static array accepted.
+
+`crates/cranelift-ffi/tests/nffunction_probe.rs`, through the C API, eight
+tests, all passing: the J0 programs (one call per sample, `-double` with
+`double` buffers, one call per frame inside `ondemand` bit-identical to the
+pure Faust twin, a second `init` that starts over, constant arguments in
+`instanceConstants`, `-mem0`), an unbound name refused with the function and
+`registerCCraneliftForeignFunction` named, a registration with a signature
+refused (the signed-call shape check names the `void` result), and, with
+the `llvm` feature, the two JITs rendering the same samples.
+
+Mutations rejected: the address offset by one element (the process aborts),
+the arguments reversed so the output array comes first (four tests fail).
+No other program can change: `LoadVarAddress` and `void` calls are produced
+by `nffunction` only, and every other import keeps its result. Checked: the
+impulse lane `cranelift` passes 93/93 with the runner rebuilt from this
+change (the default local manifest; its 40 clock-domain programs need
+references the C++ oracle of this machine cannot produce), and the
+`codegen`, `cranelift-ffi` and `compiler` tests pass. Not run:
+`compile-budget-check` (it cannot run on this machine; the change is in the
+Cranelift backend, outside the C++ codegen path the budget times).
 
 ### J2 — Checked pointer signatures (S, after D3)
 

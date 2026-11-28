@@ -646,6 +646,14 @@ impl<'a, 'b, 'c> ComputeLowering<'a, 'b, 'c> {
                     .to_string(),
             )),
             FirMatch::Drop(value) => {
+                if let FirMatch::FunCall {
+                    name,
+                    args,
+                    typ: FirType::Void,
+                } = match_fir(self.store, value)
+                {
+                    return self.lower_void_fun_call(&name, &args);
+                }
                 let _ = self.lower_expr(value, None)?;
                 Ok(())
             }
@@ -1295,6 +1303,9 @@ impl<'a, 'b, 'c> ComputeLowering<'a, 'b, 'c> {
                 let coerced = self.coerce_value_to_fir_type(raw, &typ)?;
                 Ok(LoweredExpr::Scalar(coerced))
             }
+            FirMatch::LoadVarAddress { name, access, typ } => {
+                self.lower_load_var_address(&name, access, &typ)
+            }
             FirMatch::LoadTable {
                 name,
                 access: AccessType::Static,
@@ -1591,7 +1602,7 @@ impl<'a, 'b, 'c> ComputeLowering<'a, 'b, 'c> {
                 values.push(self.coerce_value_to_fir_type(value, &param)?);
             }
             let params: Vec<Type> = call.params.iter().map(|p| clif_type(*p)).collect();
-            let fref = self.ensure_import(call.symbol, &params, clif_type(call.ret))?;
+            let fref = self.ensure_import(call.symbol, &params, Some(clif_type(call.ret)))?;
             let call = self.fb.ins().call(fref, &values);
             let result = self.fb.inst_results(call)[0];
             return Ok(LoweredExpr::Scalar(
@@ -1608,9 +1619,85 @@ impl<'a, 'b, 'c> ComputeLowering<'a, 'b, 'c> {
             lowered_args.push(value);
         }
         let ret = self.fir_type_to_clif(typ)?;
-        let fref = self.ensure_import(name, &param_types, ret)?;
+        let fref = self.ensure_import(name, &param_types, Some(ret))?;
         let call = self.fb.ins().call(fref, &lowered_args);
         Ok(LoweredExpr::Scalar(self.fb.inst_results(call)[0]))
+    }
+
+    /// Lowers a call with no result, as a statement (`Drop` of a `void`
+    /// `FunCall`): an `nffunction` call, `void name(const T* in, U* out)`.
+    ///
+    /// Only a host function registered without a signature can take this
+    /// shape: the C math library and the backend's math functions all return
+    /// a value, and a signature (`HostFunctionSignature`) has no `void`
+    /// result. The arguments keep the types of the FIR declaration, as for
+    /// an unsigned `ffunction`.
+    fn lower_void_fun_call(&mut self, name: &str, args: &[FirId]) -> Result<(), LoweringError> {
+        if !self.extern_function_symbols.contains_key(name) {
+            return Err(LoweringError::Unsupported(format!(
+                "`{name}` has no Cranelift implementation: no host function is registered \
+                 under that name (the JIT does not compile the header an `nffunction` \
+                 names); register it with `registerCCraneliftForeignFunction`"
+            )));
+        }
+        if self
+            .extern_function_symbols
+            .get(name)
+            .is_some_and(|function| function.signature.is_some())
+        {
+            return Err(LoweringError::Unsupported(format!(
+                "`{name}` is registered with a signature, which cannot describe the \
+                 `void name(T*, U*)` call of an `nffunction`; register it without one"
+            )));
+        }
+        let mut lowered_args = Vec::with_capacity(args.len());
+        let mut param_types = Vec::with_capacity(args.len());
+        for arg in args {
+            let value = self.lower_expr(*arg, None)?.value();
+            param_types.push(self.fb.func.dfg.value_type(value));
+            lowered_args.push(value);
+        }
+        let fref = self.ensure_import(name, &param_types, None)?;
+        self.fb.ins().call(fref, &lowered_args);
+        Ok(())
+    }
+
+    /// Lowers `LoadVarAddress`: the address of a struct or static array, the
+    /// argument and result arrays an `nffunction` call passes (it is the
+    /// only producer of the node). Under `-mem0` a table moved to the
+    /// manager's storage leaves only its address in the slot, which
+    /// [`Self::struct_table_base`] and [`Self::static_table_base`] follow, as
+    /// the table loads and stores do.
+    fn lower_load_var_address(
+        &mut self,
+        name: &str,
+        access: AccessType,
+        typ: &FirType,
+    ) -> Result<LoweredExpr, LoweringError> {
+        let value = match access {
+            AccessType::Struct => {
+                let field = self.struct_field(name)?.clone();
+                self.struct_table_base(&field)?
+            }
+            AccessType::Static => {
+                let data_id = self.static_data_ids.get(name).copied().ok_or_else(|| {
+                    LoweringError::Unsupported(format!(
+                        "static table `{name}` not found in pre-declared JIT data"
+                    ))
+                })?;
+                self.static_table_base(name, data_id)
+            }
+            other => {
+                return Err(LoweringError::Unsupported(format!(
+                    "`LoadVarAddress` of `{name}` with access {other:?}"
+                )));
+            }
+        };
+        let pointee = match typ {
+            FirType::Ptr(inner) => Some(FirTypeRef::from_fir_type(inner)),
+            _ => None,
+        };
+        Ok(LoweredExpr::Ptr { value, pointee })
     }
 
     /// Declares/imports a CLIF function and caches the `FuncRef` by signature key.
@@ -1621,7 +1708,7 @@ impl<'a, 'b, 'c> ComputeLowering<'a, 'b, 'c> {
         &mut self,
         symbol: &str,
         params: &[Type],
-        ret: Type,
+        ret: Option<Type>,
     ) -> Result<FuncRef, LoweringError> {
         let cache_key = format!(
             "{symbol}({})->{}",
@@ -1630,7 +1717,7 @@ impl<'a, 'b, 'c> ComputeLowering<'a, 'b, 'c> {
                 .map(std::string::ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(","),
-            ret
+            ret.map_or_else(|| "void".to_owned(), |ret| ret.to_string())
         );
         if let Some(fref) = self.import_refs.get(&cache_key).copied() {
             return Ok(fref);
@@ -1639,7 +1726,9 @@ impl<'a, 'b, 'c> ComputeLowering<'a, 'b, 'c> {
         for param in params {
             sig.params.push(AbiParam::new(*param));
         }
-        sig.returns.push(AbiParam::new(ret));
+        if let Some(ret) = ret {
+            sig.returns.push(AbiParam::new(ret));
+        }
         let func_id = self
             .jit
             .declare_function(symbol, Linkage::Import, &sig)
