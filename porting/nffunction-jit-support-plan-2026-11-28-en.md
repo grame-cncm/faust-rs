@@ -7,8 +7,8 @@ date: 2026-11-28
 
 Date: 2026-11-28
 
-Status: **J0 and J1 implemented (2026-11-28, outcomes at the end of §5 J0
-and J1); J2 to J4 not.** Branch `serializeout-spec`
+Status: **J0, J1 and J2 implemented (2026-11-28, outcomes at the end of
+§5 J0, J1 and J2); J3 and J4 not. Decision D3 taken (yes).** Branch `serializeout-spec`
 (rebased on `main-dev` `2fcc3d54`, which brought the LLVM JIT). It extends
 `nffunction` (DIFF-SRC-006,
 [proposal §10](nffunction-multiple-outputs-proposal-2026-10-08-en.md#10-version-1-implementation-2026-10-13))
@@ -165,6 +165,8 @@ is accepted and checked against the `nffunction` declaration (element type
 and argument count; the array lengths are not part of a C prototype).
 *Recommended:* yes; small, and it turns a crash on a mismatched binding into
 a factory error.
+**Decided (user, 2026-11-28): yes.** Implemented as a form of its own
+beside `HostFunctionSignature` rather than inside it (§5, J2 outcome).
 
 **D4. The `library` string of `nffunction`.** It holds linker options
 today (`"-framework Accelerate"`), consumed by C/C++ builds. A JIT could read
@@ -297,6 +299,49 @@ one; factory creation fails, naming the declaration and the prototype, for:
 `float*` against an `int` list, `double*` under `-single`, one parameter
 instead of two, a `float` result; the existing scalar prototypes parse and
 check as before (their tests unchanged).
+
+**Outcome (2026-11-28).** Rather than adding pointer variants to
+`HostScalarType`, which the interpreter and the math-function checks use as
+scalars only, `crates/codegen/src/backends/host_function.rs` gains a form of
+its own:
+
+- `HostParam` (a scalar, or a pointer to one, `const` or not),
+  `HostPointerSignature` (`ret: Option<HostScalarType>`, `params`), and
+  `HostSignature` (`Scalar` or `Pointers`) with `parse`, `prototype` and
+  `Display`. `HostSignature::parse` hands a prototype with no pointer and no
+  `void` result to `HostFunctionSignature::parse`, so scalar prototypes
+  parse as before; the interpreter's registration keeps
+  `HostFunctionSignature::parse`, which still refuses pointers. A `void`
+  result needs a pointer parameter: `void(float)` and `void()` stay refused
+  at registration, as `typed_foreign_function_probe.rs` requires (no Faust
+  call can use them).
+- `ExternFunction::signature` is an `Option<HostSignature>`; the
+  `cranelift-ffi` registry stores one, and
+  `registerCCraneliftForeignFunctionWithSignature` parses it.
+- `check_pointer_call` (`cranelift/math.rs`, public, re-exported) checks a
+  `void` call against the registered function: no signature passes, a
+  pointer prototype passes when it is `void name(const T*, U*)` for the two
+  arrays' element types (the input may be written without `const`),
+  anything else is refused naming both prototypes. Cranelift calls it in
+  `lower_void_fun_call` and in `subset.rs`; LLVM in `lower/expr.rs` for a
+  name bound in `extern_functions` (a process symbol has no signature).
+  `resolve_call` refuses a pointer prototype for an `ffunction` call, and a
+  scalar one for an `nffunction` call.
+
+The public API baseline gains eight items in `codegen` (the three types,
+their methods, `check_pointer_call`): the boundary widening D3 asked for.
+
+Tests: two unit tests in `cranelift/tests.rs` (the parser, including the
+scalar parser still refusing pointers; the check, with five refusals and
+the scalar and unbound cases), and in both JIT test files a signed binding
+of the right shape running as an unsigned one (`-double` too on Cranelift)
+and factory creation refused, naming both prototypes, for `float*` against
+an `int` list, `double*` under `-single`, one parameter instead of two and
+a `float` result (and a scalar prototype on LLVM). Mutation rejected: the
+element types ignored in the check. Impulse lane `cranelift` 93/93 with
+the runner rebuilt from this change; `codegen`, `cranelift-ffi`,
+`interp-ffi`, `compiler` tests, and `llvm-ffi` / `cranelift-ffi` with the
+`llvm` feature, pass.
 
 ### J3 — Validation and diagnostics (S)
 

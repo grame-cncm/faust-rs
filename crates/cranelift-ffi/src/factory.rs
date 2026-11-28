@@ -22,7 +22,7 @@ use std::sync::{Mutex, OnceLock};
 
 use box_ffi::{BoxFfiFirModule, export_fir_from_box_handle, export_fir_from_signal_array_handle};
 use codegen::backends::cranelift::{
-    CraneliftOptLevel, CraneliftOptions, ExternFunction, HostFunctionSignature, JitDspModule,
+    CraneliftOptLevel, CraneliftOptions, ExternFunction, HostSignature, JitDspModule,
     generate_cranelift_module,
 };
 use codegen::json::{
@@ -73,7 +73,7 @@ const CRANELIFT_FFI_VERSION: &str = concat!("faust-rs-cranelift-ffi/", env!("CAR
 #[derive(Clone)]
 struct RegisteredFunction {
     address: usize,
-    signature: Option<HostFunctionSignature>,
+    signature: Option<HostSignature>,
 }
 
 fn foreign_function_registry() -> &'static Mutex<HashMap<String, RegisteredFunction>> {
@@ -168,12 +168,17 @@ pub unsafe extern "C" fn registerCCraneliftForeignFunction(
 ///
 /// `signature` is a C prototype, without or with the function's name:
 /// `"float(int, float, float)"`, `"double w_d(double)"`, `"int(void)"`, with
-/// the types `int`, `float` and `double`. A call then converts its
-/// arguments and its result to these types, as a C prototype makes C do, and
-/// a declaration of another shape (argument count, or an `int` result for a
-/// real one or the reverse) makes factory creation fail, naming both. A
-/// function registered with [`registerCCraneliftForeignFunction`] is called
-/// with the types of its `ffunction` declaration, unchecked.
+/// the types `int`, `float` and `double`. An `ffunction` call then converts
+/// its arguments and its result to these types, as a C prototype makes C do,
+/// and a declaration of another shape (argument count, or an `int` result for
+/// a real one or the reverse) makes factory creation fail, naming both.
+///
+/// An `nffunction` adapter is registered with its pointer prototype,
+/// `"void(const float*, float*)"` (or `double`, `int`): factory creation
+/// fails, naming both, unless the call's two arrays have those element types
+/// (`check_pointer_call`). A function registered with
+/// [`registerCCraneliftForeignFunction`] is called with the types of its
+/// declaration, unchecked.
 ///
 /// Returns `false`, registering nothing, when an argument is null or
 /// `signature` is not such a prototype.
@@ -197,18 +202,14 @@ pub unsafe extern "C" fn registerCCraneliftForeignFunctionWithSignature(
     ) else {
         return false;
     };
-    let Ok(signature) = HostFunctionSignature::parse(signature, Some(name)) else {
+    let Ok(signature) = HostSignature::parse(signature, Some(name)) else {
         return false;
     };
     register_foreign_function(name, fn_ptr, Some(signature));
     true
 }
 
-fn register_foreign_function(
-    name: &str,
-    fn_ptr: *mut c_void,
-    signature: Option<HostFunctionSignature>,
-) {
+fn register_foreign_function(name: &str, fn_ptr: *mut c_void, signature: Option<HostSignature>) {
     foreign_function_registry()
         .lock()
         .expect("foreign function registry mutex")

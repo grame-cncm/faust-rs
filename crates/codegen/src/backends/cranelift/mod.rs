@@ -59,14 +59,16 @@ mod lowering;
 mod math;
 mod subset;
 
-pub use crate::backends::host_function::{HostFunctionSignature, HostScalarType};
+pub use crate::backends::host_function::{
+    HostFunctionSignature, HostParam, HostPointerSignature, HostScalarType, HostSignature,
+};
 pub use api::{diagnose_cranelift_compute_subset_gap, generate_cranelift_module};
 pub use core::{
     BACKEND_NAME, CraneliftBackendError, CraneliftBackendErrorCode, CraneliftOptLevel,
     CraneliftOptions, ExternFunction, JitDspModule, StaticMemorySlot, StructFieldKind,
     StructFieldLayout, StructLayoutPlan, backend_id,
 };
-pub use math::{NativeHostCall, native_host_symbols, resolve_native_host_call};
+pub use math::{NativeHostCall, check_pointer_call, native_host_symbols, resolve_native_host_call};
 
 pub(crate) use core::*;
 pub(crate) use host::*;

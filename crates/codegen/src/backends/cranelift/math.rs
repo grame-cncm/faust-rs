@@ -23,7 +23,10 @@
 //! implementation's type there, against the Faust typing of the call).
 
 use super::host::host_math;
-use super::{ExternFunction, HostFunctionSignature, HostScalarType};
+use super::{
+    ExternFunction, HostFunctionSignature, HostParam, HostPointerSignature, HostScalarType,
+    HostSignature,
+};
 use crate::backends::host_function::{faust_declaration, signature_mismatch};
 use fir::{FirMathOp, FirType};
 use foreign_call::{NamedFunction, libm_function};
@@ -153,8 +156,33 @@ pub(crate) fn resolve_call<'a>(
         return Ok(Some(typed_call(math?)));
     }
     match externs.get(name) {
+        // A `void` call is an `nffunction` call; `check_pointer_call` checks
+        // its arrays against a pointer signature.
         Some(ExternFunction {
-            signature: Some(signature),
+            signature: Some(HostSignature::Pointers(_)),
+            ..
+        }) if *ret == FirType::Void => Ok(None),
+        Some(ExternFunction {
+            signature: Some(HostSignature::Scalar(signature)),
+            ..
+        }) if *ret == FirType::Void => Err(format!(
+            "`{name}` is registered with the signature `{}`, which cannot describe the call of \
+             an `nffunction`, `void {name}(const T*, U*)`; register it with that prototype \
+             (`registerCCraneliftForeignFunctionWithSignature`) or without a signature",
+            signature.prototype(name)
+        )),
+        Some(ExternFunction {
+            signature: Some(HostSignature::Pointers(signature)),
+            ..
+        }) => Err(format!(
+            "`{name}` is registered with the signature `{}`, which has a pointer parameter or a \
+             `void` result: only an `nffunction` can call it, not an `ffunction` of {arity} \
+             scalar {}",
+            signature.prototype(name),
+            if arity == 1 { "argument" } else { "arguments" }
+        )),
+        Some(ExternFunction {
+            signature: Some(HostSignature::Scalar(signature)),
             ..
         }) => {
             check_shape(
@@ -203,6 +231,108 @@ pub(crate) fn resolve_call<'a>(
                  `registerCCraneliftForeignFunction`"
             )),
         },
+    }
+}
+
+/// Checks the `void` call of an `nffunction`, `name(&in, &out)`, whose
+/// arguments have the FIR types `args` (`Ptr(Int32 | Float32 | Float64)`),
+/// against the host function registered under `name`.
+///
+/// A function registered without a signature passes (the JIT calls it with
+/// the types of the declaration); one registered with a pointer signature
+/// passes when it is `void name(const T*, U*)` for the element types of the
+/// two arrays (the input may also be written `T*`); a scalar signature, a
+/// pointer signature of another shape, or no registration at all is refused,
+/// naming the `nffunction` call and the registered prototype. Phase J2 of
+/// `porting/nffunction-jit-support-plan-2026-11-28-en.md`; the Cranelift and
+/// LLVM JITs both call it.
+///
+/// # Errors
+/// The reason, when the call cannot be made.
+pub fn check_pointer_call(
+    name: &str,
+    args: &[FirType],
+    externs: &HashMap<String, ExternFunction>,
+) -> Result<(), String> {
+    let elem = |ty: &FirType| match ty {
+        FirType::Ptr(inner) => match inner.as_ref() {
+            FirType::Int32 => Some(HostScalarType::Int),
+            FirType::Float32 => Some(HostScalarType::Float),
+            FirType::Float64 => Some(HostScalarType::Double),
+            _ => None,
+        },
+        _ => None,
+    };
+    let last = args.len().saturating_sub(1);
+    let call = HostPointerSignature {
+        ret: None,
+        params: args
+            .iter()
+            .enumerate()
+            .map(|(i, ty)| {
+                elem(ty)
+                    .map(|elem| HostParam::Pointer {
+                        elem,
+                        constant: i < last,
+                    })
+                    .ok_or_else(|| {
+                        format!("`{name}` is called with an argument of type {ty:?}, not an array")
+                    })
+            })
+            .collect::<Result<_, _>>()?,
+    };
+    match externs.get(name) {
+        None => Err(format!(
+            "`{name}` has no host function: an `nffunction` call needs one, and the JIT does \
+             not compile the header it names; register `{}` with \
+             `registerCCraneliftForeignFunction` (Cranelift) or bind it in \
+             `LlvmCompileOptions::extern_functions` (LLVM), or compile with `-lang cpp` or \
+             `-lang c`",
+            call.prototype(name)
+        )),
+        Some(ExternFunction {
+            signature: None, ..
+        }) => Ok(()),
+        Some(ExternFunction {
+            signature: Some(HostSignature::Scalar(signature)),
+            ..
+        }) => Err(format!(
+            "`{name}` is registered with the signature `{}`, which cannot describe the \
+             `nffunction` call `{}`; register it with that prototype or without a signature",
+            signature.prototype(name),
+            call.prototype(name)
+        )),
+        Some(ExternFunction {
+            signature: Some(HostSignature::Pointers(registered)),
+            ..
+        }) => {
+            let fits =
+                registered.ret.is_none()
+                    && registered.params.len() == call.params.len()
+                    && registered.params.iter().zip(&call.params).all(
+                        |(registered, called)| match (registered, called) {
+                            (
+                                HostParam::Pointer { elem, constant },
+                                HostParam::Pointer {
+                                    elem: called,
+                                    constant: may_be_const,
+                                },
+                            ) => elem == called && (!constant || *may_be_const),
+                            _ => false,
+                        },
+                    );
+            if fits {
+                Ok(())
+            } else {
+                Err(format!(
+                    "`{name}` does not have the signature of the host function registered under \
+                     that name, `{}`: the `nffunction` call is `{}` (the element types follow \
+                     the declaration's lists and the precision)",
+                    registered.prototype(name),
+                    call.prototype(name)
+                ))
+            }
+        }
     }
 }
 

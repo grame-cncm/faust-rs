@@ -1795,3 +1795,163 @@ fn a_host_signature_parses_from_a_c_prototype() {
     // Without a name to check, any name is accepted.
     assert!(HostFunctionSignature::parse("float other(float)", None).is_ok());
 }
+
+#[test]
+fn a_host_signature_with_pointers_parses_from_a_c_prototype() {
+    use super::{HostParam, HostPointerSignature, HostScalarType, HostSignature};
+    let parse = |text| HostSignature::parse(text, Some("nf"));
+    let pointer = |elem, constant| HostParam::Pointer { elem, constant };
+    let nffunction = parse("void ( const float * , float* )").expect("parses");
+    assert_eq!(
+        nffunction,
+        HostSignature::Pointers(HostPointerSignature {
+            ret: None,
+            params: vec![
+                pointer(HostScalarType::Float, true),
+                pointer(HostScalarType::Float, false)
+            ],
+        })
+    );
+    assert_eq!(nffunction.to_string(), "void(const float*, float*)");
+    assert_eq!(nffunction.prototype("nf"), "void nf(const float*, float*)");
+    assert_eq!(
+        parse("void nf(const double*, double*)"),
+        parse("void(const double *, double *)")
+    );
+    // Any shape with a pointer or a `void` result is this form; whether it
+    // fits a call is decided against the call (`check_pointer_call`).
+    let HostSignature::Pointers(mixed) = parse("float(int, const int*)").expect("parses") else {
+        panic!("a pointer parameter is the pointer form");
+    };
+    assert_eq!(mixed.ret, Some(HostScalarType::Float));
+    assert_eq!(
+        mixed.params,
+        [
+            HostParam::Scalar(HostScalarType::Int),
+            pointer(HostScalarType::Int, true)
+        ]
+    );
+    // A scalar prototype stays the scalar form, as `HostFunctionSignature`
+    // parses it.
+    assert_eq!(
+        parse("double(int, float)"),
+        super::HostFunctionSignature::parse("double(int, float)", Some("nf"))
+            .map(HostSignature::Scalar)
+    );
+    for (text, reason) in [
+        ("void(long*)", "`long` is not a host function type"),
+        ("void(const float)", "is not a C prototype"),
+        ("void other(float*)", "names `other`, not `nf`"),
+        ("void(float*", "is not a C prototype"),
+        ("void(float)", "no pointer parameter"),
+        ("void()", "no pointer parameter"),
+    ] {
+        let error = parse(text).expect_err(text);
+        assert!(error.contains(reason), "{text}: {error}");
+    }
+    // The scalar parser, which the interpreter's registration uses, still
+    // refuses pointers.
+    assert!(super::HostFunctionSignature::parse("void(const float*, float*)", None).is_err());
+}
+
+#[test]
+fn an_nffunction_call_is_checked_against_a_pointer_signature() {
+    use super::{ExternFunction, HostSignature, check_pointer_call};
+    use std::collections::HashMap;
+    let bound = |signature: Option<&str>| -> HashMap<String, ExternFunction> {
+        [(
+            "nf".to_owned(),
+            ExternFunction {
+                address: std::ptr::null(),
+                signature: signature.map(|text| HostSignature::parse(text, None).expect(text)),
+            },
+        )]
+        .into_iter()
+        .collect()
+    };
+    let ptr = |ty: FirType| FirType::Ptr(Box::new(ty));
+    let floats = [ptr(FirType::Float32), ptr(FirType::Float32)];
+    // Without a signature, or with the call's own prototype (the input may
+    // also be written without `const`).
+    for signature in [
+        None,
+        Some("void(const float*, float*)"),
+        Some("void(float*, float*)"),
+    ] {
+        assert_eq!(
+            check_pointer_call("nf", &floats, &bound(signature)),
+            Ok(()),
+            "{signature:?}"
+        );
+    }
+    let doubles = [ptr(FirType::Float64), ptr(FirType::Float64)];
+    assert_eq!(
+        check_pointer_call("nf", &doubles, &bound(Some("void(const double*, double*)"))),
+        Ok(())
+    );
+    let ints_to_floats = [ptr(FirType::Int32), ptr(FirType::Float32)];
+    assert_eq!(
+        check_pointer_call(
+            "nf",
+            &ints_to_floats,
+            &bound(Some("void(const int*, float*)"))
+        ),
+        Ok(())
+    );
+    // Refused, naming the registered prototype and the call.
+    for (args, signature, registered, call) in [
+        // `float*` against an `int` list.
+        (
+            [ptr(FirType::Int32), ptr(FirType::Int32)],
+            "void(const float*, float*)",
+            "void nf(const float*, float*)",
+            "void nf(const int*, int*)",
+        ),
+        // `double*` under `-single`.
+        (
+            floats.clone(),
+            "void(const double*, double*)",
+            "void nf(const double*, double*)",
+            "void nf(const float*, float*)",
+        ),
+        // One parameter instead of two.
+        (
+            floats.clone(),
+            "void(const float*)",
+            "void nf(const float*)",
+            "void nf(const float*, float*)",
+        ),
+        // A `float` result.
+        (
+            floats.clone(),
+            "float(const float*, float*)",
+            "float nf(const float*, float*)",
+            "void nf(const float*, float*)",
+        ),
+        // A `const` output.
+        (
+            floats.clone(),
+            "void(const float*, const float*)",
+            "void nf(const float*, const float*)",
+            "void nf(const float*, float*)",
+        ),
+    ] {
+        let error = check_pointer_call("nf", &args, &bound(Some(signature))).expect_err(signature);
+        assert!(error.contains(registered), "{signature}: {error}");
+        assert!(error.contains(call), "{signature}: {error}");
+    }
+    // A scalar signature cannot describe the call.
+    let error =
+        check_pointer_call("nf", &floats, &bound(Some("float(float, float)"))).expect_err("scalar");
+    assert!(
+        error.contains("float nf(float, float)") && error.contains("cannot describe"),
+        "{error}"
+    );
+    // Not registered at all.
+    let error = check_pointer_call("nf", &floats, &HashMap::new()).expect_err("unbound");
+    assert!(error.contains("void nf(const float*, float*)"), "{error}");
+    assert!(
+        error.contains("registerCCraneliftForeignFunction"),
+        "{error}"
+    );
+}
