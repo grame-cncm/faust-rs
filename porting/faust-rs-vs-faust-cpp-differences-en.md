@@ -259,7 +259,8 @@ verified Rust extension must not be presented as a proof of C++ parity.
   (`FRS-PROP-0001`, no derivative rule) and keeps the exact zero tangent
   otherwise; RAD rejects it (`FRS-PROP-0001`, unsupported node
   `nffunction`). Vector mode falls back to the scalar path
-  (`FRS-VEC-FALLBACK-NFFUNCTION`).
+  (`FRS-VEC-FALLBACK-NFFUNCTION`). Plan for the Cranelift and LLVM JITs, not
+  implemented: [`nffunction-jit-support-plan-2026-11-28-en.md`](nffunction-jit-support-plan-2026-11-28-en.md).
 - Compatibility impact: `nffunction` becomes a reserved word. The C++
   compiler rejects it as an unknown identifier; `ffunction` is unchanged.
 - Evidence: [proposal](nffunction-multiple-outputs-proposal-2026-10-08-en.md),
