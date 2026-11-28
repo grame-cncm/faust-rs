@@ -247,10 +247,38 @@ fn an_unbound_call_is_refused_and_named() {
     let source = "process = nffunction((float[2]) clif_nf_unbound|clif_nf_unboundd(float[2]), \"nf.h\", \"\");\n";
     let message = create(source, &[]).expect_err("refused");
     assert!(message.contains("[FRS-CGEN-CLIF-0002]"), "{message}");
-    assert!(message.contains("`clif_nf_unbound`"), "{message}");
+    assert!(
+        message.contains("`clif_nf_unbound` has no host function"),
+        "{message}"
+    );
+    assert!(
+        message.contains("void clif_nf_unbound(const float*, float*)"),
+        "{message}"
+    );
     assert!(
         message.contains("registerCCraneliftForeignFunction"),
         "{message}"
+    );
+    assert!(
+        !message.contains("extern_functions"),
+        "Cranelift's own entry points: {message}"
+    );
+
+    // The probe's typed channel: `FRS-CODEGEN-0001`, the backend's code as
+    // `detail_code`, the same text.
+    let probe =
+        cranelift_ffi::probe::engine::Factory::compile_from_string("nf", source, &[], false, 0);
+    let Err(text) = probe else {
+        panic!("an unbound call was accepted");
+    };
+    let failure = cranelift_ffi::probe::engine::last_compile_failure().expect("recorded");
+    assert_eq!(failure.text, text);
+    let report: serde_json::Value =
+        serde_json::from_str(failure.diagnostics_json.as_deref().expect("a report")).expect("JSON");
+    assert_eq!(report["diagnostics"][0]["code"], "FRS-CODEGEN-0001");
+    assert_eq!(
+        report["diagnostics"][0]["detail_code"],
+        "FRS-CGEN-CLIF-0002"
     );
 }
 

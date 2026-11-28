@@ -545,6 +545,19 @@ pub(crate) fn run_source_mode(
         );
         timer.phase("FIR");
         match result {
+            // D5 of `porting/nffunction-jit-support-plan-2026-11-28-en.md`:
+            // the command line has no host to bind an `nffunction` function,
+            // so it is refused by name, as for `-lang cranelift`.
+            Ok(out) if crate::execution::fir_calls_nffunction(&out.store, out.module) => {
+                let error = crate::error_mapping::execution_error_to_compiler(
+                    &input_path.to_string_lossy(),
+                    "llvm",
+                    crate::execution::ExecutionOptionsError::NFFunctionUnsupportedBackend {
+                        backend: "llvm".to_owned(),
+                    },
+                );
+                report_pipeline_failure("LLVM FIR pipeline failed", &error, cli);
+            }
             Ok(out) => {
                 // C++ `faust -lang llvm`: the IR text on stdout, the bitcode
                 // in an `-o` file whatever its extension (`compileLLVM`).

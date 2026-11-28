@@ -7,8 +7,9 @@ date: 2026-11-28
 
 Date: 2026-11-28
 
-Status: **J0, J1 and J2 implemented (2026-11-28, outcomes at the end of
-§5 J0, J1 and J2); J3 and J4 not. Decision D3 taken (yes).** Branch `serializeout-spec`
+Status: **J0 to J3 implemented (2026-11-28, outcomes at the end of each
+phase in §5); J4 not. Decisions D1, D3 and D5 taken (the recommended
+options); D2 open.** Branch `serializeout-spec`
 (rebased on `main-dev` `2fcc3d54`, which brought the LLVM JIT). It extends
 `nffunction` (DIFF-SRC-006,
 [proposal §10](nffunction-multiple-outputs-proposal-2026-10-08-en.md#10-version-1-implementation-2026-10-13))
@@ -142,6 +143,8 @@ taken here. Recommendations are marked.
 - (b) A dedicated `registerC...NFFunction(name, fn_ptr)` per JIT. Clearer in
   a header, but a new exported surface for the same table.
 
+**Decided (user, 2026-11-28): (a).** No new C symbol.
+
 **D2. Where `faustprobe` (and any stand-alone tool) finds the symbol.**
 
 - (a) *Recommended:* `--foreign-lib <PATH>`, repeatable: the probe loads the
@@ -177,6 +180,8 @@ gives the probe an explicit option instead.
 code and have no host to bind anything. *Recommended:* keep refusing there
 (the validator stays as is for them), and admit the JITs only on the
 embedding paths, where a binding exists.
+
+**Decided (user, 2026-11-28): yes.**
 
 ## 5. Phases
 
@@ -360,6 +365,35 @@ the runner rebuilt from this change; `codegen`, `cranelift-ffi`,
 **Pass criteria.** Each message checked by a test (human text and the
 diagnostics JSON code); the interpreter and the other backends still refuse
 by name.
+
+**Outcome (2026-11-28).**
+
+- Unbound name: `check_pointer_call` takes the calling JIT's binding entry
+  points, `CRANELIFT_NFFUNCTION_BINDING` (crate-private in `codegen`) or
+  LLVM's private `LLVM_NFFUNCTION_BINDING`; the message names the function, the
+  prototype to bind, says the JIT does not compile the header the
+  `nffunction` names (generic: the FIR call does not carry the header
+  name), and lists that JIT's entry points only. LLVM now checks every
+  `void` call not bound among the process's symbols, so an unbound one
+  gets this message instead of the Cranelift-worded "no Cranelift
+  implementation" of `resolve_call`.
+- `faustprobe --engine llvm`: after an LLVM failure the probe recompiles
+  through Cranelift for front-end diagnostics; a Cranelift failure whose
+  report is `FRS-CODEGEN-0001` (its own code generation) no longer counts
+  as a front-end failure, so LLVM's message is reported, prefixed `LLVM:`.
+- D5: `faust-rs -lang llvm` refuses a program with an `nffunction`
+  (detected in the FIR as a prototype-only `void (T*, U*)` declaration,
+  `execution::fir_calls_nffunction`) with `FRS-EXEC-NFFUNCTION-BACKEND`, as
+  `-lang cranelift` already did; for the two JITs the refusal adds that they
+  run it when embedded with the function bound. `other_backends_reject_nffunction`
+  gains `mojo` and `asc`.
+
+Tests: the unbound messages on both JITs (text, and on Cranelift the
+probe's diagnostics JSON, `FRS-CODEGEN-0001` / `FRS-CGEN-CLIF-0002`), the
+LLVM engine's message, `-lang cranelift` and `-lang llvm` refusing with the
+`FRS-EXEC-NFFUNCTION-BACKEND` detail code in the JSON report (written to
+standard output). Mutation rejected: the probe's backend-failure guard
+removed.
 
 ### J4 — `faustprobe` (M, after D2)
 

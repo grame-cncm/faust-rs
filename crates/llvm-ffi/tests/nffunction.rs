@@ -532,3 +532,32 @@ fn a_pointer_signature_of_another_shape_fails_factory_creation() {
         assert!(error.contains(call), "{name}: {error}");
     }
 }
+
+// ── An unbound name (phase J3) ───────────────────────────────────────────────
+
+#[test]
+fn an_unbound_call_names_the_llvm_binding_entry_points() {
+    let source =
+        "process = nffunction((float[3]) nf_unbound|nf_unboundd(float[2]), \"nf.h\", \"\");\n";
+    let Err(error) = try_compile(source, &[], &[]) else {
+        panic!("an unbound call was accepted");
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains("`nf_unbound` has no host function"),
+        "{error}"
+    );
+    assert!(
+        error.contains("void nf_unbound(const float*, float*)"),
+        "{error}"
+    );
+    assert!(
+        error.contains("LlvmCompileOptions::extern_functions")
+            && error.contains("registerCForeignFunction"),
+        "{error}"
+    );
+    assert!(
+        !error.contains("registerCCranelift"),
+        "LLVM's own entry points: {error}"
+    );
+}

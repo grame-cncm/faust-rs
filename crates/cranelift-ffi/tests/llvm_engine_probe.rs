@@ -136,3 +136,28 @@ fn a_compile_error_has_the_same_diagnostics_on_both_engines() {
     assert_eq!(failures[0], failures[1]);
     set_engine(Engine::Cranelift).expect("engine");
 }
+
+/// An `nffunction` no host binds fails on both JITs' code generation. The
+/// LLVM engine recompiles a failed program through Cranelift for its
+/// front-end diagnostics; Cranelift failing in its own code generation is
+/// not a front-end failure, so the message is LLVM's (plan
+/// `porting/nffunction-jit-support-plan-2026-11-28-en.md`, J3).
+#[test]
+fn the_llvm_engine_reports_its_own_message_for_an_unbound_nffunction() {
+    let _guard = engine_lock();
+    set_engine(Engine::Llvm).expect("engine");
+    let source = "process = nffunction((float[3]) probe_nf_unbound|probe_nf_unboundd(float[2]), \"nf.h\", \"\");\n";
+    let result = Factory::compile_from_string("nf.dsp", source, &[], false, -1);
+    set_engine(Engine::Cranelift).expect("engine");
+    let Err(text) = result else {
+        panic!("an unbound call was accepted");
+    };
+    assert!(text.starts_with("LLVM:"), "{text}");
+    assert!(
+        text.contains("`probe_nf_unbound` has no host function")
+            && text.contains("LlvmCompileOptions::extern_functions"),
+        "{text}"
+    );
+    assert!(!text.contains("cranelift backend"), "{text}");
+    assert_eq!(last_compile_failure().expect("recorded").text, text);
+}

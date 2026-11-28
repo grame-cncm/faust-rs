@@ -4,7 +4,7 @@
 //! This module provides the deterministic pre-checks and first-gap reasons used
 //! by strict validation and progress reports.
 
-use super::math::{check_pointer_call, resolve_call};
+use super::math::{CRANELIFT_NFFUNCTION_BINDING, check_pointer_call, resolve_call};
 use super::*;
 
 /// Fast pre-check: returns `true` when the current subset matcher accepts the
@@ -356,18 +356,18 @@ pub(crate) fn subset_expr_gap_reason(
                     _ => FirType::Void,
                 })
                 .collect();
-            check_pointer_call(&name, &arg_types, extern_function_symbols)
-                .err()
-                .or_else(|| {
-                    args.into_iter().find_map(|x| {
-                        subset_expr_gap_reason(
-                            store,
-                            x,
-                            extern_data_symbols,
-                            extern_function_symbols,
-                        )
-                    })
+            check_pointer_call(
+                &name,
+                &arg_types,
+                extern_function_symbols,
+                CRANELIFT_NFFUNCTION_BINDING,
+            )
+            .err()
+            .or_else(|| {
+                args.into_iter().find_map(|x| {
+                    subset_expr_gap_reason(store, x, extern_data_symbols, extern_function_symbols)
                 })
+            })
         }
         FirMatch::FunCall { name, args, typ } => {
             // The precision only picks between two math variants of one shape.

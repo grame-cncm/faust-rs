@@ -4,7 +4,7 @@
 //! expressions, statements, stack slots, and struct-field access. Unsupported
 //! shapes are filtered by `subset` before this lowering path is used.
 
-use super::math::{check_pointer_call, resolve_call};
+use super::math::{CRANELIFT_NFFUNCTION_BINDING, check_pointer_call, resolve_call};
 use super::*;
 use cranelift_frontend::Variable;
 
@@ -1639,8 +1639,13 @@ impl<'a, 'b, 'c> ComputeLowering<'a, 'b, 'c> {
                 _ => FirType::Void,
             })
             .collect();
-        check_pointer_call(name, &arg_types, self.extern_function_symbols)
-            .map_err(LoweringError::Unsupported)?;
+        check_pointer_call(
+            name,
+            &arg_types,
+            self.extern_function_symbols,
+            CRANELIFT_NFFUNCTION_BINDING,
+        )
+        .map_err(LoweringError::Unsupported)?;
         let mut lowered_args = Vec::with_capacity(args.len());
         let mut param_types = Vec::with_capacity(args.len());
         for arg in args {

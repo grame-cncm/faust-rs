@@ -106,6 +106,18 @@ pub fn last_compile_failure() -> Option<CompileFailure> {
     LAST_COMPILE_FAILURE.with(|last| last.borrow().clone())
 }
 
+/// Whether the last failure recorded on this thread is a code-generation one
+/// (`FRS-CODEGEN-0001`, the backend refusing a construct), not a front-end
+/// one: the LLVM engine's recompilation through Cranelift reads it to tell
+/// "the program is wrong" from "this JIT cannot lower it".
+#[cfg(feature = "llvm")]
+fn cranelift_backend_failed() -> bool {
+    last_compile_failure()
+        .and_then(|failure| failure.diagnostics_json)
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+        .is_some_and(|report| report["diagnostics"][0]["code"] == "FRS-CODEGEN-0001")
+}
+
 impl Factory {
     /// JIT-compile `path`.
     ///
@@ -169,8 +181,10 @@ impl Factory {
     /// The LLVM C API fills only the 4096-byte summary of a failure. The front
     /// end is the one Cranelift uses, so a failed program is compiled once
     /// more through Cranelift: when the front end fails there too, its
-    /// complete text and diagnostics are this failure's; otherwise the
-    /// failure is LLVM's own, reported as its summary. An LLVM factory never
+    /// complete text and diagnostics are this failure's; otherwise, Cranelift
+    /// compiling it or failing in its own code generation
+    /// (`FRS-CODEGEN-0001`), the failure is LLVM's own, reported as its
+    /// summary. An LLVM factory never
     /// has a no-op `compute` (the backend refuses what it cannot lower), so
     /// there is no [`Factory::require_executable`] check.
     #[cfg(feature = "llvm")]
@@ -200,10 +214,13 @@ impl Factory {
                     double,
                     |argc, argv, err| unsafe { cranelift_factory(source, argc, argv, err, 0) },
                 ) {
-                    // The front end failed: its own diagnostics.
-                    Err(front_end) => Err(front_end),
+                    // The front end failed: its own diagnostics. Cranelift's
+                    // code generation failing too (a construct neither JIT
+                    // takes, such as an unbound `nffunction`) is not the
+                    // front end: LLVM's own message is the one to report.
+                    Err(front_end) if !cranelift_backend_failed() => Err(front_end),
                     // The front end accepts the program: LLVM refused it.
-                    Ok(_) => {
+                    _ => {
                         let text = format!("LLVM: {summary}");
                         LAST_COMPILE_FAILURE.with(|last| {
                             *last.borrow_mut() = Some(CompileFailure {
