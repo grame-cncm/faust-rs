@@ -8,7 +8,8 @@ date: 2026-11-14
 Date: 2026-11-14
 
 Status: **review and plan; nothing in it is implemented.** It reviews the
-fourteen commits of branch `serializeout-spec` after their rebase onto
+fourteen commits of branch `serializeout-spec` (renamed `fft-wip` on
+2026-11-29) after their rebase onto
 `main-dev` (`0f628210`), re-measures the claims the branch's own analysis
 ([`fft-processing-gaps-analysis-2026-10-14-en.md`](fft-processing-gaps-analysis-2026-10-14-en.md),
 "the nine gaps") rests on, and replaces the order of its §3. The nine gaps
