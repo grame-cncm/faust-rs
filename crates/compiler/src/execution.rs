@@ -510,6 +510,11 @@ pub fn foreign_function_names(arena: &tlib::TreeArena, signals: &[signals::SigId
 /// `DeclareFun` of type `void (T*, U*)` among its globals, the declaration
 /// the `nffunction` lowering emits for the C-family backends. For a path
 /// that has only the FIR, such as `faust-rs -lang llvm`.
+///
+/// Its only caller is the command line (`cli`), which is not built for
+/// `wasm32`; the same gate keeps the `wasm-ffi` build free of a dead-code
+/// warning.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn fir_calls_nffunction(store: &fir::FirStore, module: fir::FirId) -> bool {
     use fir::{FirMatch, FirType, match_fir};
     let FirMatch::Module { globals, .. } = match_fir(store, module) else {
