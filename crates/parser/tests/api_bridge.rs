@@ -368,13 +368,8 @@ fn parse_file_with_imports_scopes_top_level_metadata_like_cpp() {
         .expect("master metadata key should exist");
     assert!(master.contains("main"));
 
-    let lib_key = CompilationMetadataKey::scoped(
-        lib.canonicalize()
-            .expect("lib should canonicalize")
-            .to_string_lossy()
-            .into_owned(),
-        "author",
-    );
+    // C++ prefixes with the import spelling, never the resolved path.
+    let lib_key = CompilationMetadataKey::scoped("ops.lib", "author");
     let imported = out
         .compilation_metadata
         .entries()

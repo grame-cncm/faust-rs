@@ -31,7 +31,6 @@ use std::path::{Path, PathBuf};
 
 use crate::*;
 use boxes::{FloatSize, box_pp_shared};
-use parser::CompilationMetadataKey;
 
 /// Prefix C++ writes before the normalized option string.
 ///
@@ -175,34 +174,14 @@ fn declare_header(
     source_name: &str,
     metadata: &parser::CompilationMetadataSnapshot,
 ) -> Result<String, String> {
-    // Library-scoped keys are rendered relative to the master DSP directory,
-    // falling back to the file name. The parser records canonical absolute
-    // paths, and C++ keys the same entries by library file name — so without
-    // this the header would read `_usr_local_share_faust_maths_lib_name`
-    // instead of `maths_lib_name`, and would differ per machine.
-    let master_parent = Path::new(source_name)
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let master_parent = master_parent
-        .canonicalize()
-        .unwrap_or_else(|_| master_parent.to_path_buf());
-
     let mut entries: Vec<(String, String)> = Vec::new();
     let mut has_filename = false;
     let mut has_name = false;
 
     for (key, values) in metadata.entries() {
-        let base_key = match key {
-            CompilationMetadataKey::Global { key } => {
-                normalize_flat_metadata_key(&master_parent, key)
-            }
-            CompilationMetadataKey::Scoped { source_file, key } => format!(
-                "{}/{}",
-                metadata_source_path(&master_parent, Path::new(source_file.as_ref())),
-                key.as_ref()
-            ),
-        };
+        // Imported keys already carry the source spelling (`maths.lib/name`),
+        // as C++ keys them, so they mangle to `maths_lib_name` on any machine.
+        let base_key = metadata_key_text(key);
         has_filename |= base_key == "filename";
         has_name |= base_key == "name";
 

@@ -993,7 +993,7 @@ fn fill_compilation_metadata(
     name.get_or_insert_with(|| resolve_ui_root_label(source_name, &output.compilation_metadata));
     filename.get_or_insert_with(|| source_name_to_filename(source_name));
     if entries.is_empty() {
-        *entries = c_family_meta_entries_from_snapshot(source_name, &output.compilation_metadata);
+        *entries = c_family_meta_entries_from_snapshot(&output.compilation_metadata);
         if let Some(compile_options) = compile_options {
             entries.push(("compile_options".to_owned(), compile_options.to_owned()));
         }

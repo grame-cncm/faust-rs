@@ -450,14 +450,7 @@ fn compiler_compile_file_to_signals_aggregates_component_metadata() {
         .compile_file_default_to_signals(&entry)
         .expect("file-backed compile should aggregate metadata");
 
-    let key = parser::CompilationMetadataKey::scoped(
-        child
-            .canonicalize()
-            .expect("child should canonicalize")
-            .to_string_lossy()
-            .into_owned(),
-        "author",
-    );
+    let key = parser::CompilationMetadataKey::scoped("child.dsp", "author");
     let values = output
         .compilation_metadata
         .entries()
@@ -492,6 +485,101 @@ fn c_family_callbacks_replay_master_and_component_metadata_with_relative_keys() 
     assert!(c.contains("m->declare(m->metaInterface, \"child.dsp/author\", \"child-author\");"));
     assert!(c.contains("m->declare(m->metaInterface, \"license\", \"MIT\");"));
     assert!(!c.contains(&root.to_string_lossy().into_owned()));
+
+    fs::remove_dir_all(root).expect("temp root should be removable");
+}
+
+/// Imported metadata keys are prefixed with the file name as written in the
+/// source — `library("sub/b.dsp")` gives `sub/b.dsp/name`, a file found
+/// through `-I` keeps its bare spelling — as C++ `declareMetadata` does with
+/// `FAUSTfilename`. The resolved path must never reach a backend: it broke
+/// parity and leaked the build machine's directories into published JSON.
+#[test]
+fn imported_metadata_keys_use_the_source_spelling_on_every_backend() {
+    let root = temp_root("metadata_spelling");
+    let inc = root.join("inc");
+    fs::create_dir_all(root.join("sub")).expect("create sub");
+    fs::create_dir_all(&inc).expect("create inc");
+    let entry = root.join("main.dsp");
+    fs::write(
+        &entry,
+        "declare name \"Main\";\n\
+         a = library(\"a.dsp\");\n\
+         b = library(\"sub/b.dsp\");\n\
+         c = library(\"c.dsp\");\n\
+         import(\"d.lib\");\n\
+         process = a.g : b.h : c.k : m;\n",
+    )
+    .expect("write entry");
+    fs::write(
+        root.join("a.dsp"),
+        "declare name \"A\";\ndeclare g author \"ga\";\ng = _ * 3;\n",
+    )
+    .expect("write a.dsp");
+    fs::write(root.join("sub/b.dsp"), "declare name \"B\";\nh = _ * 5;\n").expect("write b");
+    fs::write(inc.join("c.dsp"), "declare name \"C\";\nk = _ * 7;\n").expect("write c");
+    fs::write(inc.join("d.lib"), "declare name \"D\";\nm = _ * 11;\n").expect("write d");
+    let search_paths = [inc];
+    let expected = [
+        ("a.dsp/g:author", "ga"),
+        ("a.dsp/name", "A"),
+        ("c.dsp/name", "C"),
+        ("d.lib/name", "D"),
+        ("sub/b.dsp/name", "B"),
+    ];
+    let root_text = root.to_string_lossy().into_owned();
+    let compiler = Compiler::new();
+
+    let cpp = compiler
+        .compile_file_to_cpp(
+            &entry,
+            &search_paths,
+            &codegen::backends::cpp::CppOptions::default(),
+        )
+        .expect("C++ compile");
+    let c = compiler
+        .compile_file_to_c(
+            &entry,
+            &search_paths,
+            &codegen::backends::c::COptions::default(),
+        )
+        .expect("C compile");
+    for (key, value) in expected {
+        assert!(
+            cpp.contains(&format!("m->declare(\"{key}\", \"{value}\");")),
+            "C++ metadata() lacks {key}"
+        );
+        assert!(
+            c.contains(&format!(
+                "m->declare(m->metaInterface, \"{key}\", \"{value}\");"
+            )),
+            "C metadata() lacks {key}"
+        );
+    }
+    assert!(!cpp.contains(&root_text) && !c.contains(&root_text));
+
+    let json = compiler
+        .compile_file_to_json(&entry, &search_paths, SignalFirLane::TransformFastLane)
+        .expect("JSON compile");
+    let wasm = compiler
+        .compile_file_to_wasm(&entry, &search_paths, &WasmOptions::default())
+        .expect("wasm compile");
+    for text in [&json, &wasm.dsp_json] {
+        let doc: Value = serde_json::from_str(text).expect("valid JSON");
+        let keys: Vec<(String, String)> = doc["meta"]
+            .as_array()
+            .expect("meta array")
+            .iter()
+            .flat_map(|entry| entry.as_object().expect("meta entry").clone())
+            .map(|(key, value)| (key, value.as_str().unwrap_or_default().to_owned()))
+            .filter(|(key, _)| key.contains('/'))
+            .collect();
+        let expected: Vec<(String, String)> = expected
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect();
+        assert_eq!(keys, expected);
+    }
 
     fs::remove_dir_all(root).expect("temp root should be removable");
 }

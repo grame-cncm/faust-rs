@@ -2106,6 +2106,7 @@ fn CompilationMetadataStore::snapshot
 fn FetchedSource::into_utf8
 fn ImportSite::locate_in
 fn ParseOptions::with_float_size
+fn ParseOptions::with_metadata_source_name
 fn ParseOptions::with_metadata_store
 fn ParseOptions::with_remote
 fn ParseOptions::with_search_paths

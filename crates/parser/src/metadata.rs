@@ -120,11 +120,30 @@ impl CompilationMetadataStore {
     /// Repeated declarations of the same `(key, value)` pair are idempotent:
     /// values are stored in a [`BTreeSet`] so duplicates do not accumulate.
     pub fn declare_top_level(&self, current_source: &str, key: &str, value: &str) {
+        self.declare_top_level_as(current_source, current_source, key, value);
+    }
+
+    /// Records one top-level `declare`, scoping an imported file's key under
+    /// `scope_name` rather than under its source identity.
+    ///
+    /// `current_source` decides master versus imported (C++
+    /// `gMasterDocument == FAUSTfilename`); `scope_name` is the prefix of an
+    /// imported key. C++ prefixes with `FAUSTfilename`, the file name as
+    /// written in `import`/`library`/`component`, so the parser passes that
+    /// spelling here while `current_source` stays the resolved identity the
+    /// master was registered under.
+    pub(crate) fn declare_top_level_as(
+        &self,
+        current_source: &str,
+        scope_name: &str,
+        key: &str,
+        value: &str,
+    ) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let key = if current_source == guard.master_source.as_ref() {
             CompilationMetadataKey::global(key)
         } else {
-            CompilationMetadataKey::scoped(current_source, key)
+            CompilationMetadataKey::scoped(scope_name, key)
         };
         guard.entries.entry(key).or_default().insert(value.into());
     }

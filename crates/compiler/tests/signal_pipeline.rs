@@ -1307,14 +1307,11 @@ fn corpus_metadata_master_is_exposed_in_compilation_output() {
 #[test]
 fn corpus_metadata_import_is_prefixed_like_cpp() {
     let out = compile_corpus("rep_41_metadata_import.dsp");
-    let imported = corpus_path("metadata/imported_meta.dsp")
-        .canonicalize()
-        .expect("imported metadata file should canonicalize");
     let values = out
         .compilation_metadata
         .entries()
         .get(&CompilationMetadataKey::scoped(
-            imported.to_string_lossy().into_owned(),
+            "metadata/imported_meta.dsp",
             "author",
         ))
         .expect("imported metadata key should exist");
@@ -1324,14 +1321,11 @@ fn corpus_metadata_import_is_prefixed_like_cpp() {
 #[test]
 fn corpus_component_metadata_is_aggregated_through_eval_loading() {
     let out = compile_corpus("rep_42_component_metadata.dsp");
-    let child = corpus_path("metadata/component_child.dsp")
-        .canonicalize()
-        .expect("component child should canonicalize");
     let values = out
         .compilation_metadata
         .entries()
         .get(&CompilationMetadataKey::scoped(
-            child.to_string_lossy().into_owned(),
+            "metadata/component_child.dsp",
             "author",
         ))
         .expect("component metadata key should exist");
@@ -1341,14 +1335,11 @@ fn corpus_component_metadata_is_aggregated_through_eval_loading() {
 #[test]
 fn corpus_library_metadata_is_aggregated_through_eval_loading() {
     let out = compile_corpus("rep_43_library_metadata.dsp");
-    let child = corpus_path("metadata/library_child.dsp")
-        .canonicalize()
-        .expect("library child should canonicalize");
     let values = out
         .compilation_metadata
         .entries()
         .get(&CompilationMetadataKey::scoped(
-            child.to_string_lossy().into_owned(),
+            "metadata/library_child.dsp",
             "author",
         ))
         .expect("library metadata key should exist");

@@ -444,14 +444,8 @@ fn eval_source_context_collects_top_level_metadata_from_loaded_component() {
     .expect("component should load child and collect metadata");
     assert!(matches!(match_box(&arena, out), BoxMatch::Wire));
 
-    let key = CompilationMetadataKey::scoped(
-        child
-            .canonicalize()
-            .expect("child should canonicalize")
-            .to_string_lossy()
-            .into_owned(),
-        "author",
-    );
+    // C++ prefixes with the `component` argument as written.
+    let key = CompilationMetadataKey::scoped("child.dsp", "author");
     let snapshot = ctx.metadata_snapshot();
     let values = snapshot
         .entries()

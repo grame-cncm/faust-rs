@@ -86,6 +86,14 @@ pub struct ParseState {
     source_origins: Option<Vec<SourceLineOrigin>>,
     source_line_starts: Vec<usize>,
     metadata_store: CompilationMetadataStore,
+    /// Name prefixing this file's metadata keys (`name/key`, `name/def:key`).
+    ///
+    /// C++ `declareMetadata` and `declareDefinitionMetadata`
+    /// (`compiler/parser/sourcereader.cpp`) prefix with `FAUSTfilename`, the
+    /// file name exactly as written in `import`/`library`/`component` (or on
+    /// the command line for the master), never the resolved path. `None`
+    /// falls back to the source identity.
+    metadata_source: Option<Box<str>>,
 }
 
 impl ParseState {
@@ -131,7 +139,23 @@ impl ParseState {
             source_origins,
             source_line_starts: compute_line_starts(input),
             metadata_store,
+            metadata_source: None,
         }
+    }
+
+    /// Sets the name prefixing this file's metadata keys, see
+    /// [`ParseState::metadata_source`]: the spelling of the `import`,
+    /// `library` or `component` argument that loaded the file.
+    pub(crate) fn set_metadata_source(&mut self, name: &str) {
+        self.metadata_source = Some(strip_file_scheme(name).into());
+    }
+
+    /// Prefix of this file's metadata keys: the spelling recorded by
+    /// [`ParseState::set_metadata_source`], else the source identity.
+    fn metadata_prefix(&self) -> &str {
+        self.metadata_source
+            .as_deref()
+            .unwrap_or(self.source_file.as_ref())
     }
 
     #[must_use]
@@ -742,7 +766,7 @@ impl ParseState {
         };
 
         let mut out = expr;
-        let source_file = self.source_file.to_string();
+        let source_file = self.metadata_prefix().to_owned();
         let entries: Vec<(String, String)> = self
             .ctx
             .declared_definition_metadata()
@@ -996,8 +1020,12 @@ impl ParseState {
             Some(value) => {
                 self.ctx.note_declared_metadata(key, &value);
                 let current_source = self.ctx.cursor().file().to_owned();
+                let scope_name = self
+                    .metadata_source
+                    .as_deref()
+                    .unwrap_or(current_source.as_str());
                 self.metadata_store
-                    .declare_top_level(&current_source, key, &value);
+                    .declare_top_level_as(&current_source, scope_name, key, &value);
             }
             None => self.ctx.error("invalid declare metadata value"),
         }
@@ -1944,6 +1972,14 @@ pub struct ParseOptions {
     /// the structured [`SourceReaderError::NetworkDisabled`] diagnostic instead
     /// of being mistaken for a filesystem path.
     pub remote: Option<RemoteSourceCapability>,
+    /// Name prefixing the entry file's metadata keys when it is not the
+    /// master (`name/key`, `name/def:key`).
+    ///
+    /// C++ prefixes with the file name as written in
+    /// `library("...")`/`component("...")`; the evaluator passes that spelling
+    /// here because it hands the parser the resolved path. `None` uses the
+    /// entry name as given to the parse entry point.
+    pub metadata_source_name: Option<String>,
 }
 
 impl Default for ParseOptions {
@@ -1954,6 +1990,7 @@ impl Default for ParseOptions {
             search_paths: Vec::new(),
             virtual_sources: VirtualSourceMap::default(),
             remote: None,
+            metadata_source_name: None,
         }
     }
 }
@@ -1991,6 +2028,14 @@ impl ParseOptions {
     #[must_use]
     pub fn with_remote(mut self, remote: RemoteSourceCapability) -> Self {
         self.remote = Some(remote);
+        self
+    }
+
+    /// Options naming the entry's metadata prefix, see
+    /// [`ParseOptions::metadata_source_name`].
+    #[must_use]
+    pub fn with_metadata_source_name(mut self, name: impl Into<String>) -> Self {
+        self.metadata_source_name = Some(name.into());
         self
     }
 
@@ -2043,6 +2088,7 @@ pub fn parse_program_with_options(
     parse_program_with_origins_and_precision(
         input,
         source_file,
+        options.metadata_source_name.as_deref(),
         None,
         options.metadata_store_or_default(source_file),
         options.float_size,
@@ -2085,7 +2131,8 @@ pub fn parse_program_with_imports(
         options.reader(Some(bundle)),
         options.metadata_store_or_default(source_file),
         options.float_size,
-    );
+    )
+    .with_entry_metadata_name(options.metadata_source_name.as_deref(), source_file);
     if remote_root {
         expander.parse_supplied_remote_entry(source_file, input)
     } else {
@@ -2118,6 +2165,10 @@ pub fn parse_file(
         options.metadata_store_or_default(&master),
         options.float_size,
     )
+    .with_entry_metadata_name(
+        options.metadata_source_name.as_deref(),
+        &path.to_string_lossy(),
+    )
     .parse_entry(path)
 }
 
@@ -2143,6 +2194,7 @@ pub fn parse_url(url: &str, options: &ParseOptions) -> Result<ParseOutput, Sourc
         options.metadata_store_or_default(url),
         options.float_size,
     )
+    .with_entry_metadata_name(options.metadata_source_name.as_deref(), url)
     .parse_remote_entry(url)
 }
 
@@ -3011,6 +3063,7 @@ fn levenshtein_distance(lhs: &str, rhs: &str) -> usize {
 fn parse_program_with_origins_and_precision(
     input: &str,
     source_file: &str,
+    metadata_source: Option<&str>,
     source_origins: Option<Vec<SourceLineOrigin>>,
     metadata_store: CompilationMetadataStore,
     float_size: u8,
@@ -3024,6 +3077,9 @@ fn parse_program_with_origins_and_precision(
         source_origins,
         metadata_store,
     );
+    if let Some(name) = metadata_source {
+        parse_state.set_metadata_source(name);
+    }
     parse_state.ctx.set_float_size(float_size);
     let state = RefCell::new(parse_state);
     let (root, errors) = faustparser_y::parse(&lexer, &state);
@@ -3119,6 +3175,9 @@ struct StructuralImportExpander {
     import_edges: Vec<LocatorImportEdge>,
     source_map: SourceMapBuilder,
     float_size: u8,
+    /// Name prefixing the entry file's metadata keys: the caller's
+    /// [`ParseOptions::metadata_source_name`], else the entry as given.
+    entry_metadata_name: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -3145,7 +3204,16 @@ impl StructuralImportExpander {
             import_edges: Vec::new(),
             source_map: SourceMapBuilder::new(),
             float_size,
+            entry_metadata_name: None,
         }
+    }
+
+    /// Names the entry's metadata prefix: `explicit` when the caller gave one
+    /// (`library("x")` passes `x`), else `given`, the entry as the caller
+    /// spelled it — C++ `FAUSTfilename` for the master document.
+    fn with_entry_metadata_name(mut self, explicit: Option<&str>, given: &str) -> Self {
+        self.entry_metadata_name = Some(explicit.unwrap_or(given).to_owned());
+        self
     }
 
     fn parse_entry(self, entry: &Path) -> Result<ParseOutput, SourceReaderError> {
@@ -3197,6 +3265,7 @@ impl StructuralImportExpander {
         let mut output = parse_program_with_origins_and_precision(
             &source,
             &source_name,
+            self.entry_metadata_name.as_deref(),
             None,
             self.metadata_store.clone(),
             self.float_size,
@@ -3314,7 +3383,7 @@ impl StructuralImportExpander {
 
                         if expanded_in_scope.insert(resolved_import.clone()) {
                             let (mut imported, final_locator) =
-                                self.parse_single_source(&resolved_import)?;
+                                self.parse_single_source(&resolved_import, import_name)?;
                             let final_is_new = final_locator == resolved_import
                                 || expanded_in_scope.insert(final_locator.clone());
                             if !final_is_new {
@@ -3501,9 +3570,12 @@ impl StructuralImportExpander {
         })
     }
 
+    /// Parses one imported source; `import_name` is the `import("...")`
+    /// argument as written, which prefixes the file's metadata keys.
     fn parse_single_source(
         &mut self,
         requested: &SourceLocator,
+        import_name: &str,
     ) -> Result<(ParseOutput, SourceLocator), SourceReaderError> {
         let (source, resolved) = self.reader.read_locator(requested)?;
         let source_name = resolved.display_name();
@@ -3521,6 +3593,7 @@ impl StructuralImportExpander {
             parse_program_with_origins_and_precision(
                 &source,
                 &source_name,
+                Some(import_name),
                 None,
                 self.metadata_store.clone(),
                 self.float_size,
@@ -3540,6 +3613,12 @@ impl StructuralImportExpander {
             self.used_files.push(path.clone());
         }
     }
+}
+
+/// Drops a leading `file://`, as C++ `SourceReader::parseFile` does to
+/// `FAUSTfilename` before that name prefixes the file's metadata keys.
+fn strip_file_scheme(name: &str) -> &str {
+    name.strip_prefix("file://").unwrap_or(name)
 }
 
 fn locator_diagnostic_path(locator: &SourceLocator) -> PathBuf {

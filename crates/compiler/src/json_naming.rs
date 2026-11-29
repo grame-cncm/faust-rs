@@ -372,12 +372,7 @@ pub(crate) fn json_meta_entries_from_snapshot(
         let Some(first_value) = values.next() else {
             continue;
         };
-        let base_key = match key {
-            CompilationMetadataKey::Global { key } => key.as_ref().to_owned(),
-            CompilationMetadataKey::Scoped { source_file, key } => {
-                format!("{source_file}/{}", key.as_ref())
-            }
-        };
+        let base_key = metadata_key_text(key);
         out.push(JsonMetaEntry {
             key: base_key.clone(),
             value: first_value.as_ref().to_owned(),
@@ -404,40 +399,21 @@ pub(crate) fn json_meta_entries_from_snapshot(
 /// Converts compilation metadata into the key/value stream used by the C and
 /// C++ `metadata()` callbacks.
 ///
-/// Identity keys are supplied separately by the backend options. Imported-file
-/// keys are displayed relative to the master DSP directory when possible,
-/// matching C++ `declareMetadata` pathname keys instead of leaking the Rust
-/// resolver's canonical absolute path.
+/// Identity keys (`name`, `filename`) are supplied separately by the backend
+/// options. Imported-file keys are emitted verbatim: the parser already
+/// prefixes them with the file name as written in the source, as C++
+/// `declareMetadata` does (see [`metadata_key_text`]).
 pub(crate) fn c_family_meta_entries_from_snapshot(
-    source_name: &str,
     snapshot: &CompilationMetadataSnapshot,
 ) -> Vec<(String, String)> {
-    let master_parent = Path::new(source_name)
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let master_parent = master_parent
-        .canonicalize()
-        .unwrap_or_else(|_| master_parent.to_path_buf());
     let mut out = Vec::new();
     for (key, values) in snapshot.entries() {
-        let key = match key {
-            CompilationMetadataKey::Global { key }
-                if matches!(key.as_ref(), "name" | "filename") =>
-            {
-                continue;
-            }
-            CompilationMetadataKey::Global { key } => {
-                normalize_flat_metadata_key(&master_parent, key)
-            }
-            CompilationMetadataKey::Scoped { source_file, key } => {
-                format!(
-                    "{}/{}",
-                    metadata_source_path(&master_parent, Path::new(source_file.as_ref())),
-                    key.as_ref()
-                )
-            }
-        };
+        if let CompilationMetadataKey::Global { key } = key
+            && matches!(key.as_ref(), "name" | "filename")
+        {
+            continue;
+        }
+        let key = metadata_key_text(key);
         for value in values {
             out.push((key.clone(), value.as_ref().to_owned()));
         }
@@ -445,37 +421,21 @@ pub(crate) fn c_family_meta_entries_from_snapshot(
     out
 }
 
-pub(crate) fn normalize_flat_metadata_key(master_parent: &Path, key: &str) -> String {
-    let Some((source_file, suffix)) = key.rsplit_once('/') else {
-        return key.to_owned();
-    };
-    let source_file = Path::new(source_file);
-    if !source_file.is_absolute() {
-        return key.to_owned();
+/// Renders one metadata key as every backend prints it: a master key as is,
+/// an imported file's key as `name/key`.
+///
+/// `name` is the file name exactly as written in `import`/`library`/
+/// `component` (C++ `FAUSTfilename`, `compiler/parser/sourcereader.cpp`
+/// `declareMetadata`), recorded by the parser — never the resolved path, so
+/// keys match C++ and carry no build-machine path. Definition metadata keys
+/// (`name/def:key`) arrive already flattened under the same prefix.
+pub(crate) fn metadata_key_text(key: &CompilationMetadataKey) -> String {
+    match key {
+        CompilationMetadataKey::Global { key } => key.as_ref().to_owned(),
+        CompilationMetadataKey::Scoped { source_file, key } => {
+            format!("{source_file}/{}", key.as_ref())
+        }
     }
-    format!(
-        "{}/{}",
-        metadata_source_path(master_parent, source_file),
-        suffix
-    )
-}
-
-pub(crate) fn metadata_source_path(master_parent: &Path, source_path: &Path) -> String {
-    if let Ok(relative) = source_path.strip_prefix(master_parent) {
-        return metadata_pathname(relative);
-    }
-    source_path
-        .file_name()
-        .map(PathBuf::from)
-        .as_deref()
-        .map(metadata_pathname)
-        .unwrap_or_else(|| metadata_pathname(source_path))
-}
-
-/// Renders one metadata pathname with the slash separator used by Faust keys.
-fn metadata_pathname(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace(std::path::MAIN_SEPARATOR, "/")
 }
 
 /// Returns the value following the first occurrence of any of `names` in a

@@ -1645,6 +1645,9 @@ fn eval_loaded_source_value(
                 SamplePrecision::Float32 => 1,
                 SamplePrecision::Float64 => 2,
             };
+            // The spelling `target`, not `resolved_path`, prefixes the loaded
+            // file's metadata keys: C++ `declareMetadata` uses `FAUSTfilename`,
+            // the `library`/`component` argument as written.
             let parse = match source_context.metadata_store() {
                 Some(metadata_store) => {
                     if let Some(source) = source_context.virtual_sources().get(&resolved_path) {
@@ -1652,6 +1655,7 @@ fn eval_loaded_source_value(
                             source,
                             &resolved_path.to_string_lossy(),
                             &parser::ParseOptions::default()
+                                .with_metadata_source_name(target.as_str())
                                 .with_search_paths(source_context.search_paths())
                                 .with_virtual_sources(source_context.virtual_sources().clone())
                                 .with_metadata_store(metadata_store.clone())
@@ -1661,6 +1665,7 @@ fn eval_loaded_source_value(
                         parser::parse_file(
                             &resolved_path,
                             &parser::ParseOptions::default()
+                                .with_metadata_source_name(target.as_str())
                                 .with_search_paths(source_context.search_paths())
                                 .with_metadata_store(metadata_store.clone())
                                 .with_float_size(float_size),
@@ -1673,6 +1678,7 @@ fn eval_loaded_source_value(
                             source,
                             &resolved_path.to_string_lossy(),
                             &parser::ParseOptions::default()
+                                .with_metadata_source_name(target.as_str())
                                 .with_search_paths(source_context.search_paths())
                                 .with_virtual_sources(source_context.virtual_sources().clone())
                                 .with_metadata_store(parser::CompilationMetadataStore::new(
@@ -1684,6 +1690,7 @@ fn eval_loaded_source_value(
                         parser::parse_file(
                             &resolved_path,
                             &parser::ParseOptions::default()
+                                .with_metadata_source_name(target.as_str())
                                 .with_search_paths(source_context.search_paths())
                                 .with_float_size(float_size),
                         )
