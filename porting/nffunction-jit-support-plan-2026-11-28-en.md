@@ -8,7 +8,8 @@ date: 2026-11-28
 Date: 2026-11-28
 
 Status: **J0 to J4 implemented (2026-11-28, outcomes at the end of each
-phase in §5). Decisions D1, D2, D3 and D5 taken (the recommended options).** Branch `serializeout-spec`
+phase in §5). Decisions D1, D2, D3 and D5 taken (the recommended options).** Branch `serializeout-spec`,
+renamed `fft-wip` on 2026-11-29
 (rebased on `main-dev` `2fcc3d54`, which brought the LLVM JIT). It extends
 `nffunction` (DIFF-SRC-006,
 [proposal §10](nffunction-multiple-outputs-proposal-2026-10-08-en.md#10-version-1-implementation-2026-10-13))
