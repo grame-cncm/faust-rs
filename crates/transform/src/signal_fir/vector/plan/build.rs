@@ -9,7 +9,9 @@ use crate::signal_fir::decoration_verify::{
     CanonicalSigType, DecorationRecord, DependencyFact, VerifiedDecorationCertificate,
 };
 use crate::signal_fir::loop_graph::{LoopSeparation, SignalLoopProps, needs_separate_loop};
-use crate::signal_fir::vector::analysis::{DepKind, EffectAtom, ForeignPurity, StateResource};
+use crate::signal_fir::vector::analysis::{
+    DepKind, EffectAtom, ForeignPurity, StateCell, StateResource,
+};
 use crate::signal_fir::vector::lockstep::{detect_lockstep_bundles, verify_lockstep_isomorphism};
 use crate::signal_fir::vector::verify::{
     EpochRecord, FusedSerialGroupRecord, LoopEdge, LoopKind, LoopRecord, Placement, Rate,
@@ -666,6 +668,69 @@ fn close_delayed_edges(
     data_edges
 }
 
+/// Orders each loop after the owner loop of every owner-written state cell
+/// (delay line, prefix memory, waveform index) that its roots read
+/// transitively.
+///
+/// The event certificate makes a `Definition` follow, at the next sample,
+/// every state transition of each resource in the signal's transitive
+/// `effects` (`events::check::managed_state_dependencies`), while placement
+/// records a delayed edge only for a direct delay read. A recursion
+/// projection inherits the reads of every projection of its group: in
+/// `W = (2*W@10, 2*x@13)` the loop of projection 0 reads, for the event
+/// model, the delay line of `x` that another loop writes, and nothing
+/// ordered the two loops (2026-12-03, `reverb_designer.dsp` after delay
+/// normalization folded `(2*x')@12` into `2*x@13`). An edge that would close
+/// a cycle is left out; the event check then rejects the plan, as before.
+fn add_transitive_state_read_edges(
+    loops: &[u64],
+    state: &PlacementState<'_>,
+    data_edges: &BTreeSet<LoopEdge>,
+    effect_edges: &mut BTreeSet<LoopEdge>,
+) {
+    let mut candidates = BTreeSet::new();
+    for (&consumer, roots) in &state.roots_by_loop {
+        for root in roots {
+            let signal = u32::try_from(*root).expect("signal id fits u32");
+            for effect in &state.records[&signal].effects {
+                let EffectAtom::ReadState(StateResource::Signal {
+                    owner,
+                    cell: StateCell::Delay | StateCell::Prefix | StateCell::WaveformIndex,
+                }) = effect
+                else {
+                    continue;
+                };
+                if let Some(Placement::Owned(producer)) = state.placement.get(owner).copied()
+                    && producer != consumer
+                {
+                    candidates.insert(LoopEdge {
+                        consumer,
+                        dependency: producer,
+                    });
+                }
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return;
+    }
+    let ordering = data_edges
+        .union(effect_edges)
+        .copied()
+        .collect::<BTreeSet<_>>();
+    let mut reachability = PlanReachability::new(loops, &ordering);
+    for edge in candidates {
+        // Already ordered, or ordered the other way (a cycle): leave it.
+        if reachability.reaches(edge.dependency, edge.consumer)
+            || reachability.reaches(edge.consumer, edge.dependency)
+        {
+            continue;
+        }
+        effect_edges.insert(edge);
+        reachability.add_edge(edge.dependency, edge.consumer);
+    }
+}
+
 /// Signal records straight from the certificate plus the final placements.
 fn build_signal_records(
     certificate: &crate::signal_fir::decoration_verify::DecorationCertificate,
@@ -889,10 +954,16 @@ pub fn build_vector_plan(
         )?;
         trace_stage("placement");
 
-        let (cross_uses, delayed_edges, immediate_delay_edges, effect_edges) =
+        let (cross_uses, delayed_edges, immediate_delay_edges, mut effect_edges) =
             derive_dependency_edges(certificate, &state)?;
         trace_stage("dependency-edges");
         let data_edges = close_delayed_edges(&cross_uses, delayed_edges, &effect_edges);
+        add_transitive_state_read_edges(
+            &(0..next_loop).collect::<Vec<_>>(),
+            &state,
+            &data_edges,
+            &mut effect_edges,
+        );
         trace_stage("delayed-edge-closure");
 
         let closing =

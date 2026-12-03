@@ -291,6 +291,74 @@ fn recursive_projections_of_one_group_share_one_serial_loop() {
 }
 
 #[test]
+fn a_recursion_inheriting_a_delay_read_is_ordered_after_the_delay_write() {
+    // W = (0.25 + 0.5 * W0', 2 * x@13), with `2 * x@13` also an output. The
+    // recursion loop never reads `x`, but every projection carries the
+    // transitive effects of the whole group, so for the event certificate
+    // the loop reads the delay line of `x` and must follow the loop that
+    // writes it. Nothing ordered the two loops before 2026-12-03
+    // (`reverb_designer.dsp`, FRS-VEC-FALLBACK-EVENTS).
+    let mut arena = TreeArena::new();
+    let self_ref = tlib::de_bruijn_ref(&mut arena, 1);
+    let (body0, body1) = {
+        let mut builder = SigBuilder::new(&mut arena);
+        let feedback0 = builder.proj(0, self_ref);
+        let previous = builder.delay1(feedback0);
+        let half = builder.real(0.5);
+        let scaled = builder.mul(half, previous);
+        let quarter = builder.real(0.25);
+        let body0 = builder.add(quarter, scaled);
+        let input = builder.input(0);
+        let thirteen = builder.int(13);
+        let tap = builder.delay(input, thirteen);
+        let two = builder.real(2.0);
+        (body0, builder.mul(two, tap))
+    };
+    let nil = arena.nil();
+    let tail = arena.cons(body1, nil);
+    let bodies = arena.cons(body0, tail);
+    let group = tlib::de_bruijn_rec(&mut arena, bodies);
+    let out0 = SigBuilder::new(&mut arena).proj(0, group);
+    let decorations = certify(&arena, &[out0, body1]);
+    let plan = build_vector_plan(&decorations, 8).unwrap().into_plan();
+    let recursive = plan
+        .loops
+        .iter()
+        .find(|loop_record| matches!(loop_record.kind, LoopKind::Recursive(_)))
+        .expect("the group gets a serial loop")
+        .loop_id;
+    // Preparation rebuilds the forest, so the delayed input is found by its
+    // decoration (the only signal read 13 samples late), not by its id.
+    let delayed_input = decorations
+        .certificate()
+        .records
+        .iter()
+        .find(|record| record.max_delay == 13)
+        .expect("the input is read through a 13-sample delay line")
+        .signal_id;
+    let writer = plan
+        .signals
+        .iter()
+        .find(|signal| signal.signal_id == u64::from(delayed_input))
+        .map(|signal| signal.placement);
+    let Some(Placement::Owned(writer)) = writer else {
+        panic!("the delayed input must own its state loop: {writer:?}");
+    };
+    assert_ne!(recursive, writer);
+    let edges = plan
+        .data_edges
+        .iter()
+        .chain(&plan.effect_edges)
+        .copied()
+        .collect::<BTreeSet<_>>();
+    assert!(
+        super::build::reachable(writer, recursive, &edges),
+        "the recursion loop must follow the loop writing the delay line it \
+         reads transitively: {edges:?}"
+    );
+}
+
+#[test]
 fn stateful_waveform_values_use_typed_numeric_transports() {
     let mut arena = TreeArena::new();
     let (left, right) = {

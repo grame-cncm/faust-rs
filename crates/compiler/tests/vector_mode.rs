@@ -68,6 +68,15 @@ const FUSED_TRANSPORT_DEAD_LOAD_SOURCE: &str = concat!(
     "meter(v) = abs(v) : + ~ *(0.9) : vbargraph(\"l\", 0, 1);\n",
     "process = comb(5) : \\(x).(attach(x, attach(2*x, meter(2*x))));"
 );
+// `reverb_designer.dsp` reduced, without the standard libraries: a recursion
+// whose second projection, `2 * y@13`, is also an output and the only reader
+// of the input. The recursion loop inherits that delay read through the
+// group's transitive effects, so the event certificate orders it after the
+// loop writing the input's delay line, which the plan did not do (the
+// certificate rejected the plan with FRS-VEC-FALLBACK-EVENTS). The delay
+// normalization of 2026-12-03 produced this shape from `(2 * y')@12`.
+const TRANSITIVE_DELAY_READ_RECURSION_SOURCE: &str =
+    "process = _ <: (\\(w0, w1, x, y).(0.25 + 0.5 * w0, 2 * y @ 13)) ~ (_, _);";
 // Zero-stuffed upsampling input driving an in-domain accumulator. The vector
 // lowerer used to pass `ZeroPad` through unguarded, feeding the outer-rate
 // input on every fire: an impulse was accumulated `factor` times. Scalar
@@ -1100,4 +1109,18 @@ fn vector_copy_delay_loops_reach_c_family_backends() {
             });
         assert!(c.contains("vstate_s21_perm"));
     }
+}
+
+#[test]
+fn a_recursion_inheriting_a_delay_read_is_certified_and_bit_exact() {
+    assert_vector_pipeline_certified(
+        "transitive_delay_read_recursion",
+        TRANSITIVE_DELAY_READ_RECURSION_SOURCE,
+        32,
+    );
+    assert_scalar_vector_bit_exact(
+        "transitive_delay_read_recursion",
+        TRANSITIVE_DELAY_READ_RECURSION_SOURCE,
+        32,
+    );
 }
