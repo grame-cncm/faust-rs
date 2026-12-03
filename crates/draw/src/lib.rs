@@ -594,4 +594,41 @@ mod tests {
         assert_eq!(name(FloatSize::Single), "0.5f,2 : +");
         assert_eq!(name(FloatSize::Double), "0.5,2 : +");
     }
+    #[test]
+    fn binary_primitives_have_two_inputs_and_one_output() {
+        // `attach`, `enable` and `control` used to be drawn 2 -> 2, and `>>>`
+        // as the 1 -> 1 placeholder `?`; C++ draws every prim2 2 -> 1 (#26)
+        let mut arena = TreeArena::new();
+        let mut b = BoxBuilder::new(&mut arena);
+        let prims = [b.attach(), b.enable(), b.control(), b.lrsh()];
+        for prim in prims {
+            let schema = translate::generate_schema(&arena, prim, &DrawConfig::default());
+            assert_eq!((schema.inputs(), schema.outputs()), (2, 1));
+        }
+        assert!(drawing(&arena, prims[3], FloatSize::Single).contains(">&gt;&gt;&gt;<"));
+    }
+
+    #[test]
+    fn a_folded_diagram_around_attach_keeps_its_arity() {
+        // `meter = _ <: (_, hbargraph) : attach;` named and folded: one input,
+        // one output, as in C++, not one more per `attach` (#26)
+        let mut arena = TreeArena::new();
+        let label = arena.symbol("m");
+        let mut b = BoxBuilder::new(&mut arena);
+        let (lo, hi) = (b.real(0.0), b.real(1.0));
+        let bar = b.hbargraph(label, lo, hi);
+        let (w1, w2) = (b.wire(), b.wire());
+        let fan = b.par(w2, bar);
+        let split = b.split(w1, fan);
+        let attach = b.attach();
+        let meter = b.seq(split, attach);
+        let root = b.seq(meter, meter);
+        let def_names = HashMap::from([(meter, "meter".to_owned())]);
+        let config = folding(FileNaming::DefinitionName);
+        let diagrams =
+            draw_diagrams(&arena, root, "process", "process", &config, &def_names).unwrap();
+        assert!(diagrams.iter().any(|d| d.name == "meter"));
+        let schema = translate::generate_schema(&arena, root, &DrawConfig::default());
+        assert_eq!((schema.inputs(), schema.outputs()), (1, 1));
+    }
 }

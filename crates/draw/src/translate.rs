@@ -479,6 +479,7 @@ fn generate_inside(arena: &TreeArena, b: BoxId, config: &DrawConfig) -> Box<dyn 
         BoxMatch::Xor => make_block(2, 1, "xor", COLOR_NORMAL, ""),
         BoxMatch::Lsh => make_block(2, 1, "<<", COLOR_NORMAL, ""),
         BoxMatch::Rsh => make_block(2, 1, ">>", COLOR_NORMAL, ""),
+        BoxMatch::LRsh => make_block(2, 1, ">>>", COLOR_NORMAL, ""),
         BoxMatch::Lt => make_block(2, 1, "<", COLOR_NORMAL, ""),
         BoxMatch::Le => make_block(2, 1, "<=", COLOR_NORMAL, ""),
         BoxMatch::Gt => make_block(2, 1, ">", COLOR_NORMAL, ""),
@@ -527,9 +528,13 @@ fn generate_inside(arena: &TreeArena, b: BoxId, config: &DrawConfig) -> Box<dyn 
         BoxMatch::AssertBounds => make_block(3, 1, "assertbounds", COLOR_NORMAL, ""),
         BoxMatch::Lowest => make_block(1, 1, "lowest", COLOR_NORMAL, ""),
         BoxMatch::Highest => make_block(1, 1, "highest", COLOR_NORMAL, ""),
-        BoxMatch::Attach => make_block(2, 2, "attach", COLOR_NORMAL, ""),
-        BoxMatch::Enable => make_block(2, 2, "enable", COLOR_NORMAL, ""),
-        BoxMatch::Control => make_block(2, 2, "control", COLOR_NORMAL, ""),
+        // `attach`, `enable` and `control` are binary primitives like the
+        // others: two inputs, one output (C++ `isBoxPrim2` →
+        // `makeBlockSchema(2, 1, …)`). Drawn 2 → 2, each one added a phantom
+        // output that every enclosing diagram carried on (issue #26).
+        BoxMatch::Attach => make_block(2, 1, "attach", COLOR_NORMAL, ""),
+        BoxMatch::Enable => make_block(2, 1, "enable", COLOR_NORMAL, ""),
+        BoxMatch::Control => make_block(2, 1, "control", COLOR_NORMAL, ""),
 
         // ── Composition operators ─────────────────────────────────────
         BoxMatch::Seq(a, b) => make_seq(
