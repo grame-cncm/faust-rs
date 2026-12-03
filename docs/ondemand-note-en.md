@@ -106,6 +106,94 @@ constant ratio to fold into `SR`. A body that computes coefficients from
 for its own firing rate. If your body needs its effective rate, compute it
 outside and pass it in as an ordinary input.
 
+## 2 ter. What crosses the domain boundary
+
+A body does not read the outer signals continuously. Each input is the outer
+value sampled at the tick where the block runs, and each output is held:
+
+| Primitive | What each execution of the body reads | What the outside reads |
+|---|---|---|
+| `ondemand` | the input at the current tick; with an integer clock, the same value on all `H` executions | the output of the last execution, held until the next firing |
+| `upsampling` | the input at the current tick on the **last** of the `H` executions, `0` on the others | the output of the last execution |
+| `downsampling` | the input at the firing tick; the `H − 1` ticks in between are never read | the output of the firing, held for `H` ticks |
+
+Held outputs are `0` before the first firing. Checked on 2026-12-03 with
+`faustprobe` on a constant input of 1: `(3, _) : ondemand(+ ~ _)` grows by 3 per
+tick and `(3, _) : upsampling(+ ~ _)` by 1; `(4, _) : downsampling(_)` fed with
+the sample index outputs `0 0 0 0 4 4 4 4 8 8`.
+
+`downsampling` is therefore plain decimation: no anti-aliasing filter before
+the body, and a zero-order hold after it. `upsampling` needs more care.
+
+### `upsampling` stuffs zeros
+
+`upsampling(C)` is the textbook chain and nothing more: zero-stuffing by `H`,
+the body at the rate `SR * H`, then decimation that keeps the last output of
+each group of `H`. There is no interpolation filter before the body and no
+anti-aliasing filter before the decimation. The sample arrives on the last
+execution so that `upsampling(_)` is `_`, sample for sample and with no delay.
+Two consequences are easy to miss:
+
+- **A body without state is unaffected.** `upsampling(*(1.01))` or
+  `upsampling(ma.tanh)` gives the bare body's output at every factor: the level
+  does not change, and the aliasing is not reduced either.
+- **A body with state sees the zeros, and its level falls.** Antiderivative
+  anti-aliasing (ADAA) saturators are the common case: they read `x'` and
+  `x''`, which in the kept execution are padding zeros. In the range where
+  `aa.softclipQuadratic2` is linear (gain 2 for `|x| < 1/3`), the body is the
+  FIR `(x + 4x' + x'')/6`. The kept execution therefore computes
+  `(x[n] + x[n-1])/6` at ×2 and `x[n]/6` from ×3 on.
+
+Peak output for a 100 Hz sine at amplitude 0.1:
+
+| Body | ×1 | ×2 | ×3 and ×4 |
+|---|---|---|---|
+| `aa.softclipQuadratic2` | 0.2000 | 0.0667 (1/3) | 0.0333 (1/6) |
+| `aa.softclipQuadratic1`, the FIR `(x + x')/2` | 0.2000 | 0.1000 (1/2) | 0.1000 (1/2) |
+
+The C++ reference branch produces the same output for `aa.softclipQuadratic2`
+at ×1 and ×2: this is the defined semantics, not a faust-rs defect
+([faust-rs#27](https://github.com/grame-cncm/faust-rs/issues/27)).
+[repeat-note-en.md](repeat-note-en.md) §4.3 derives it.
+
+### Oversampling a nonlinearity
+
+Multiplying the input by `H` does not fix this: the nonlinearity would then see
+one sample `H` times too large followed by zeros. Both filters belong inside
+the body, at the inner rate: an interpolation filter with gain `H` that spreads
+each sample over the `H` slots, and an anti-aliasing filter before the
+decimation.
+
+```faust
+import("stdfaust.lib");
+H = hslider("factor", 2, 1, 8, 1);
+SRraw = fconstant(int fSamplingFreq, <math.h>);
+lp = fi.lowpass6e(19000 * ma.SR / SRraw);  // 19 kHz at the inner rate
+process = (H, _) : upsampling(*(H) : lp : aa.softclipQuadratic2 : lp);
+```
+
+`lp` is designed from `ma.SR`, which is `SR * H` inside the body (§2 bis).
+`platform.lib` clamps `ma.SR` at 192 kHz, so the cutoff is written
+`fc * ma.SR / SRraw` to keep the ratio `fc / SR` right above that rate. At
+48 kHz ×8 a plain `fi.lowpass6e(19000)` is designed for 192 kHz instead of
+384 kHz, and the ratio below falls from 50.7 dB to 19.3 dB.
+
+Measured with `faustprobe` at 44.1 kHz on a 5250 Hz sine at amplitude 1.5. The
+last column is the ratio of the energy at the harmonics of 5250 Hz to the rest
+of the spectrum:
+
+| Factor | RMS | Harmonic-to-rest |
+|---|---|---|
+| ×1 | 0.838 | 30.1 dB |
+| ×2 | 0.897 | 64.1 dB |
+| ×4 | 0.910 | 54.1 dB |
+
+Without the filters, the same body has an RMS of 0.506 at ×2 and 0.273 at ×4.
+The filters set the ceiling: with `fi.lowpass(6, …)` in place of
+`fi.lowpass6e`, the ratio reaches only 45.2 dB at ×2 and 35.8 dB at ×4. With
+either filter, ×4 measures below ×2, so a higher factor does not by itself mean
+less aliasing.
+
 ## 3. The subtlety that matters: time inside a domain is local
 
 This is the part that surprises people, and it is the whole point of the
@@ -160,8 +248,9 @@ body genuinely does not execute.
 
 **Oversampling a nonlinearity.** Run a saturator or an oscillator at a multiple
 of the audio rate to push aliasing up, using `upsampling`. Note that the
-primitive controls *execution rate* — the anti-aliasing filters around it are
-still yours to write.
+primitive controls *execution rate* only: the input is zero-stuffed, and the
+interpolation and anti-aliasing filters are yours to write, inside the body.
+Without them, a body with state loses level (§2 ter).
 
 **Frame-rate / spectral processing.** Combined with the `interleave.lib`
 primitive `il.interleave(N, FX)`, `ondemand` lets a frame operator run once per

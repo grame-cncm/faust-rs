@@ -113,6 +113,97 @@ ses coefficients depuis `ma.SR` dans un `ondemand` sera donc accordé au rythme
 de son rythme effectif, calculez-le à l'extérieur et passez-le en entrée
 ordinaire.
 
+## 2 ter. Ce qui traverse la frontière du domaine
+
+Un corps ne lit pas les signaux extérieurs en continu. Chaque entrée est la
+valeur extérieure échantillonnée au tick où le bloc s'exécute, et chaque sortie
+est maintenue :
+
+| Primitive | Ce que lit chaque exécution du corps | Ce que lit l'extérieur |
+|---|---|---|
+| `ondemand` | l'entrée au tick courant ; avec une horloge entière, la même valeur pour les `H` exécutions | la sortie de la dernière exécution, maintenue jusqu'au déclenchement suivant |
+| `upsampling` | l'entrée au tick courant à la **dernière** des `H` exécutions, `0` aux autres | la sortie de la dernière exécution |
+| `downsampling` | l'entrée au tick du déclenchement ; les `H − 1` ticks intermédiaires ne sont jamais lus | la sortie du déclenchement, maintenue pendant `H` ticks |
+
+Les sorties maintenues valent `0` avant le premier déclenchement. Vérifié le
+2026-12-03 avec `faustprobe` sur une entrée constante de 1 :
+`(3, _) : ondemand(+ ~ _)` croît de 3 par tick et `(3, _) : upsampling(+ ~ _)`
+de 1 ; `(4, _) : downsampling(_)` alimenté par l'indice d'échantillon sort
+`0 0 0 0 4 4 4 4 8 8`.
+
+`downsampling` est donc une décimation simple : aucun filtre anti-repliement
+avant le corps, et un bloqueur d'ordre zéro après. `upsampling` demande plus
+d'attention.
+
+### `upsampling` bourre de zéros
+
+`upsampling(C)` est la chaîne des manuels, et rien de plus : bourrage de zéros
+par `H`, le corps au rythme `SR * H`, puis une décimation qui garde la dernière
+sortie de chaque groupe de `H`. Il n'y a ni filtre d'interpolation avant le
+corps, ni filtre anti-repliement avant la décimation. L'échantillon arrive à la
+dernière exécution pour que `upsampling(_)` soit `_`, échantillon pour
+échantillon et sans retard. Deux conséquences passent facilement inaperçues :
+
+- **Un corps sans état n'est pas affecté.** `upsampling(*(1.01))` ou
+  `upsampling(ma.tanh)` donne la sortie du corps seul à tout facteur : le niveau
+  ne change pas, et le repliement n'est pas réduit non plus.
+- **Un corps à état voit les zéros, et son niveau baisse.** Les saturateurs à
+  anti-repliement par primitive (ADAA) en sont le cas courant : ils lisent `x'`
+  et `x''`, qui dans l'exécution gardée sont des zéros de bourrage. Dans la
+  plage où `aa.softclipQuadratic2` est linéaire (gain 2 pour `|x| < 1/3`), le
+  corps est le FIR `(x + 4x' + x'')/6`. L'exécution gardée calcule donc
+  `(x[n] + x[n-1])/6` à ×2 et `x[n]/6` à partir de ×3.
+
+Crête de sortie pour un sinus de 100 Hz d'amplitude 0,1 :
+
+| Corps | ×1 | ×2 | ×3 et ×4 |
+|---|---|---|---|
+| `aa.softclipQuadratic2` | 0,2000 | 0,0667 (1/3) | 0,0333 (1/6) |
+| `aa.softclipQuadratic1`, le FIR `(x + x')/2` | 0,2000 | 0,1000 (1/2) | 0,1000 (1/2) |
+
+La branche C++ de référence produit la même sortie pour
+`aa.softclipQuadratic2` à ×1 et ×2 : c'est la sémantique définie, pas un défaut
+de faust-rs ([faust-rs#27](https://github.com/grame-cncm/faust-rs/issues/27)).
+[repeat-note-fr.md](repeat-note-fr.md) §4.3 la dérive.
+
+### Suréchantillonner une non-linéarité
+
+Multiplier l'entrée par `H` ne corrige rien : la non-linéarité verrait alors un
+échantillon `H` fois trop grand suivi de zéros. Les deux filtres vont dans le
+corps, au rythme interne : un filtre d'interpolation de gain `H` qui étale
+chaque échantillon sur les `H` positions, et un filtre anti-repliement avant la
+décimation.
+
+```faust
+import("stdfaust.lib");
+H = hslider("factor", 2, 1, 8, 1);
+SRraw = fconstant(int fSamplingFreq, <math.h>);
+lp = fi.lowpass6e(19000 * ma.SR / SRraw);  // 19 kHz au rythme interne
+process = (H, _) : upsampling(*(H) : lp : aa.softclipQuadratic2 : lp);
+```
+
+`lp` est conçu à partir de `ma.SR`, qui vaut `SR * H` dans le corps (§2 bis).
+`platform.lib` plafonne `ma.SR` à 192 kHz ; la fréquence de coupure s'écrit donc
+`fc * ma.SR / SRraw` pour garder le rapport `fc / SR` juste au-delà de ce
+rythme. À 48 kHz ×8, un simple `fi.lowpass6e(19000)` est conçu pour 192 kHz au
+lieu de 384 kHz, et le rapport ci-dessous tombe de 50,7 dB à 19,3 dB.
+
+Mesuré avec `faustprobe` à 44,1 kHz sur un sinus de 5250 Hz d'amplitude 1,5. La
+dernière colonne est le rapport entre l'énergie aux harmoniques de 5250 Hz et le
+reste du spectre :
+
+| Facteur | RMS | Harmoniques / reste |
+|---|---|---|
+| ×1 | 0,838 | 30,1 dB |
+| ×2 | 0,897 | 64,1 dB |
+| ×4 | 0,910 | 54,1 dB |
+
+Sans les filtres, le même corps a un RMS de 0,506 à ×2 et de 0,273 à ×4. Les
+filtres fixent le plafond : avec `fi.lowpass(6, …)` à la place de
+`fi.lowpass6e`, le rapport n'atteint que 45,2 dB à ×2 et 35,8 dB à ×4. Avec
+l'un ou l'autre filtre, ×4 mesure moins que ×2 : un facteur plus élevé ne
+signifie pas à lui seul moins de repliement.
+
 ## 3. La subtilité qui compte : le temps est local au domaine
 
 C'est le point qui surprend, et c'est tout l'intérêt de la construction.
@@ -173,8 +264,10 @@ véritablement pas.
 
 **Suréchantillonnage d'une non-linéarité.** Faire tourner un saturateur ou un
 oscillateur à un multiple du rythme audio pour repousser le repliement, avec
-`upsampling`. Attention : la primitive contrôle le *rythme d'exécution* — les
-filtres anti-repliement autour restent à votre charge.
+`upsampling`. Attention : la primitive ne contrôle que le *rythme
+d'exécution* : l'entrée est bourrée de zéros, et les filtres d'interpolation et
+anti-repliement sont à votre charge, dans le corps. Sans eux, un corps à état
+perd du niveau (§2 ter).
 
 **Traitement par trames / spectral.** Combiné à la primitive `il.interleave(N,
 FX)` de `interleave.lib`, `ondemand` permet à un opérateur de trame de
