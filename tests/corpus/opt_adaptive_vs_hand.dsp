@@ -4,12 +4,15 @@
 // model written by hand as a function of its three parameters, with the
 // bounds and starts copied from the sliders in interface order (bias, gain,
 // slope/c). `cinputs`, `cinput` and the wildcard modulation `"*"` supply what
-// the hand-written form spells out, so the two follow the same trajectory to
-// the bit; `adaptive_rad` follows it too (no recursion between the controls
-// and the output), to the rounding of a reverse sweep.
+// the hand-written form spells out, so the two follow the same trajectory, to
+// rounding: the delayed noise `x'` is normalized to `k * float(lcg)'` (a
+// constant factor moved out of the delay, as in C++), and the two forms do
+// not regroup that constant with their other factors in the same order;
+// `adaptive_rad` follows it too (no recursion between the controls and the
+// output), to the rounding of a reverse sweep.
 //
 // Outputs: [residual of adaptive_fad, residual of the hand-written loop,
-// residual of adaptive_rad, adaptive_fad - hand-written (0 on every sample),
+// residual of adaptive_rad, adaptive_fad - hand-written (0 up to rounding),
 // the three parameters learned by adaptive_fad].
 import("stdfaust.lib");
 op = library("optimizers.lib");

@@ -261,8 +261,11 @@ fn faustwasm_aux_files_honor_mcd_dlt_vec_ss_in_argv() {
 
     // `mem` (delay 1) uses the Shift strategy by default (mcd 16): no
     // `fIOTA`-masked read/write for it. `@(2205)` is far above mcd, so it
-    // always goes through the circular fIOTA strategy.
-    const DELAY_SOURCE: &str = "process = _ <: _,(mem : @(2205) : *(0.35)) : +;";
+    // always goes through the circular fIOTA strategy. The one-sample delay
+    // is on `sin(x)`, not on the signal delayed by 2205: `mem : @(2205)` is
+    // normalized to a single `x@2206` line (C++ `clockNormalizeDelayTerm`,
+    // `(x@n)@m -> x@(n+m)`), which would leave no delay-1 line to observe.
+    const DELAY_SOURCE: &str = "process = _ <: (sin : mem),(@(2205) : *(0.35)) : +;";
 
     let cpp_of = |args: &str| {
         let artifacts = Compiler::new()

@@ -290,7 +290,11 @@ fn adaptive_operators_follow_the_hand_written_loop() {
     // `adaptive_fad` on a three-slider model, never rewritten, against
     // `descend_N_fad_clocked` on the same model written by hand with the
     // sliders' bounds and defaults copied in interface order: the same
-    // trajectory to the bit. `adaptive_rad` converges too (no recursion
+    // trajectory to rounding. It was the same to the bit until 2026-12-03:
+    // the delayed noise `x'` is now normalized to `k * float(lcg)'` (a
+    // constant factor out of a delay, as in C++, DIFF-BEH-032), and the two
+    // forms regroup `k` with their other factors in different orders, which
+    // moves single ulps from frame 447 on. `adaptive_rad` converges too (no recursion
     // between the controls and the output, so its trajectory is fad's up to
     // rounding), and the learned controls reach the hidden values.
     let Some(outs) = run_interp_fixture("opt_adaptive_vs_hand", 16_000) else {
@@ -304,12 +308,12 @@ fn adaptive_operators_follow_the_hand_written_loop() {
     assert_channel_converges("opt_adaptive_vs_hand (fad)", &outs[0], 400, 0.05);
     assert_channel_converges("opt_adaptive_vs_hand (rad)", &outs[2], 400, 0.05);
     for (frame, (&auto, &hand)) in outs[0].iter().zip(outs[1].iter()).enumerate() {
-        assert_eq!(
-            auto, hand,
-            "adaptive_fad and the hand-written loop differ at frame {frame}"
+        assert!(
+            (auto - hand).abs() <= 1.0e-5,
+            "adaptive_fad and the hand-written loop differ at frame {frame}: {auto} vs {hand}"
         );
     }
-    assert!(outs[3].iter().all(|&d| d == 0.0));
+    assert!(outs[3].iter().all(|&d| d.abs() <= 1.0e-5));
     let last = outs[4].len() - 1;
     for (name, channel, expected) in [("bias", 4, 0.3_f32), ("gain", 5, 0.7), ("slope/c", 6, -2.0)]
     {

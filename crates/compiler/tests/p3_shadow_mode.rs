@@ -152,6 +152,10 @@ fn recursive_apf_compute_body_reflects_all_four_cpp_schedules() {
     // Self-contained form of the RBJ all-pass filter used by
     // tests/impulse-tests/dsp/APF.dsp. Keeping the recurrence and its two taps
     // local makes this regression independent of an installed Faust library.
+    // Three channels: since `v''` of the recursion output is normalized to
+    // one `@2` tap (as in C++), the two-channel form gives the same body
+    // under depth-first and breadth-first; with three, both faust-rs and the
+    // pinned C++ reference give four distinct bodies (checked 2026-12-03).
     let source = r#"
         pi = 3.141592653589793;
         freq = hslider("Freq", 1000, 100, 10000, 1);
@@ -168,9 +172,10 @@ fn recursive_apf_compute_body_reflects_all_four_cpp_schedules() {
             conv2(k0, k1, v) = k0 * v + k1 * v';
             conv3(k0, k1, k2, v) = k0 * v + k1 * v' + k2 * v'';
         };
-        process(x, y) =
+        process(x, y, z) =
             biquad(x, c0, c1, 1, c1, c0),
-            biquad(y, c0 * 0.75, c1 * 0.5, 1, c1 * 0.5, c0 * 0.75);
+            biquad(y, c0 * 0.75, c1 * 0.5, 1, c1 * 0.5, c0 * 0.75),
+            biquad(z, c0 * 0.5, c1 * 0.25, 1, c1 * 0.25, c0 * 0.5);
     "#;
     let strategies = [
         SchedulingStrategy::DepthFirst,

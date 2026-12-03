@@ -21,16 +21,20 @@ fn corpus_path(file: &str) -> PathBuf {
 // Minimal self-contained versions of the recursive shapes formerly loaded
 // through APF.dsp and karplus.dsp. Keep library-dependent fixtures out of this
 // crate's tests: CI must not require an installed Faust standard library.
+// The `x * 0.01` term reads the recursion output `x` a second time. Since
+// `(x')'` of a recursion output is normalized to one `@2` tap (as in C++), a
+// plain `(x + x') / 2` reads `x` once and leaves no duplicate state load for
+// these tests to observe.
 const APF_REUSE_SOURCE: &str = r#"
     delay(n, d, x) = x@(int(d) & (n - 1));
-    average(x) = (x + x') / 2;
+    average(x) = (x + x') / 2 + x * 0.01;
     apf(d, a) = (+ : delay(512, d - 1.5)) ~ (average : *(1.0 - a));
     process = apf(271.994, 0.25);
 "#;
 
 const KARPLUS_REUSE_SOURCE: &str = r#"
     delay(n, d, x) = x@(int(d) & (n - 1));
-    average(x) = (x + x') / 2;
+    average(x) = (x + x') / 2 + x * 0.01;
     resonator(d, a) = (+ : delay(4096, d - 1.5)) ~ (average : *(1.0 - a));
     counter = +(1) ~ _;
     process = resonator(271.994, 0.25) + counter * 0.0001;
@@ -460,8 +464,10 @@ fn fastlane_delay_echo_uses_circular_delay_line_and_iota_in_c_and_cpp() {
         !fast_cpp.contains("[(fIOTA & 1)]"),
         "C++ fast-lane should use 2-element shift buffer for delay1, not fIOTA & 1"
     );
+    // `mem : @(2205)` is one `x@2206` line once `(x@1)@2205` is normalized,
+    // as the pinned C++ reference reads it (`fVec0SE[(IOTA0 - 2206) & 4095]`).
     assert!(
-        fast_cpp.contains("[(faust_wrap_sub(fIOTA, 2205) & 4095)]"),
+        fast_cpp.contains("[(faust_wrap_sub(fIOTA, 2206) & 4095)]"),
         "C++ fast-lane should read the delay line through a masked circular index"
     );
     assert!(
@@ -486,7 +492,7 @@ fn fastlane_delay_echo_uses_circular_delay_line_and_iota_in_c_and_cpp() {
         "C fast-lane should use 2-element shift buffer for delay1, not fIOTA & 1"
     );
     assert!(
-        fast_c.contains("[(faust_wrap_sub(dsp->fIOTA, 2205) & 4095)]"),
+        fast_c.contains("[(faust_wrap_sub(dsp->fIOTA, 2206) & 4095)]"),
         "C fast-lane should read the delay line through a masked circular index"
     );
     assert!(
