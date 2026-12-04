@@ -26,6 +26,10 @@ for a test suite. This script turns them into a differential corpus:
    in the impulse-test architecture of `tests/impulse-tests` (the same 4-pass
    protocol as `make cpp`), build and run them, and compare the responses
    with `tools/filesCompare`: `match`, `mismatch`, or the step that failed.
+   A C++ compiler that knows `-norui` (Faust >= 2.95, which constrains
+   controls to their range by default) gets it, so both sides leave the
+   controls unconstrained as the pinned reference does; `--cpp-rui` keeps the
+   newer default.
 
 The corpus stays outside the repository on purpose (AGENTS.md section 3: no
 third-party DSP or library copies are committed); only this script is.
@@ -310,6 +314,7 @@ class Config:
     cxxflags: List[str]
     compare: Path
     precision: Optional[str]
+    cpp_flags: List[str]
 
 
 def foreign_decls(dsp: Dsp, incs: List[str], faustlibs: Path) -> Dict[str, str]:
@@ -395,7 +400,9 @@ def impulse(dsp: Dsp, key: str, cfg: Config, incs: List[str], log: List[str]) ->
     irs = {}
     for side, compiler in (("cpp", cfg.faust_cpp), ("rs", cfg.faust_rs)):
         src, exe, ir = build / f"{side}.cpp", build / side, build / f"{side}.ir"
-        gen_cmd = [compiler, "-lang", "cpp", "-double", "-i", "-a", arch, *incs, str(dsp.path), "-o", str(src)]
+        extra = cfg.cpp_flags if side == "cpp" else []
+        gen_cmd = [compiler, "-lang", "cpp", "-double", *extra, "-i", "-a", arch, *incs, str(dsp.path),
+                   "-o", str(src)]
         o = run(gen_cmd, dsp.path.parent, cfg.timeout)
         log.append(f"$ {' '.join(gen_cmd)}\n{o.stderr}")
         if o.returncode != 0:
@@ -432,7 +439,8 @@ def process(dsp: Dsp, cfg: Config) -> Dict[str, str]:
     code: Dict[str, str] = {}
     for side, compiler in (("cpp", cfg.faust_cpp), ("rs", cfg.faust_rs)):
         target = out_dir / f"{key}.{side}.cpp"
-        cmd = [compiler, "-lang", "cpp", "-double", *incs, str(dsp.path), "-o", str(target)]
+        extra = cfg.cpp_flags if side == "cpp" else []
+        cmd = [compiler, "-lang", "cpp", "-double", *extra, *incs, str(dsp.path), "-o", str(target)]
         outcomes[side] = run(cmd, dsp.path.parent, cfg.timeout)
         o = outcomes[side]
         log.append(f"$ {' '.join(cmd)}\nrc={o.returncode} time={o.seconds:.3f}s\n{o.stderr}")
@@ -491,6 +499,23 @@ def process(dsp: Dsp, cfg: Config) -> Dict[str, str]:
 CLASS_ORDER = ["rs-panic", "rs-fail", "rs-timeout", "cpp-fail", "ok", "both-fail"]
 
 
+def cpp_range_flags(compiler: str) -> List[str]:
+    """`-norui` when the C++ compiler knows it.
+
+    Since Faust 2.95 the generated code constrains vslider/hslider/nentry
+    values to their range (and reads buttons/checkboxes as 0 or 1) by default;
+    the pinned reference 2.84.3 does so only under `-rui`, and faust-rs follows
+    the reference. The impulse protocol drives controls outside their range,
+    so without `-norui` a newer C++ compiler reports that version difference
+    as a faust-rs mismatch.
+    """
+    try:
+        r = subprocess.run([compiler, "-h"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return ["-norui"] if re.search(r"(?m)^\s*-norui\b", r.stdout + r.stderr) else []
+
+
 def version(compiler: str) -> str:
     try:
         r = subprocess.run([compiler, "--version"], capture_output=True, text=True, timeout=30)
@@ -512,7 +537,8 @@ def write_report(rows: List[Dict[str, str]], repos: List[Repo], cfg: Config, ela
     md: List[str] = [
         "# faust-rs vs C++ Faust on the Powered by Faust corpus",
         "",
-        f"- C++ Faust: `{cfg.faust_cpp}` ({version(cfg.faust_cpp)})",
+        f"- C++ Faust: `{cfg.faust_cpp}` ({version(cfg.faust_cpp)})"
+        + (f", with `{' '.join(cfg.cpp_flags)}`" if cfg.cpp_flags else ""),
         f"- faust-rs: `{cfg.faust_rs}` ({version(cfg.faust_rs)})",
         f"- Faust libraries: `{cfg.faustlibs}`",
         f"- Repositories: {len(repos)} linked, "
@@ -607,6 +633,9 @@ def main() -> int:
     ap.add_argument("--precision", help="filesCompare tolerance (default 2e-06)")
     ap.add_argument("--allow-foreign", action="store_true",
                     help="build and run DSPs whose generated code uses ffunction/fconstant/fvariable symbols")
+    ap.add_argument("--cpp-rui", action="store_true",
+                    help="keep the C++ compiler's default range constraint on controls "
+                         "(by default `-norui` is passed when the compiler knows it)")
     ap.add_argument("--cpp-tests", default=os.environ.get(
         "CPP_TESTS", str(Path.home() / "Developpements/RUST/faust/tests/impulse-tests")),
         help="C++ Faust tests/impulse-tests (controlTools.h), as in common.mk")
@@ -647,6 +676,7 @@ def main() -> int:
         cxxflags=["-O3", "-fwrapv", f"-I{args.faust_arch}", f"-I{args.cpp_tests}/archs",
                   f"-I{IMPULSE_DIR / 'archs'}", "-pthread", "-std=c++11"],
         compare=compare, precision=args.precision,
+        cpp_flags=[] if args.cpp_rui else cpp_range_flags(args.faust_cpp),
     )
 
     start = time.perf_counter()
