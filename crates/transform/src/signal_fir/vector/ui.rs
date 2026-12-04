@@ -169,6 +169,37 @@ fn emit_metadata(
     }
 }
 
+/// The soundfile URL handed to `addSoundfile`: C++ `prepareURL`
+/// (`compiler/generator/Text.hh`), applied by
+/// `InstructionsCompiler::generateWidgetCode` to the `url` metadata or, when
+/// there is none, to the label.
+///
+/// Newlines, tabs and carriage returns are dropped, spaces outside `'...'`
+/// too, and a single file is wrapped in a list: `foo` gives `{'foo'}`, which
+/// `SoundUI::addSoundfile` resolves to the file `foo`. An empty URL (faust-rs
+/// before 2026-12-04, for a soundfile without `url` metadata) made
+/// `SoundUI` fall back to the silent `defaultsound`.
+pub(crate) fn prepare_url(url: &str) -> String {
+    let mut in_str = false;
+    let mut res = String::with_capacity(url.len() + 4);
+    for c in url.chars() {
+        match c {
+            '\n' | '\t' | '\r' => {}
+            '\'' => {
+                in_str = !in_str;
+                res.push(c);
+            }
+            ' ' if !in_str => {}
+            _ => res.push(c),
+        }
+    }
+    if res.starts_with('{') {
+        res
+    } else {
+        format!("{{'{res}'}}")
+    }
+}
+
 /// Emits one UI node, naming the unlabelled groups and widgets as the C++
 /// compiler does ([`ui::group_ui_label`], [`ui::AnonymousWidgetNames`], in
 /// declaration order), for every backend and lane.
@@ -275,11 +306,15 @@ fn emit_ui_node(
             let zone = zones
                 .get(&control)
                 .ok_or_else(|| format!("missing vector soundfile zone {control}"))?;
+            // C++ keeps the metadata in a `set`, so the last `url` assigned is
+            // the greatest value; without one, the label names the file.
             let url = spec
                 .metadata
                 .iter()
-                .find_map(|(key, value)| (key == "url").then(|| value.clone()))
-                .unwrap_or_default();
+                .filter(|(key, _)| key == "url")
+                .map(|(_, value)| value.as_str())
+                .max()
+                .map_or_else(|| prepare_url(&spec.label), prepare_url);
             out.push(FirBuilder::new(store).add_soundfile_with_url(
                 names.label(spec.kind, &spec.label).into_owned(),
                 url,
@@ -288,5 +323,24 @@ fn emit_ui_node(
             Ok(())
         }
         UiMatch::Unknown => Err("malformed UiProgram node".to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prepare_url;
+
+    /// C++ `prepareURL` (`compiler/generator/Text.hh`) on the label and
+    /// `url` metadata spellings it receives.
+    #[test]
+    fn prepare_url_follows_cpp() {
+        assert_eq!(prepare_url("foo"), "{'foo'}");
+        assert_eq!(prepare_url("{'a.wav'}"), "{'a.wav'}");
+        assert_eq!(
+            prepare_url("{ 'a b.wav' ;\n\t'c.wav' }"),
+            "{'a b.wav';'c.wav'}"
+        );
+        assert_eq!(prepare_url("my sound"), "{'mysound'}");
+        assert_eq!(prepare_url(""), "{''}");
     }
 }
