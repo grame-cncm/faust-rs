@@ -276,7 +276,7 @@ impl<'a> SignalToFirLower<'a> {
             SigMatch::Round(value) => self.lower_math1(FirMathOp::Round, value)?,
             SigMatch::Lowest(value) => self.lower_signal(value)?,
             SigMatch::Highest(value) => self.lower_signal(value)?,
-            SigMatch::FConst(_, name, _) => self.lower_fconst(sig, name)?,
+            SigMatch::FConst(kind, name, file) => self.lower_fconst(sig, kind, name, file)?,
             SigMatch::RdTbl(tbl, ridx) => self.lower_rdtbl(sig, tbl, ridx)?,
             SigMatch::WrTbl(size, generator, widx, wsig) => {
                 self.lower_wrtbl(sig, size, generator, widx, wsig)?
@@ -450,10 +450,11 @@ impl<'a> SignalToFirLower<'a> {
         self.recursion.scheduled_groups.clear();
     }
 
-    /// Lowers supported foreign constants.
+    /// Lowers one foreign constant.
     ///
-    /// Mirrors the C++ `InstructionsCompiler::generateFConst` special case for
-    /// `fSamplingFreq`, which loads the persistent `fSampleRate` struct field.
+    /// Mirrors C++ `InstructionsCompiler::generateFConst`: `fSamplingFreq`
+    /// loads the persistent `fSampleRate` struct field; any other name is an
+    /// extern global declared by its header (see the end of this function).
     ///
     /// The field is an `Int32`. When the prepared type of the `FConst` node is
     /// `Real` (as in `exp(-2π/ma.SR)`), the load is cast here to that FIR type;
@@ -461,7 +462,9 @@ impl<'a> SignalToFirLower<'a> {
     pub(super) fn lower_fconst(
         &mut self,
         sig: SigId,
+        kind: SigId,
         name: SigId,
+        file: SigId,
     ) -> Result<FirId, SignalFirError> {
         let name = self.label_text(name);
         if name == "fSamplingFreq" || name == "fSamplingRate" {
@@ -485,10 +488,33 @@ impl<'a> SignalToFirLower<'a> {
             let mut b = FirBuilder::new(&mut self.store);
             return Ok(b.cast(expected_ty, int_val));
         }
-        self.unsupported_node(
-            sig,
-            &format!("unsupported foreign constant `{name}` in Step 2C"),
-        )
+        // Any other foreign constant: C++ `generateFConst` records the header
+        // (`addIncludeFile`), declares an extern global
+        // (`pushExtGlobalDeclare(genDecGlobalVar)`) and loads it
+        // (`genLoadGlobalVar`), the same shape as a foreign variable. Its
+        // variability is `kKonst` in the signal type, so the usual constant
+        // hoisting applies. Backends that cannot read an extern global (wasm,
+        // interp, cmajor, codebox) reject the load, as C++ rejects the
+        // constant with `gAllowForeignConstant = false`.
+        let file = tree_to_str(self.arena, file).unwrap_or_default().to_owned();
+        self.used_protos
+            .note_dependency(fir::FirDependencyKind::Include, &file);
+        let typ = self.foreign_sig_type(kind);
+        let mut b = FirBuilder::new(&mut self.store);
+        if !self.used_protos.foreign_vars.contains_key(&name) {
+            let decl = b.declare_var(name.to_owned(), typ.clone(), AccessType::Global, None);
+            self.sections.global_declarations.push(decl);
+            self.used_protos
+                .foreign_vars
+                .insert(name.to_owned(), typ.clone());
+        }
+        let value = b.load_var(name, AccessType::Global, typ.clone());
+        let expected_ty = self.signal_fir_type(sig)?;
+        if expected_ty == typ {
+            return Ok(value);
+        }
+        let mut b = FirBuilder::new(&mut self.store);
+        Ok(b.cast(expected_ty, value))
     }
 
     /// Lowers one foreign variable load.

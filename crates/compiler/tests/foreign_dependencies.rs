@@ -22,6 +22,8 @@ use fir::{FirDependencyKind, FirMatch, match_fir};
 const HEADER: &str = "#ifndef W3_H\n#define W3_H\n\
     static inline float w3_add_one(float x) { return x + 1.0f; }\n\
     static float w3_gain = 2.0f;\n\
+    #define W3_TABLE 3\n\
+    static inline float w3_tube(int t, float x) { return t * x; }\n\
     #endif\n";
 
 /// One call per sample, one in `instanceConstants`, a `<...>` header, and the
@@ -39,6 +41,14 @@ const GENERATOR: &str = "f = ffunction(float w3_add_one(float), \"w3.h\", \"w3li
 
 /// A foreign variable, which the header declares.
 const VARIABLE: &str = "process = fvariable(float w3_gain, \"w3.h\");\n";
+
+/// A foreign constant, which the header defines, passed to a foreign
+/// function (the guitarix `Ftube(TUBE_TABLE_12AX7_250k, x)` shape), delayed,
+/// and in a table generator.
+const CONSTANT: &str = "t = fconstant(int W3_TABLE, \"w3.h\");\n\
+    tube = ffunction(float w3_tube(int, float), \"w3.h\", \"\");\n\
+    c = (+(1) ~ _) - 1;\n\
+    process = _ <: tube(t), (_ + t@1), rdtable(4, c * t, 2);\n";
 
 /// A function whose header operand is empty.
 const NO_HEADER: &str = "process = ffunction(float w3_add_one(float), \"\", \"\");\n";
@@ -208,6 +218,63 @@ fn a_foreign_variable_is_read_from_its_header() {
         assert!(!text.contains("float w3_gain;"), "{lang}:\n{text}");
         if let Some(out) = build_and_run(&dir, &generated, lang) {
             assert!(out.lines().all(|row| row.trim() == "2"), "{lang}: {out}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// C++ `generateFConst` declares a foreign constant as an extern global and
+/// reads it by name, as a foreign variable; faust-rs refused every foreign
+/// constant but the sample rate (`FRS-SFIR-0004`, about 80 programs of the
+/// "Powered by Faust" corpus: guitarix tube and transistor tables,
+/// ObjectTalk, faustpp).
+#[test]
+fn a_foreign_constant_is_read_from_its_header() {
+    let dir = work_dir("constant");
+    for (lang, extra) in [("cpp", &[][..]), ("cpp", &["-vec"][..]), ("c", &[][..])] {
+        let generated = generate(&dir, "constant", CONSTANT, lang, extra);
+        let text = std::fs::read_to_string(&generated).expect("read generated");
+        assert_eq!(count(&text, "#include \"w3.h\""), 1, "{lang} {extra:?}");
+        // The header defines it: no declaration of its own.
+        assert!(!text.contains("int W3_TABLE"), "{lang} {extra:?}:\n{text}");
+        // tube(3, x) = 3x; x + 3 one sample late; the table holds 3c, index 2.
+        if let Some(out) = build_and_run(&dir, &generated, lang) {
+            let rows: Vec<&str> = out.lines().map(str::trim).collect();
+            assert_eq!(rows[0], "3 1 6", "{lang} {extra:?}: {out}");
+            assert_eq!(rows[1..], ["0 3 6"; 3], "{lang} {extra:?}: {out}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The backends with no header to define it refuse a foreign constant or
+/// variable, as C++ does (`gAllowForeignConstant` and `gAllowForeignVar`
+/// cleared for interp, wasm, cmajor and codebox in `compiler/libcode.cpp`).
+/// They used to read it as zero.
+#[test]
+fn backends_without_headers_refuse_foreign_constants_and_variables() {
+    let dir = work_dir("refused");
+    for (stem, source, name) in [
+        ("constant", CONSTANT, "W3_TABLE"),
+        ("variable", VARIABLE, "w3_gain"),
+    ] {
+        let dsp = dir.join(format!("{stem}.dsp"));
+        std::fs::write(&dsp, source).expect("write dsp");
+        for lang in ["interp", "wasm", "cmajor", "codebox"] {
+            let output = Command::new(bin_path())
+                .arg(&dsp)
+                .args(["-lang", lang, "-o"])
+                .arg(dir.join(format!("{stem}.{lang}.out")))
+                .output()
+                .expect("run faust-rs");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{stem} -lang {lang} compiled");
+            assert!(
+                stderr.contains(&format!(
+                    "accessing foreign constant or variable '{name}' is not allowed"
+                )),
+                "{stem} -lang {lang}: {stderr}"
+            );
         }
     }
     let _ = std::fs::remove_dir_all(&dir);

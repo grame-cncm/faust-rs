@@ -151,6 +151,9 @@ fn generate_codebox_module_step(
     module: FirId,
     options: &CodeboxOptions,
 ) -> Result<String, CodegenError> {
+    if let Some(message) = crate::backends::module_view::foreign_global_rejection(store, module) {
+        return Err(CodegenError::new(CodegenErrorCode::Unsupported, message));
+    }
     // Codebox folds the whole lifecycle into one entry point and has no nested
     // container, so a table generator is inlined into the program that calls
     // it. `StackLocals` applies for the same reason it does to a static

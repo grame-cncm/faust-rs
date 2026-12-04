@@ -296,6 +296,12 @@ fn generate_wasm_module_with_context_step(
     options: &WasmOptions,
     json_context: &WasmJsonContext,
 ) -> Result<WasmModule, WasmBackendError> {
+    if let Some(message) = crate::backends::module_view::foreign_global_rejection(store, module) {
+        return Err(WasmBackendError::new(
+            WasmBackendErrorCode::UnsupportedFirNode,
+            message,
+        ));
+    }
     // WASM has no nested container: one linear memory, one flat function list.
     // A table generator is therefore inlined with its state merged into the
     // DSP's own fields, which is what upstream does for this backend

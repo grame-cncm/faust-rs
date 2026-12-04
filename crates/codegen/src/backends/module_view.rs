@@ -267,6 +267,42 @@ pub(crate) fn surviving_sub_modules(store: &FirStore, module: FirId) -> Option<S
     })
 }
 
+/// The rejection of a foreign constant or variable by a backend that cannot
+/// read an extern global, if `module` declares one, in it or in one of its
+/// sub-modules.
+///
+/// A foreign constant (`fconstant`, other than the sample rate) and a foreign
+/// variable (`fvariable`, other than `count`) lower to a `Global` `DeclareVar`
+/// that the header of the C-family output defines. C++ refuses both on the
+/// targets that have no such header, with `gAllowForeignConstant` and
+/// `gAllowForeignVar` cleared (`compiler/libcode.cpp`: interp, wasm, cmajor,
+/// codebox) and "ERROR : accessing foreign constant 'X' is not allowed in
+/// this compilation mode" from `InstructionsCompiler::generateFConst` /
+/// `generateFVar`. Accepting them read the value as zero. The FIR does not
+/// say which of the two a global was, so the message names both.
+pub(crate) fn foreign_global_rejection(store: &FirStore, module: FirId) -> Option<String> {
+    let mut stack = vec![module];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let FirMatch::DeclareVar {
+            name,
+            access: fir::AccessType::Global,
+            ..
+        } = match_fir(store, id)
+        {
+            return Some(format!(
+                "accessing foreign constant or variable '{name}' is not allowed in this \
+                 compilation mode"
+            ));
+        }
+        stack.extend(fir::fir_match_children(store, id));
+    }
+    None
+}
+
 /// Prepares a module for a backend with no nested containers: inlines its
 /// generated-table sub-modules under `policy`, optionally schedules `compute`
 /// for a JIT (`fir::schedule`), and checks that no sub-module survived.

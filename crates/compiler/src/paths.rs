@@ -210,6 +210,44 @@ pub fn merge_import_search_paths(path: &Path, extra_paths: &[PathBuf]) -> Vec<Pa
     )
 }
 
+/// Appends to `search_paths`, after every entry already there, the directory
+/// of each file the parser expanded through `import`, in expansion order.
+///
+/// C++ `fopenSearch` (`compiler/parser/enrobage.cpp`) appends the directory of
+/// a file it opens to the process-global `gImportDirList`, which the later
+/// `library(...)` and `component(...)` loads of the evaluator search too. An
+/// `import("../src/x.lib")` whose `x.lib` says `library("y.lib")` thus finds
+/// the `y.lib` next to `x.lib`. The textual import expansion of faust-rs
+/// leaves the evaluator with the main file as its current file, so without
+/// these directories `y.lib` was not found (`FRS-EVAL-0099`, the `seam.*.lib`
+/// examples of the "Powered by Faust" corpus).
+///
+/// C++ appends the directory only when the name opens as given (absolute, or
+/// relative to the working directory); every imported file's directory is
+/// appended here, the leniency the parser's local directory already has
+/// (`parser::import_candidates`). The main file's directory keeps the place
+/// [`build_import_search_paths`] gave it.
+pub(crate) fn with_imported_file_dirs(
+    main: &Path,
+    search_paths: &[PathBuf],
+    used_files: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut out = search_paths.to_vec();
+    let canonical_main = main.canonicalize().ok();
+    let main_dirs = [
+        main.parent(),
+        canonical_main.as_deref().and_then(Path::parent),
+    ];
+    for file in used_files {
+        let Some(dir) = file.parent() else { continue };
+        if main_dirs.contains(&Some(dir)) || out.iter().any(|existing| existing == dir) {
+            continue;
+        }
+        out.push(dir.to_path_buf());
+    }
+    out
+}
+
 /// Core implementation of the import search path algorithm.
 ///
 /// Produces an ordered, deduplicated list in the order of the C++

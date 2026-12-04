@@ -2466,6 +2466,41 @@ fn control_widgets_lists_controls_in_interface_order_keyed_by_group_context() {
 }
 
 #[test]
+fn one_widget_on_one_absolute_path_is_one_control_in_every_group() {
+    // `hgroup("z", hslider("/c", ...)), hgroup("g", hslider("/c", ...))`: the
+    // absolute label drops both groups, so both occurrences have the path
+    // `c`. C++ builds the widget signal from `normalizePath(cons(label,
+    // path))` (`compiler/propagate/propagate.cpp`): one hash-consed signal,
+    // one widget. faust-rs made two controls and refused the program with
+    // "UI path '/c' is claimed by 2 controls" (`aa_examples/nuke`, a
+    // `par(n, 2, vgroup("aavoice%n", voice))` whose voices share
+    // `hslider("/Filter", ...)`).
+    let mut arena = TreeArena::new();
+    let (root, c_slider, z_group, g_group) = {
+        let (lc, lz, lg) = (
+            arena.string_lit("/c"),
+            arena.string_lit("z"),
+            arena.string_lit("g"),
+        );
+        let mut b = BoxBuilder::new(&mut arena);
+        let (zero, one, step) = (b.int(0), b.int(1), b.real(0.1));
+        let c_slider = b.hslider(lc, one, zero, one, step);
+        let z_group = b.hgroup(lz, c_slider);
+        let g_group = b.hgroup(lg, c_slider);
+        (b.par(z_group, g_group), c_slider, z_group, g_group)
+    };
+    let flat = propagate::try_build_flat_box(&arena, root).expect("flat box");
+    let widgets = propagate::control_widgets(&arena, flat);
+    assert_eq!(widgets.inputs.len(), 1, "{:?}", widgets.inputs);
+    assert_eq!(widgets.inputs[0].path, ["c".to_owned()]);
+    let root_context = propagate::UiGroupContext::default();
+    let in_z = root_context.enter(&arena, z_group).expect("a group");
+    let in_g = root_context.enter(&arena, g_group).expect("a group");
+    assert_eq!(widgets.input_index(c_slider, in_z.key()), Some(0));
+    assert_eq!(widgets.input_index(c_slider, in_g.key()), Some(0));
+}
+
+#[test]
 fn a_bargraph_box_gets_one_control_per_input_signal() {
     // `hbargraph("m"), hbargraph("m"), hbargraph("m")` on inputs 0, 1, 0:
     // one bargraph box, two distinct input signals. C++ makes one widget per

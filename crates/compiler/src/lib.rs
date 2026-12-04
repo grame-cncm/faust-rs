@@ -1519,7 +1519,7 @@ impl Compiler {
         } else {
             eval::EvalSourceContext::for_file_with_metadata(
                 path,
-                &import_search_paths,
+                &paths::with_imported_file_dirs(path, &import_search_paths, &output.used_files),
                 metadata_store,
             )
         };

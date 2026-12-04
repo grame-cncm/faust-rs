@@ -262,6 +262,9 @@ fn generate_cmajor_module_step(
     options: &CmajorOptions,
 ) -> Result<String, CodegenError> {
     validate_identifier(&options.class_name, "processor")?;
+    if let Some(message) = crate::backends::module_view::foreign_global_rejection(store, module) {
+        return Err(CodegenError::new(CodegenErrorCode::Unsupported, message));
+    }
     // Cmajor has no shared static storage, so a generated table is a processor
     // field — the adaptation this backend's own plan documents at §4.5. The
     // sub-module itself stays nested: Cmajor has structs and functions taking

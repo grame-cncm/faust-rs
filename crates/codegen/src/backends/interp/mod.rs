@@ -256,6 +256,13 @@ fn generate_interp_module_step<R: real::FbcReal>(
     use fir::match_fir;
     use std::collections::HashMap;
 
+    if let Some(message) = crate::backends::module_view::foreign_global_rejection(store, module) {
+        return Err(CodegenError::new(
+            CodegenErrorCode::CompilationFailed,
+            message,
+        ));
+    }
+
     // 0. Flatten generated-table sub-modules.
     //
     // The interpreter has no notion of a nested container: it has one int heap

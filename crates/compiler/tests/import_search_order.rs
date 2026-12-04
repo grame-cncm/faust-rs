@@ -138,3 +138,40 @@ fn imports_are_searched_in_the_cpp_order() {
     }
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// A `library("y.lib")` written inside a file reached through `import` finds
+/// the `y.lib` next to that file. C++ `fopenSearch` appends the directory of
+/// the imported file to `gImportDirList`, which `library` searches; the
+/// textual import expansion of faust-rs left the evaluator with only the main
+/// file's directory, and `library` failed with `FRS-EVAL-0099` (the
+/// `docs/examples` of the `s-e-a-m/faust-libraries` repository, which import
+/// `../../../src/seam.lib`, whose `library("seam.schroeder.lib")` names a file
+/// beside it). The value was checked against the C++ compiler 2.84.3, run
+/// from the program's directory: run from elsewhere, C++ opens the imported
+/// file through its search path, appends nothing and fails, where faust-rs
+/// still finds it (see `with_imported_file_dirs` in the `compiler` crate).
+#[test]
+fn a_library_named_in_an_imported_file_is_found_beside_it() {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "faust_rs_imported_library_{}_{nanos}",
+        std::process::id()
+    ));
+    let src = root.join("src");
+    let examples = root.join("docs").join("examples");
+    std::fs::create_dir_all(&src).expect("src");
+    std::fs::create_dir_all(&examples).expect("examples");
+    std::fs::write(src.join("main.lib"), "m = library(\"helper.lib\");\n").expect("main.lib");
+    std::fs::write(src.join("helper.lib"), "g = 0.375;\n").expect("helper.lib");
+    let program = examples.join("prog.dsp");
+    std::fs::write(
+        &program,
+        "import(\"../../src/main.lib\");\nprocess = m.g;\n",
+    )
+    .expect("prog.dsp");
+    assert_eq!(imported_value(&examples, &program, &[], None), "0.375");
+    std::fs::remove_dir_all(&root).ok();
+}

@@ -303,7 +303,7 @@ fn wasm_reports_clear_error_for_foreign_variable_access() {
     assert!(err.to_string().contains("FRS-CGEN-WASM-0003"));
     assert!(
         err.to_string().contains(
-            "accessing foreign variable 'extvar' is not supported in this compilation mode"
+            "accessing foreign constant or variable 'extvar' is not allowed in this compilation mode"
         ),
         "unexpected error: {err}"
     );

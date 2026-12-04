@@ -137,7 +137,15 @@ pub fn exp10(x: Interval) -> Interval {
 // Log
 // -------------------------------------------------------------------------
 
-/// Interval natural logarithm (domain `(0, +∞]`).
+/// Interval natural logarithm (domain `[0, +∞]`).
+///
+/// As C++ `interval_algebra::Log`, the argument is intersected with the
+/// closed domain `[0, +∞]`: an interval touching zero from below, such as
+/// `log(floor(f * 0.02))` with `f` in `[-1, 1]`, is `[0, 0]` there and gives
+/// `[-∞, -∞]`, not the empty interval. Only an argument entirely below zero
+/// gives the empty interval. Until 2026-12-04 the domain was `(0, +∞]`, and
+/// `re.zita_rev_fdn` with a signal as `fsmax` failed with "delay interval is
+/// empty" where C++ compiles it.
 ///
 /// # C++ source
 /// `intervalLog.cpp`
@@ -146,7 +154,7 @@ pub fn log(x: Interval) -> Interval {
     if x.is_empty() {
         return empty();
     }
-    let lo = x.lo().max(f64::MIN_POSITIVE);
+    let lo = x.lo().max(0.0);
     if lo > x.hi() {
         return empty();
     }
@@ -167,7 +175,7 @@ pub fn log(x: Interval) -> Interval {
 // Log10
 // -------------------------------------------------------------------------
 
-/// Interval base-10 logarithm (domain `(0, +∞]`).
+/// Interval base-10 logarithm (domain `[0, +∞]`, closed as in [`log`]).
 ///
 /// # C++ source
 /// `intervalLog10.cpp`
@@ -176,7 +184,7 @@ pub fn log10(x: Interval) -> Interval {
     if x.is_empty() {
         return empty();
     }
-    let lo = x.lo().max(f64::MIN_POSITIVE);
+    let lo = x.lo().max(0.0);
     if lo > x.hi() {
         return empty();
     }
@@ -362,6 +370,24 @@ mod tests {
         let r = log(Interval::new(1.0, std::f64::consts::E, -10));
         assert!((r.lo() - 0.0).abs() < 1e-9);
         assert!((r.hi() - 1.0).abs() < 1e-9);
+    }
+
+    /// C++ `interval_algebra::Log` intersects with the closed `[0, +∞]`: an
+    /// interval touching zero from below gives `[-∞, -∞]`, only one entirely
+    /// below zero is empty (`log(floor(f * 0.02))` inside `re.zita_rev_fdn`
+    /// with a signal as `fsmax` failed with "delay interval is empty").
+    #[test]
+    fn log_and_log10_have_a_closed_domain_at_zero() {
+        for f in [log, log10] {
+            let at_zero = f(Interval::new(-1.0, 0.0, 0));
+            assert!(!at_zero.is_empty());
+            assert_eq!(at_zero.lo(), f64::NEG_INFINITY);
+            assert_eq!(at_zero.hi(), f64::NEG_INFINITY);
+            let from_zero = f(Interval::new(0.0, 1.0, 0));
+            assert_eq!(from_zero.lo(), f64::NEG_INFINITY);
+            assert_eq!(from_zero.hi(), 0.0);
+            assert!(f(Interval::new(-2.0, -1.0, 0)).is_empty());
+        }
     }
 
     #[test]

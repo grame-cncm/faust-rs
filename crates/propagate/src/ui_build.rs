@@ -50,6 +50,10 @@ struct UiCollector {
     /// Group path and order key of every bargraph leaf, so that a control
     /// split at propagation ([`BargraphSplits`]) gets its leaf beside it.
     output_leaves: AHashMap<ControlId, (Vec<UiGroupSpec>, String)>,
+    /// The control of every `(widget box, normalized group path)`: two
+    /// occurrences of one widget box whose paths normalize alike are one
+    /// control, whatever group context reached them (see `register_control`).
+    by_normalized_path: AHashMap<(BoxId, u64), ControlId>,
 }
 
 impl UiCollector {
@@ -62,6 +66,7 @@ impl UiCollector {
             node_primary_id: AHashMap::new(),
             ad_seed_parameters: AHashSet::new(),
             output_leaves: AHashMap::new(),
+            by_normalized_path: AHashMap::new(),
         }
     }
 
@@ -123,6 +128,7 @@ impl UiCollector {
         &mut self,
         source_node: BoxId,
         context_hash: u64,
+        path_hash: u64,
         in_ad_seed: bool,
         kind: ControlKind,
         label: String,
@@ -133,6 +139,18 @@ impl UiCollector {
         // Deduplicate: the same widget in the same group context must not be registered twice
         // (e.g. a slider variable referenced from two branches of the signal DAG).
         if let Some(&existing_id) = self.control_ids.get(&key) {
+            return (existing_id, false);
+        }
+        // The same widget box reached under different group contexts whose
+        // paths normalize to the same path is one control: C++ builds the
+        // widget signal from `normalizePath(cons(label, path))`
+        // (`compiler/propagate/propagate.cpp`, `labels.cpp`), so an absolute
+        // label such as `hslider("/Filter", ...)` in each voice of
+        // `par(n, 2, vgroup("v%n", ...))` gives one hash-consed signal and one
+        // widget. Distinct widget boxes on one path stay distinct controls,
+        // which the duplicate-path check then reports, as C++ does.
+        if let Some(&existing_id) = self.by_normalized_path.get(&(source_node, path_hash)) {
+            self.control_ids.insert(key, existing_id);
             return (existing_id, false);
         }
         // Cross-context aliasing applies ONLY inside AD seed subtrees: there
@@ -166,6 +184,7 @@ impl UiCollector {
             source_node: Some(source_node),
         });
         self.control_ids.insert(key, id);
+        self.by_normalized_path.insert((source_node, path_hash), id);
         self.node_primary_id.entry(source_node).or_insert(id);
         (id, true)
     }
@@ -178,6 +197,7 @@ impl UiCollector {
         source_node: BoxId,
         path: &[UiGroupSpec],
         context_hash: u64,
+        path_hash: u64,
         in_ad_seed: bool,
         kind: ControlKind,
         raw_label: &str,
@@ -187,6 +207,7 @@ impl UiCollector {
         let (id, created) = self.register_control(
             source_node,
             context_hash,
+            path_hash,
             in_ad_seed,
             kind,
             label,
@@ -208,6 +229,7 @@ impl UiCollector {
         source_node: BoxId,
         path: &[UiGroupSpec],
         context_hash: u64,
+        path_hash: u64,
         in_ad_seed: bool,
         kind: ControlKind,
         raw_label: &str,
@@ -217,6 +239,7 @@ impl UiCollector {
         let (id, created) = self.register_control(
             source_node,
             context_hash,
+            path_hash,
             in_ad_seed,
             kind,
             label,
@@ -239,6 +262,7 @@ impl UiCollector {
         source_node: BoxId,
         path: &[UiGroupSpec],
         context_hash: u64,
+        path_hash: u64,
         in_ad_seed: bool,
         raw_label: &str,
     ) -> bool {
@@ -246,6 +270,7 @@ impl UiCollector {
         let (id, created) = self.register_control(
             source_node,
             context_hash,
+            path_hash,
             in_ad_seed,
             ControlKind::Soundfile,
             label,
@@ -479,6 +504,7 @@ fn collect_ui_nodes(
                 box_tree.as_tree_id(),
                 &path,
                 context_hash,
+                group_path_hash(&normalized.groups),
                 in_ad_seed,
                 ControlKind::Button,
                 &normalized.raw_label,
@@ -500,6 +526,7 @@ fn collect_ui_nodes(
                 box_tree.as_tree_id(),
                 &path,
                 context_hash,
+                group_path_hash(&normalized.groups),
                 in_ad_seed,
                 ControlKind::Checkbox,
                 &normalized.raw_label,
@@ -523,6 +550,7 @@ fn collect_ui_nodes(
                 box_tree.as_tree_id(),
                 &path,
                 context_hash,
+                group_path_hash(&normalized.groups),
                 in_ad_seed,
                 ControlKind::VSlider,
                 &normalized.raw_label,
@@ -551,6 +579,7 @@ fn collect_ui_nodes(
                 box_tree.as_tree_id(),
                 &path,
                 context_hash,
+                group_path_hash(&normalized.groups),
                 in_ad_seed,
                 ControlKind::HSlider,
                 &normalized.raw_label,
@@ -579,6 +608,7 @@ fn collect_ui_nodes(
                 box_tree.as_tree_id(),
                 &path,
                 context_hash,
+                group_path_hash(&normalized.groups),
                 in_ad_seed,
                 ControlKind::NumEntry,
                 &normalized.raw_label,
@@ -607,6 +637,7 @@ fn collect_ui_nodes(
                 box_tree.as_tree_id(),
                 &path,
                 context_hash,
+                group_path_hash(&normalized.groups),
                 in_ad_seed,
                 ControlKind::VBargraph,
                 &normalized.raw_label,
@@ -635,6 +666,7 @@ fn collect_ui_nodes(
                 box_tree.as_tree_id(),
                 &path,
                 context_hash,
+                group_path_hash(&normalized.groups),
                 in_ad_seed,
                 ControlKind::HBargraph,
                 &normalized.raw_label,
@@ -662,6 +694,7 @@ fn collect_ui_nodes(
                 box_tree.as_tree_id(),
                 &path,
                 context_hash,
+                group_path_hash(&normalized.groups),
                 in_ad_seed,
                 &normalized.raw_label,
             );
