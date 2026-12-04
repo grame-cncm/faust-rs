@@ -494,6 +494,95 @@ pub(crate) fn emit_binop_expr(op: FirBinOp, lhs: &str, rhs: &str, typ: &FirType)
     }
 }
 
+/// Whether `op` on operands of type `typ` renders as a plain infix
+/// expression in [`emit_binop_expr`]: every operator except the logical
+/// right shift and the wrapping `Int32` add/sub/mul, which render as calls.
+fn is_infix(op: FirBinOp, typ: &FirType) -> bool {
+    !(op == FirBinOp::LRsh
+        || (*typ == FirType::Int32 && matches!(op, FirBinOp::Add | FirBinOp::Sub | FirBinOp::Mul)))
+}
+
+/// C++ `gBinOpTable[op]->fPriority` (`compiler/signals/binop.cpp`).
+fn binop_priority(op: FirBinOp) -> u8 {
+    match op {
+        FirBinOp::Mul | FirBinOp::Div | FirBinOp::Rem => 8,
+        FirBinOp::Add | FirBinOp::Sub => 7,
+        FirBinOp::Lsh | FirBinOp::ARsh | FirBinOp::LRsh => 6,
+        FirBinOp::Gt | FirBinOp::Lt | FirBinOp::Ge | FirBinOp::Le => 5,
+        FirBinOp::Eq | FirBinOp::Ne => 4,
+        FirBinOp::And => 3,
+        FirBinOp::Xor => 2,
+        FirBinOp::Or => 1,
+    }
+}
+
+/// C++ `TextInstVisitor::special`: the operators whose operands are always
+/// parenthesized, to silence compiler warnings (comparisons, `<<`, `>>`,
+/// `&`, `|`).
+fn binop_special(op: FirBinOp) -> bool {
+    op.is_comparison()
+        || matches!(
+            op,
+            FirBinOp::Lsh | FirBinOp::ARsh | FirBinOp::And | FirBinOp::Or
+        )
+}
+
+/// C++ `TextInstVisitor::leftArgNeedsParentheses` /
+/// `rightArgNeedsParentheses` (`compiler/generator/text_instructions.hh`,
+/// without `-fp`) for a binary operand `child` of `parent`.
+///
+/// A left operand needs parentheses only when its priority is lower. A
+/// right operand also needs them at equal priority, except under the same
+/// associative operator (`+`, `*`): `a + (b + c)` prints `a + b + c`, which
+/// C evaluates as `(a + b) + c`. That regrouping is C++ Faust's own, kept
+/// for parity by user decision (2026-12-04, DIFF-BEH-036): it keeps a long
+/// right-nested sum flat, where full parentheses nested past what clang's
+/// parser survives.
+fn operand_needs_parens(parent: FirBinOp, child: FirBinOp, left: bool) -> bool {
+    if binop_special(parent) || binop_special(child) {
+        return true;
+    }
+    let (p0, p1) = (binop_priority(parent), binop_priority(child));
+    if left {
+        p0 > p1
+    } else {
+        !(p0 < p1 || (parent == child && matches!(parent, FirBinOp::Add | FirBinOp::Mul)))
+    }
+}
+
+/// One operand of an infix expression: a binary infix operand the C++ rule
+/// leaves bare is rendered without its outer parentheses, anything else
+/// through `ctx.recurse` (self-delimited: atoms, calls, casts, `(-x)`, and
+/// infix expressions with their outer pair).
+fn emit_operand<E>(
+    store: &FirStore,
+    ctx: &CFamilyValueCtx<'_, E>,
+    parent: FirBinOp,
+    child: FirId,
+    left: bool,
+) -> Result<String, E> {
+    if let FirMatch::BinOp { op, lhs, rhs, typ } = match_fir(store, child)
+        && is_infix(op, &typ)
+        && !operand_needs_parens(parent, op, left)
+    {
+        return emit_infix(store, ctx, op, lhs, rhs);
+    }
+    (ctx.recurse)(child)
+}
+
+/// The text of an infix expression without its outer parentheses.
+fn emit_infix<E>(
+    store: &FirStore,
+    ctx: &CFamilyValueCtx<'_, E>,
+    op: FirBinOp,
+    lhs: FirId,
+    rhs: FirId,
+) -> Result<String, E> {
+    let lhs = emit_operand(store, ctx, op, lhs, true)?;
+    let rhs = emit_operand(store, ctx, op, rhs, false)?;
+    Ok(format!("{lhs} {} {rhs}", emit_binop(op)))
+}
+
 /// Renders a FIR type into its C-family spelling.
 ///
 /// All structural rendering (pointers, arrays, vectors, function types) is
@@ -808,6 +897,15 @@ pub(crate) fn emit_value_common<E>(
             Ok(value) => Ok(format!("({} = {value})", (ctx.var_ref)(&name, access))),
             Err(err) => Err(err),
         },
+        FirMatch::BinOp { op, lhs, rhs, typ } if is_infix(op, &typ) => {
+            // An infix expression keeps one outer pair, so every other
+            // consumer (`-x`, casts, ternaries) can embed it as an atom;
+            // inside, operands are parenthesized as C++ does.
+            match emit_infix(store, ctx, op, lhs, rhs) {
+                Ok(text) => Ok(format!("({text})")),
+                Err(err) => Err(err),
+            }
+        }
         FirMatch::BinOp { op, lhs, rhs, typ } => match ((ctx.recurse)(lhs), (ctx.recurse)(rhs)) {
             (Ok(lhs), Ok(rhs)) => Ok(emit_binop_expr(op, &lhs, &rhs, &typ)),
             (Err(err), _) | (_, Err(err)) => Err(err),
@@ -1346,6 +1444,29 @@ mod tests {
         faustfloat_cast_close: ")",
         switch_default_break: false,
     };
+
+    /// C++ `TextInstVisitor::{left,right}ArgNeedsParentheses` without `-fp`.
+    #[test]
+    fn operand_parentheses_follow_the_cpp_rule() {
+        use super::operand_needs_parens as needs;
+        use FirBinOp::*;
+        // Equal priority: free on the left, kept on the right unless the
+        // same associative operator.
+        assert!(!needs(Sub, Sub, true));
+        assert!(needs(Sub, Sub, false));
+        assert!(!needs(Add, Add, false));
+        assert!(!needs(Mul, Mul, false));
+        assert!(needs(Add, Sub, false));
+        assert!(needs(Div, Mul, false));
+        // Priority.
+        assert!(needs(Mul, Add, true));
+        assert!(!needs(Add, Mul, false));
+        // Comparisons, shifts, `&` and `|`: always, on both sides.
+        assert!(needs(Lt, Mul, true));
+        assert!(needs(Add, Eq, false));
+        assert!(needs(Or, And, true));
+        assert!(!needs(Xor, Mul, true));
+    }
 
     #[test]
     fn emit_binop_covers_every_token() {

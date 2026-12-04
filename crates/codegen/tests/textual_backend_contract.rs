@@ -15,7 +15,7 @@
 
 use codegen::backends::{asc, c, cmajor, codebox, cpp, julia, mojo, rust};
 use codegen::fixtures;
-use fir::{AccessType, FirBuilder, FirId, FirStore, FirType};
+use fir::{AccessType, FirBinOp, FirBuilder, FirId, FirStore, FirType};
 
 type Generator = fn(&FirStore, FirId) -> Result<String, String>;
 
@@ -538,4 +538,125 @@ fn rust_and_cmajor_report_the_compilation_metadata() {
         text.contains("name: \"Meta Test\"\nCode generated with Faust"),
         "{text}"
     );
+}
+
+/// The deepest parenthesis nesting of one line of `text`.
+fn max_paren_depth(text: &str) -> usize {
+    text.lines()
+        .map(|line| {
+            let (mut depth, mut max) = (0_usize, 0_usize);
+            for c in line.chars() {
+                match c {
+                    '(' => {
+                        depth += 1;
+                        max = max.max(depth);
+                    }
+                    ')' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            max
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// C and C++ parenthesize binary operations as C++ Faust does
+/// (`TextInstVisitor::{left,right}ArgNeedsParentheses`): a right-nested sum
+/// of 3,000 terms prints flat. With every operation parenthesized it nested
+/// 3,000 deep on one line, and Apple clang 21 segfaulted on such a line
+/// (ambitools `hoa_decoder_lebedev50_binaural.dsp`, 4,565 terms).
+#[test]
+fn c_and_cpp_print_a_long_right_nested_sum_flat() {
+    for name in ["c", "cpp"] {
+        let (_, entry, generate) = backends()
+            .into_iter()
+            .find(|(backend, _, _)| *backend == name)
+            .expect("backend is listed");
+        let (store, module) = module_with(entry, |b| {
+            let x = b.load_var("fState", AccessType::Struct, FirType::Float32);
+            let mut sum = b.float32(0.5);
+            for k in 0..3000 {
+                let coef = b.float32(k as f32 + 1.0);
+                let term = b.binop(FirBinOp::Mul, coef, x, FirType::Float32);
+                sum = b.binop(FirBinOp::Add, term, sum, FirType::Float32);
+            }
+            vec![b.store_var("fState", AccessType::Struct, sum)]
+        });
+        let text = generate(&store, module).expect("compiles");
+        let state = if name == "c" { "dsp->fState" } else { "fState" };
+        assert!(
+            text.contains(&format!("3000.0f * {state} + 2999.0f * {state} + ")),
+            "{name}: the sum is not flat"
+        );
+        assert!(
+            max_paren_depth(&text) < 10,
+            "{name}: depth {}",
+            max_paren_depth(&text)
+        );
+    }
+}
+
+/// The cases where C++ keeps parentheses: lower priority on either side,
+/// equal priority on the right except under the same `+` or `*`, and every
+/// operand of a comparison, shift, `&` or `|`.
+#[test]
+fn c_and_cpp_keep_the_parentheses_cpp_faust_keeps() {
+    for name in ["c", "cpp"] {
+        let (_, entry, generate) = backends()
+            .into_iter()
+            .find(|(backend, _, _)| *backend == name)
+            .expect("backend is listed");
+        let (store, module) = module_with(entry, |b| {
+            let f =
+                |b: &mut FirBuilder<'_>| b.load_var("fState", AccessType::Struct, FirType::Float32);
+            let i =
+                |b: &mut FirBuilder<'_>| b.load_var("iState", AccessType::Struct, FirType::Int32);
+            let (a, c, d) = (f(b), f(b), f(b));
+            // a - (c - d): same priority on the right, not associative.
+            let cd = b.binop(FirBinOp::Sub, c, d, FirType::Float32);
+            let sub = b.binop(FirBinOp::Sub, a, cd, FirType::Float32);
+            // (a - c) - d: left operand, no parentheses.
+            let (a, c, d) = (f(b), f(b), f(b));
+            let ac = b.binop(FirBinOp::Sub, a, c, FirType::Float32);
+            let left = b.binop(FirBinOp::Sub, ac, d, FirType::Float32);
+            // (a + c) * d and a / (c * d).
+            let (a, c, d) = (f(b), f(b), f(b));
+            let ac = b.binop(FirBinOp::Add, a, c, FirType::Float32);
+            let mul = b.binop(FirBinOp::Mul, ac, d, FirType::Float32);
+            let (a, c, d) = (f(b), f(b), f(b));
+            let cd = b.binop(FirBinOp::Mul, c, d, FirType::Float32);
+            let div = b.binop(FirBinOp::Div, a, cd, FirType::Float32);
+            // (i & 3) | (i ^ 1): operands of `|` always parenthesized; `^`
+            // operands follow priority.
+            let (i1, i2) = (i(b), i(b));
+            let three = b.int32(3);
+            let one = b.int32(1);
+            let and = b.binop(FirBinOp::And, i1, three, FirType::Int32);
+            let xor = b.binop(FirBinOp::Xor, i2, one, FirType::Int32);
+            let or = b.binop(FirBinOp::Or, and, xor, FirType::Int32);
+            vec![
+                b.store_var("fState", AccessType::Struct, sub),
+                b.store_var("fState", AccessType::Struct, left),
+                b.store_var("fState", AccessType::Struct, mul),
+                b.store_var("fState", AccessType::Struct, div),
+                b.store_var("iState", AccessType::Struct, or),
+            ]
+        });
+        let text = generate(&store, module).expect("compiles");
+        let state = if name == "c" { "dsp->fState" } else { "fState" };
+        let istate = if name == "c" { "dsp->iState" } else { "iState" };
+        for expected in [
+            format!("({state} - ({state} - {state}))"),
+            format!("({state} - {state} - {state})"),
+            format!("(({state} + {state}) * {state})"),
+            format!("({state} / ({state} * {state}))"),
+            format!("(({istate} & 3) | ({istate} ^ 1))"),
+        ] {
+            assert!(
+                text.contains(&expected),
+                "{name}: missing {expected}:\n{text}"
+            );
+        }
+    }
 }

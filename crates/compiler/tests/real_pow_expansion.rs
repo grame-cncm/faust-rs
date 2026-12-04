@@ -61,14 +61,17 @@ fn small_integral_real_powers_are_products_in_scalar_and_vector_code() {
                 "double={double} vector={vector}\n{cpp}"
             );
             // The base of the eighth power is bound once and multiplied by
-            // itself seven times, left-associated as in the C++ helper.
+            // itself seven times. The chain prints flat, as C++ prints it
+            // (`TextInstVisitor` drops the parentheses of a `*` operand of
+            // `*`, DIFF-BEH-036).
             let temp = if vector { "fVecL0Temp" } else { "fTemp" };
             let eighth = cpp
                 .lines()
                 .find(|line| line.contains("output2["))
                 .expect("third output");
             assert_eq!(eighth.matches(" * ").count(), 7, "{eighth}");
-            assert!(eighth.contains(&format!("((((((({temp}")), "{eighth}");
+            assert_eq!(eighth.matches(temp).count(), 8, "{eighth}");
+            assert!(!eighth.contains(" * ("), "{eighth}");
         }
     }
 }
