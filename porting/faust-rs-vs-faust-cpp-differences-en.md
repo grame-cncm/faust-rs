@@ -2,7 +2,7 @@
 
 Status: living compatibility registry
 
-Last reviewed: 2026-12-04 (rs-fail cases of the "Powered by Faust" differential run: foreign constants lowered as C++ `generateFConst` lowers them, extern globals read by name, and refused by interp, wasm, cmajor and codebox together with foreign variables, which those backends read as zero: DIFF-BACK-006 extended; `library`/`component` search the directory of every imported file: DIFF-BEH-034 recorded; interval `log`/`log10` on the closed domain `[0, +inf]` of C++, and one control for one widget box whose group contexts normalize to one path, unrecorded differences closed, tests in `crates/compiler/tests/powered_by_faust_regressions.rs`); 2026-12-04 (real `max`/`min` in C and C++ written with the Faust 2.95 `faustmax*`/`faustmin*` helpers, ahead of the pinned reference: DIFF-BEH-033 recorded); 2026-12-03 (delay normalization outside `ondemand`: faust-rs leaves the C++ root clock implicit and skipped every `clockNormalizeDelayTerm` rule for unclocked operands — `_ : _' : _' : _'` used three delay lines, `LazyLimiter.dsp` emitted 9x the C++ code — an unrecorded difference closed for constant factors and amounts; block-rate ones stay unrewritten by decision: DIFF-BEH-032 recorded); 2026-12-03 (`-svg` draws `attach`, `enable` and `control` with two inputs and one output and `>>>` as a binary block, as C++ draws every prim2, where `attach` was drawn 2 → 2 and gave every enclosing diagram a phantom output — grame-cncm/faust-rs#26: an unrecorded difference closed, tests `binary_primitives_have_two_inputs_and_one_output` and `a_folded_diagram_around_attach_keeps_its_arity` in `crates/draw/src/lib.rs`); 2026-11-29 (metadata keys of an imported file prefixed with its name as written in `import`/`library`/`component`, C++ `FAUSTfilename` — `sub/b.dsp/name`, a file found through `-I` keeping its bare spelling, definition keys `name/def:key` likewise and the master's with its path as given on the command line — where the JSON and wasm `meta` printed the resolved absolute path and the C, C++, Rust `metadata()` and `-e` header a path relative to the master or a bare file name: an unrecorded difference closed, test `imported_metadata_keys_use_the_source_spelling_on_every_backend` in `crates/compiler/src/tests.rs`); 2026-11-23 (`faust-rs -lang llvm`, decision D1: DIFF-GAP-010 extended); 2026-11-23 (`faustprobe --engine llvm`: DIFF-CLI-011 extended); 2026-11-23 (LLVM decision D3, no fast math by default: DIFF-GAP-010 updated); 2026-11-23 (LLVM experimental fast-math opt-in, phase L5: DIFF-GAP-010 extended); 2026-11-23 (LLVM factory serialization, phase L4: DIFF-GAP-010 narrowed); 2026-11-23 (global `declare`s replayed by the JIT `metadata()` — Cranelift and interpreter C APIs, `faust` crate — and in the Cranelift factory JSON and the interpreter `.fbc` `meta_block`, an unrecorded difference closed; the `compile_options`/`filename`/implicit `name` keys C++ adds there: DIFF-API-011 recorded); 2026-11-21 (`-ftz 0|1|2` ported, with the `-ftz 2` code-generation fixes of Faust 2.95.1 / grame-cncm/faust#1407: DIFF-BEH-031 recorded, the missing option an unrecorded difference closed); 2026-11-16 (slider scale warnings checked at evaluation, ported from Faust `master-dev` `0fc389b66`: DIFF-BEH-030 recorded); 2026-11-10 (`--outline` turns locals only passed to outlined methods into members: DIFF-CLI-018 updated); 2026-11-10 (`--outline` for C++, large methods split into methods of their own: DIFF-CLI-018 recorded); 2026-11-10 (`-json` made a C++-style companion and `-O` ported: DIFF-CLI-017 recorded); 2026-11-10 (generated tables shared across clock domains also when their generator has state: DIFF-BEH-029 corrected); 2026-11-09 (Mojo large methods outlined, long straight-line blocks cut into runs, large tables packed: DIFF-BACK-010 extended); 2026-11-08 (Mojo batch `compute` state promoted to locals: DIFF-BACK-010 extension updated); 2026-11-07 (`-lang mojo` from grame-cncm/faust#1293: DIFF-BACK-010 recorded, then extended with the Rust-only batch contract `MojoOptions::batch`); 2026-11-02 (guidance for an evaluation cycle through a delay, an unresolved import and the operator a composition mismatch may have wanted: added to DIFF-BEH-005 and DIFF-BEH-018); 2026-11-01 (guidance for a section of `-`, a name of an imported file and a size beside a `waveform`: added to DIFF-BEH-005); 2026-10-31 (syntax errors in the tokens of the language: DIFF-CLI-016 recorded); 2026-10-30 (`--color` for human diagnostics, `faust-rs` and `faustprobe`: DIFF-CLI-015 recorded); 2026-10-26 (C/C++ helpers guarded as in C++, `faust_wrap_*` under `FAUST_INT_WRAP` with the C++ ones as upstream's, C `faustmaxi`/`faustmini` under `FAUSTMAXI`: DIFF-BEH-028 recorded; one bargraph per bargraph signal: DIFF-BEH-027 recorded, the merged meters of `vumeter.dsp` an unrecorded difference closed; control characters of string literals: C++ `Symbol::get` turns every newline, tab and carriage return of a label, tooltip, `declare` value or foreign-function string into a space, and the parser now does the same, an unrecorded difference closed, test `crates/compiler/tests/string_literal_control_chars.rs`; `-uim` user-interface macros ported for C and C++: DIFF-CLI-014 recorded); 2026-10-18 (codegen factorization, [analysis §9](codegen-factorization-analysis-2026-10-18-en.md#9-outcome-2026-10-18): JSON widget `address` built as C++ `PathBuilder::buildPath` builds it, an unrecorded difference closed; codebox `min`/`max` and cmajor/codebox `>>>` now as upstream; DIFF-BACK-006 extended to rust, julia and asc; DIFF-BEH-005 backend module-shape diagnostics unified; the c, cpp, rust and cmajor banners copy upstream's `author`/`copyright`/`license`/`name`/`version` keys and the rust `metadata()` replays the compilation metadata, unrecorded differences closed); 2026-10-18 (reference spelling of the applied Box constructors: DIFF-API-009 narrowed; RAD through bargraphs: DIFF-SRC-002 gap closed; partial C++ Box/Signal headers: DIFF-API-009 recorded; `freeCMemory` missing from `libfaust-c.h`: DIFF-API-010 recorded, then closed (the header now declares it); `-mdoc` not ported: DIFF-GAP-020 recorded); 2026-10-17 (block-rate work in a boolean `ondemand`: DIFF-BEH-024 recorded; `pow(x, 1)` of an init-local constant: DIFF-BEH-022 updated); 2026-10-16 (shared pattern matchers: DIFF-GAP-018 recorded, then closed; isomorphic recursion merging: DIFF-BEH-021 recorded; small real powers: DIFF-BEH-022 recorded; late state join in sums: DIFF-BEH-023 recorded; reserved-word, unary-minus and arity-location diagnostics added to DIFF-SRC-001/002 and DIFF-BEH-005); full review 2026-08-13
+Last reviewed: 2026-12-04 (impulse mismatches of the "Powered by Faust" differential run: products normalized across the argument of a named function, where the pinned reference's root-clock annotation blocks its normal form, DIFF-BEH-035 recorded; a control driven beyond its declared range shows the samples impact of the missing interval constant propagation, DIFF-BEH-019 updated; FMA contraction turns the operand order of DIFF-BEH-023 into diverging sample-and-hold triggers, DIFF-BEH-023 extended); 2026-12-04 (rs-fail cases of the "Powered by Faust" differential run: foreign constants lowered as C++ `generateFConst` lowers them, extern globals read by name, and refused by interp, wasm, cmajor and codebox together with foreign variables, which those backends read as zero: DIFF-BACK-006 extended; `library`/`component` search the directory of every imported file: DIFF-BEH-034 recorded; interval `log`/`log10` on the closed domain `[0, +inf]` of C++, and one control for one widget box whose group contexts normalize to one path, unrecorded differences closed, tests in `crates/compiler/tests/powered_by_faust_regressions.rs`); 2026-12-04 (real `max`/`min` in C and C++ written with the Faust 2.95 `faustmax*`/`faustmin*` helpers, ahead of the pinned reference: DIFF-BEH-033 recorded); 2026-12-03 (delay normalization outside `ondemand`: faust-rs leaves the C++ root clock implicit and skipped every `clockNormalizeDelayTerm` rule for unclocked operands — `_ : _' : _' : _'` used three delay lines, `LazyLimiter.dsp` emitted 9x the C++ code — an unrecorded difference closed for constant factors and amounts; block-rate ones stay unrewritten by decision: DIFF-BEH-032 recorded); 2026-12-03 (`-svg` draws `attach`, `enable` and `control` with two inputs and one output and `>>>` as a binary block, as C++ draws every prim2, where `attach` was drawn 2 → 2 and gave every enclosing diagram a phantom output — grame-cncm/faust-rs#26: an unrecorded difference closed, tests `binary_primitives_have_two_inputs_and_one_output` and `a_folded_diagram_around_attach_keeps_its_arity` in `crates/draw/src/lib.rs`); 2026-11-29 (metadata keys of an imported file prefixed with its name as written in `import`/`library`/`component`, C++ `FAUSTfilename` — `sub/b.dsp/name`, a file found through `-I` keeping its bare spelling, definition keys `name/def:key` likewise and the master's with its path as given on the command line — where the JSON and wasm `meta` printed the resolved absolute path and the C, C++, Rust `metadata()` and `-e` header a path relative to the master or a bare file name: an unrecorded difference closed, test `imported_metadata_keys_use_the_source_spelling_on_every_backend` in `crates/compiler/src/tests.rs`); 2026-11-23 (`faust-rs -lang llvm`, decision D1: DIFF-GAP-010 extended); 2026-11-23 (`faustprobe --engine llvm`: DIFF-CLI-011 extended); 2026-11-23 (LLVM decision D3, no fast math by default: DIFF-GAP-010 updated); 2026-11-23 (LLVM experimental fast-math opt-in, phase L5: DIFF-GAP-010 extended); 2026-11-23 (LLVM factory serialization, phase L4: DIFF-GAP-010 narrowed); 2026-11-23 (global `declare`s replayed by the JIT `metadata()` — Cranelift and interpreter C APIs, `faust` crate — and in the Cranelift factory JSON and the interpreter `.fbc` `meta_block`, an unrecorded difference closed; the `compile_options`/`filename`/implicit `name` keys C++ adds there: DIFF-API-011 recorded); 2026-11-21 (`-ftz 0|1|2` ported, with the `-ftz 2` code-generation fixes of Faust 2.95.1 / grame-cncm/faust#1407: DIFF-BEH-031 recorded, the missing option an unrecorded difference closed); 2026-11-16 (slider scale warnings checked at evaluation, ported from Faust `master-dev` `0fc389b66`: DIFF-BEH-030 recorded); 2026-11-10 (`--outline` turns locals only passed to outlined methods into members: DIFF-CLI-018 updated); 2026-11-10 (`--outline` for C++, large methods split into methods of their own: DIFF-CLI-018 recorded); 2026-11-10 (`-json` made a C++-style companion and `-O` ported: DIFF-CLI-017 recorded); 2026-11-10 (generated tables shared across clock domains also when their generator has state: DIFF-BEH-029 corrected); 2026-11-09 (Mojo large methods outlined, long straight-line blocks cut into runs, large tables packed: DIFF-BACK-010 extended); 2026-11-08 (Mojo batch `compute` state promoted to locals: DIFF-BACK-010 extension updated); 2026-11-07 (`-lang mojo` from grame-cncm/faust#1293: DIFF-BACK-010 recorded, then extended with the Rust-only batch contract `MojoOptions::batch`); 2026-11-02 (guidance for an evaluation cycle through a delay, an unresolved import and the operator a composition mismatch may have wanted: added to DIFF-BEH-005 and DIFF-BEH-018); 2026-11-01 (guidance for a section of `-`, a name of an imported file and a size beside a `waveform`: added to DIFF-BEH-005); 2026-10-31 (syntax errors in the tokens of the language: DIFF-CLI-016 recorded); 2026-10-30 (`--color` for human diagnostics, `faust-rs` and `faustprobe`: DIFF-CLI-015 recorded); 2026-10-26 (C/C++ helpers guarded as in C++, `faust_wrap_*` under `FAUST_INT_WRAP` with the C++ ones as upstream's, C `faustmaxi`/`faustmini` under `FAUSTMAXI`: DIFF-BEH-028 recorded; one bargraph per bargraph signal: DIFF-BEH-027 recorded, the merged meters of `vumeter.dsp` an unrecorded difference closed; control characters of string literals: C++ `Symbol::get` turns every newline, tab and carriage return of a label, tooltip, `declare` value or foreign-function string into a space, and the parser now does the same, an unrecorded difference closed, test `crates/compiler/tests/string_literal_control_chars.rs`; `-uim` user-interface macros ported for C and C++: DIFF-CLI-014 recorded); 2026-10-18 (codegen factorization, [analysis §9](codegen-factorization-analysis-2026-10-18-en.md#9-outcome-2026-10-18): JSON widget `address` built as C++ `PathBuilder::buildPath` builds it, an unrecorded difference closed; codebox `min`/`max` and cmajor/codebox `>>>` now as upstream; DIFF-BACK-006 extended to rust, julia and asc; DIFF-BEH-005 backend module-shape diagnostics unified; the c, cpp, rust and cmajor banners copy upstream's `author`/`copyright`/`license`/`name`/`version` keys and the rust `metadata()` replays the compilation metadata, unrecorded differences closed); 2026-10-18 (reference spelling of the applied Box constructors: DIFF-API-009 narrowed; RAD through bargraphs: DIFF-SRC-002 gap closed; partial C++ Box/Signal headers: DIFF-API-009 recorded; `freeCMemory` missing from `libfaust-c.h`: DIFF-API-010 recorded, then closed (the header now declares it); `-mdoc` not ported: DIFF-GAP-020 recorded); 2026-10-17 (block-rate work in a boolean `ondemand`: DIFF-BEH-024 recorded; `pow(x, 1)` of an init-local constant: DIFF-BEH-022 updated); 2026-10-16 (shared pattern matchers: DIFF-GAP-018 recorded, then closed; isomorphic recursion merging: DIFF-BEH-021 recorded; small real powers: DIFF-BEH-022 recorded; late state join in sums: DIFF-BEH-023 recorded; reserved-word, unary-minus and arity-location diagnostics added to DIFF-SRC-001/002 and DIFF-BEH-005); full review 2026-08-13
 
 C++ reference: `master-dev-ocpp-od-fir-2-FIR19` at `8eebea429`
 
@@ -891,10 +891,12 @@ to `FaustInstallPaths`. Evidence: `crates/compiler/tests/cli_architecture_paths.
 
 ### DIFF-BEH-019 — a signal proved constant by its interval keeps its widgets
 
-- Status: `parity-gap`, 2026-10-10.
+- Status: `parity-gap`, 2026-10-10; samples impact added 2026-12-04.
 - C++ `1aafc196a` (2026-10-06, first released in 2.90.4) runs
   `newConstantPropagation` in `InstructionsCompiler::prepare`, as the `ocpp`
-  compiler has done since 2024. A signal whose interval is a single value
+  compiler has done since 2024. The pinned reference runs it too, in
+  `ScalarCompiler::prepare` (`compiler/generator/compile_scal.cpp`), the
+  path of `-lang cpp`. A signal whose interval is a single value
   becomes that value, and the widgets it alone used leave the interface, since
   Faust builds the interface from the simplified signals. Rust has no
   interval-driven constant propagation: such a signal is computed, and its
@@ -904,15 +906,29 @@ to `FaustInstallPaths`. Evidence: `crates/compiler/tests/cli_architecture_paths.
   y = a·(x₁+x₂)·y' starts at 0 and stays 0. C++ 2.90.4 and later emits
   `output0 = 0.0f` with no slider; Rust computes `fRec0` (always 0) and
   keeps `/…/a`. The samples are equal (all zero), but the interface differs.
-- Compatibility impact: none on samples. A host that reads the interface
-  (JSON, UI, OSC paths) sees widgets that C++ ≥ 2.90.4 drops, on programs
-  whose output does not depend on them.
+- The interval of a control is its declared range, so the fold also
+  removes computations that only matter outside that range. In
+  `shashankkhare/faust_min` `conga.dsp`,
+  `fi.lowpass(2, max(1200.0, freq * 4.0))` with `freq` in [80, 300] has a
+  cutoff interval [1200, 1200]: the pinned reference and Faust 2.95.5 emit
+  the constant 1200, faust-rs computes the `max`.
+- Compatibility impact: the samples are equal while every control stays in
+  its declared range. A host that writes a control beyond its range gets
+  the computed value from faust-rs and the folded one from C++: the
+  polyphonic pass of the impulse test drives `freq` by `keyOn` (note 66,
+  370 Hz), and the conga output then differs from its first sample
+  (found by `scripts/powered_by_faust_diff.py --impulse`, 2026-12-04). A
+  host that reads the interface (JSON, UI, OSC paths) sees widgets that C++
+  drops, on programs whose output does not depend on them.
 - Evidence: until 2026-10-10 this was the fixture
   `modulation_35_in_recursion.dsp`, and the live differential of
   `crates/compiler/tests/modulation_corpus.rs` failed against any local
   `faust` ≥ 2.90.4. Its block now adds the slider (y = x₁ + x₂ + a·y'), which
   both compilers compute: the interface is the one frozen from 2.88.1, equal
-  in 2.90.6, and the 15 000 impulse-test samples are equal to the bit.
+  in 2.90.6, and the 15 000 impulse-test samples are equal to the bit. The
+  conga case is pinned by
+  `a_max_proved_constant_by_a_slider_range_is_still_computed` in
+  `crates/compiler/tests/powered_by_faust_impulse.rs`.
 
 ### DIFF-BEH-020 — integer powers with a runtime exponent
 
@@ -1069,6 +1085,18 @@ to `FaustInstallPaths`. Evidence: `crates/compiler/tests/cli_architecture_paths.
   faust-coopiano's damped sympathetic strings awake after the first pedal.
   Golden C++ snapshots taken from the pinned reference differ where these
   sums occur.
+
+  Two operand orders of one sum give the same double only without fused
+  multiply-add. Apple clang contracts `a + b*c` within an expression by
+  default (`-ffp-contract=on`), so on arm64 the order also decides which
+  product is rounded inside the fused operation. `os.oscrs`, the trigger of
+  `no.lfnoise`, updates its second state as `(1 - mem) - s*x + c*y`
+  (faust-rs and Faust 2.95.5) where the reference writes
+  `(c*y + (1 - mem)) - s*x`. In `timini/wiggleroom` `the_abyss.dsp`
+  (2026-12-04) the sample-and-hold of `no.lfnoise(25)` then fires one
+  sample apart after about 5,300 samples and the outputs diverge; built
+  with `-ffp-contract=off`, the two programs give the same impulse test,
+  bit for bit.
 - Evidence:
   - `crates/normalize/src/aterm.rs` tests (`a_state_term_joins_the_sum_last`,
     operand order, mixed sums, complexity weight; the `greatest_divisor`
@@ -1512,6 +1540,38 @@ to `FaustInstallPaths`. Evidence: `crates/compiler/tests/cli_architecture_paths.
   against C++ 2.84.3).
 
 ## 6. Additional backends and delivery forms
+
+### DIFF-BEH-035 — products normalize across the argument of a named function
+
+- Status: `adapted` (follows Faust 2.95.5, not the pinned reference),
+  recorded 2026-12-04.
+- C++: the pinned reference wraps the argument of a function with named
+  parameters (`f(x) = ...`) in a root-clock annotation, `clocked(H, x)`
+  (`faust -norm` prints `*(0.005f, clocked(H, *(1.3333334f, clocked(H,
+  IN[0]))))` for `f(x) = floor(x/200); process = _*4/3 : f;`). The normal
+  form treats the annotation as an opaque factor, so constants on either
+  side are not merged and a common factor across it is not extracted:
+  `f(x) = x - x'` applied to `440*s` stays `440*s - 440*s'`. The same
+  expressions written with `_` instead of a named parameter are
+  normalized. Faust 2.95.5 normalizes both forms.
+- faust-rs leaves the root clock implicit (DIFF-BEH-032) and normalizes
+  across the argument, as Faust 2.95.5 does: one constant
+  `0.006666666666666666 * x`, one factor `440 * (s - s')`.
+- Compatibility impact: the results differ by rounding, an ulp or so per
+  regrouped product, and more where the program amplifies it:
+  - `shakfu/cyfaust` `quantizedChords.dsp`: `qu.quantize` takes
+    `floor(log(x/200)/log(2))`. At `x = 400` the reference computes
+    `0.005 * (1.3333333333333333 * 300) = 2`, faust-rs
+    `0.006666666666666666 * 300 = 1.9999999999999998`, and the note falls
+    an octave lower (377.55 Hz instead of 400 Hz) from the first sample;
+  - `elaforge/karya` `sine_ui.dsp`: the `si.smooth` of a pitch left at its
+    default (`ba.midikey2hz(440)`, 8.6e11 Hz) differs by an ulp, which the
+    oscillator turns into noise-like output differences under clang's
+    default FMA contraction; built with `-ffp-contract=off`, the two
+    programs give the same impulse test, bit for bit.
+- Found by `scripts/powered_by_faust_diff.py --impulse` (journal
+  2026-12-04). Evidence: `products_normalize_across_the_argument_of_a_named_function`
+  in `crates/compiler/tests/powered_by_faust_impulse.rs`.
 
 ### DIFF-BACK-006 — headers and libraries of foreign functions in C and C++
 

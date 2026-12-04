@@ -808,6 +808,23 @@ impl<'a> SignalToFirLower<'a> {
         // Read directly from the recursion array at offset `amount + k`,
         // eliminating the separate fVec buffer and per-sample copy.
         if let Some(rec_delay_ref) = self.resolve_recursion_delay_ref(value)? {
+            // A read that can land on delay 0 reads the slot the body pass
+            // writes this sample, so the pass must come first. The schedule
+            // orders the projection before this delay (immediate edge,
+            // `delay_dependencies`), but a delay line whose writer is lowered
+            // on demand at an earlier delayed reader brings this read there,
+            // ahead of the projection's own position. C++ `generateDelayAccess`
+            // never lowers its source and writes every delay line at the
+            // source's schedule position; lowering the projection here, as
+            // the plain path below lowers `value`, gives the same order.
+            if rec_delay_ref.implicit_delay == 0
+                && self
+                    .sig_types
+                    .get(&amount)
+                    .is_none_or(|amount_type| amount_type.interval().lo() < 1.0)
+            {
+                let _ = self.lower_signal(value)?;
+            }
             let total_delay =
                 usize::try_from(delay).unwrap_or(usize::MAX) + rec_delay_ref.implicit_delay;
             match rec_delay_ref.carrier.strategy {
