@@ -33,9 +33,11 @@ third-party DSP or library copies are committed); only this script is.
 Safety: the cloned repositories are untrusted. The script only reads `.dsp`
 and `.lib` files from them (symbolic links are skipped), never runs their build
 scripts, and `git clone` runs no repository hook. The impulse stage does build
-and run native code generated from those DSPs; programs that use `ffunction`,
-`fconstant` or `fvariable` (arbitrary C symbols) or `soundfile` are skipped by
-that stage unless `--allow-foreign` is given.
+and run native code generated from those DSPs; programs whose generated code
+uses a symbol declared by `ffunction`, `fconstant` or `fvariable` (arbitrary C
+symbols), in the `.dsp` or in a project library it imports, are skipped by
+that stage unless `--allow-foreign` is given. A declared symbol the program
+never uses does not reach the generated code and does not skip it.
 
 Usage (from the faust-rs checkout, after `cargo build --release -p compiler`):
 
@@ -110,7 +112,10 @@ DEFAULT_EXCLUDE = {
     "github.com/billydm/firewheel",
     "github.com/fedden/renderman",
 }
-FOREIGN_RE =re.compile(r"\b(ffunction|fconstant|fvariable|soundfile)\s*\(")
+FOREIGN_DECL_RE = re.compile(r"\b(?:ffunction|fconstant|fvariable)\s*\(\s*([^,(]*)")
+C_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+IMPORT_RE = re.compile(r"\b(?:import|library|component)\s*\(\s*\"([^\"]+)\"")
+COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 MAX_DSP_BYTES = 2 * 1024 * 1024
 
 
@@ -307,6 +312,67 @@ class Config:
     precision: Optional[str]
 
 
+def foreign_decls(dsp: Dsp, incs: List[str], faustlibs: Path) -> Dict[str, str]:
+    """The C names declared by `ffunction`/`fconstant`/`fvariable`, with the
+    file declaring each.
+
+    Scans the `.dsp` and, transitively, every file it reaches through
+    `import`, `library` or `component`, resolved like the compilers do: first
+    next to the importing file, then in the `-I` directories. A foreign
+    declaration in a project library (guitarix `valve.h`, abdication
+    `tr_read`) needs headers or symbols the impulse build does not have, as
+    much as one written in the `.dsp` itself.
+
+    The standard libraries are not scanned: a file resolved in `faustlibs`, or
+    named like one of its files (a vendored copy of `maths.lib`), only declares
+    C library functions, which the impulse build links. Comments are ignored;
+    symbolic links and unresolved names are not followed.
+    """
+    std = {f.name for f in faustlibs.glob("*.lib")} if faustlibs.is_dir() else set()
+    search = [Path(incs[i + 1]) for i in range(0, len(incs) - 1, 2)]
+    names: Dict[str, str] = {}
+    seen = set()
+    todo = [dsp.path]
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        try:
+            text = COMMENT_RE.sub("", path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        for head in FOREIGN_DECL_RE.findall(text):
+            # `float sinf|sin|sinl` or `int fSamplingFreq`: the last word, one
+            # name per precision.
+            for name in head.split()[-1].split("|") if head.split() else []:
+                if C_IDENT_RE.fullmatch(name):
+                    names.setdefault(name, str(path))
+        for name in IMPORT_RE.findall(text):
+            for d in [path.parent, *search]:
+                cand = d / name
+                if cand.is_file():
+                    if not (cand.is_symlink() or cand.name in std or faustlibs in cand.parents):
+                        todo.append(cand)
+                    break
+    return names
+
+
+def foreign_use(code: str, decls: Dict[str, str]) -> Optional[str]:
+    """What makes the generated C++ foreign, or None.
+
+    Only a foreign symbol that reaches the generated code counts: a library
+    that declares `ffunction`s the program never calls is built and compared,
+    and no C symbol it names is ever compiled. `soundfile` is not foreign: it
+    names no C symbol, and the impulse architecture provides its sound file
+    fixture (`faustrs_soundfile_fixture.h`).
+    """
+    for name, where in decls.items():
+        if re.search(rf"\b{re.escape(name)}\b", code):
+            return f"`{name}` declared in {where}"
+    return None
+
+
 def classify(cpp: Outcome, rs: Outcome) -> str:
     if "panicked at" in rs.stderr or rs.returncode == 101:
         return "rs-panic"
@@ -363,6 +429,7 @@ def process(dsp: Dsp, cfg: Config) -> Dict[str, str]:
     log: List[str] = []
     outcomes = {}
     lines: Dict[str, int] = {}
+    code: Dict[str, str] = {}
     for side, compiler in (("cpp", cfg.faust_cpp), ("rs", cfg.faust_rs)):
         target = out_dir / f"{key}.{side}.cpp"
         cmd = [compiler, "-lang", "cpp", "-double", *incs, str(dsp.path), "-o", str(target)]
@@ -370,16 +437,20 @@ def process(dsp: Dsp, cfg: Config) -> Dict[str, str]:
         o = outcomes[side]
         log.append(f"$ {' '.join(cmd)}\nrc={o.returncode} time={o.seconds:.3f}s\n{o.stderr}")
         if o.returncode == 0 and target.is_file():
-            with open(target, "rb") as fh:
-                lines[side] = sum(1 for _ in fh)
+            code[side] = target.read_text(encoding="utf-8", errors="replace")
+            lines[side] = code[side].count("\n")
         target.unlink(missing_ok=True)
     cpp, rs = outcomes["cpp"], outcomes["rs"]
     cls = classify(cpp, rs)
     imp = ""
     if cfg.impulse and cls == "ok":
-        text = dsp.path.read_text(encoding="utf-8", errors="replace")
-        if not cfg.allow_foreign and FOREIGN_RE.search(text):
+        foreign = None
+        if not cfg.allow_foreign:
+            decls = foreign_decls(dsp, incs, cfg.faustlibs)
+            foreign = foreign_use(code.get("cpp", ""), decls) or foreign_use(code.get("rs", ""), decls)
+        if foreign:
             imp = "skipped-foreign"
+            log.append(f"impulse skipped: {foreign}")
         else:
             imp = impulse(dsp, key, cfg, incs, log)
     (cfg.work / "logs" / f"{key}.log").write_text("\n".join(log), encoding="utf-8")
@@ -535,7 +606,7 @@ def main() -> int:
                     help="impulse frames (60000 = the full 4-pass protocol of make cpp)")
     ap.add_argument("--precision", help="filesCompare tolerance (default 2e-06)")
     ap.add_argument("--allow-foreign", action="store_true",
-                    help="build and run DSPs using ffunction/fconstant/fvariable/soundfile")
+                    help="build and run DSPs whose generated code uses ffunction/fconstant/fvariable symbols")
     ap.add_argument("--cpp-tests", default=os.environ.get(
         "CPP_TESTS", str(Path.home() / "Developpements/RUST/faust/tests/impulse-tests")),
         help="C++ Faust tests/impulse-tests (controlTools.h), as in common.mk")
