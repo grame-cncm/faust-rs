@@ -221,14 +221,28 @@ in the body (`ba.time`, an oscillator, a table read, a delayed signal, a
 advancing in fire time, even when the same definition is also used outside:
 the compiler annotates every stateful primitive built inside a domain with
 that domain, so the two instances never share their state. What reaches the
-body from outside as a *value* — a block input, a lambda parameter bound
-outside — is the outer signal sampled at the firing.
+body from outside as a *value* — a block input, or the parameter of a lambda
+bound to an input (`r : \(v).(…)`) — is the outer signal sampled at the
+firing.
 
 ```faust
 t = ba.time;
 process = (clock, t) : ondemand(\(u).(u, float(t)));
 // u       : the audio-rate time, sampled at each firing
 // float(t): a fresh counter of firings
+```
+
+An argument passed by application, `g(r)`, is not a value. Application
+substitutes the expression `r` into the body, where it is written like any
+other text, so its state is built again in the body's domain. The C++
+reference behaves the same way. To read the outer instance of a stateful
+signal, pass it as a block input.
+
+```faust
+g(v) = (clock, 0) : ondemand(\(z).(z + v));
+process = g(t), (t : \(v).((clock, 0) : ondemand(\(z).(z + v))));
+// g(t)        : t substituted into the body, a fresh counter of firings
+// t : \(v).(…): t bound to the lambda's input, sampled at each firing
 ```
 
 ## 4. Typical use cases
@@ -473,7 +487,9 @@ seed, the loss, and the update in the **same** domain.
 A definition referenced inside a body is re-instantiated in the body's
 domain (section 3): `ba.time` inside a block counts firings, and the same
 `x @ n` written inside and outside a block are two delay lines. A block
-input, or a lambda parameter bound outside, is sampled at the firing. Table
+input, or the parameter of a lambda bound to an input, is sampled at the
+firing; an argument passed by application (`g(x)`) is substituted into the
+body and re-instantiated with it. Table
 generators are the exception by nature: a table is filled once, outside
 every domain, wherever it is read.
 

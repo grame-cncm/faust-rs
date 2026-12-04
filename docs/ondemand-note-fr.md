@@ -234,15 +234,29 @@ du corps, avec son propre état qui avance en temps de déclenchement, même si 
 même définition est aussi utilisée à l'extérieur : le compilateur annote
 chaque primitive à état construite dans un domaine avec ce domaine, si bien
 que les deux instances ne partagent jamais leur état. Ce qui atteint le corps
-depuis l'extérieur comme une *valeur* — une entrée du bloc, un paramètre de
-lambda lié à l'extérieur — est le signal extérieur échantillonné au
-déclenchement.
+depuis l'extérieur comme une *valeur* — une entrée du bloc, ou le paramètre
+d'une lambda liée à une entrée (`r : \(v).(…)`) — est le signal extérieur
+échantillonné au déclenchement.
 
 ```faust
 t = ba.time;
 process = (clock, t) : ondemand(\(u).(u, float(t)));
 // u        : le temps audio, échantillonné à chaque déclenchement
 // float(t) : un nouveau compteur de déclenchements
+```
+
+Un argument passé par application, `g(r)`, n'est pas une valeur.
+L'application substitue l'expression `r` dans le corps, où elle est écrite
+comme n'importe quel autre texte, si bien que son état est construit à
+nouveau dans le domaine du corps. La référence C++ se comporte de la même
+façon. Pour lire l'instance extérieure d'un signal à état, il faut la passer
+comme entrée du bloc.
+
+```faust
+g(v) = (clock, 0) : ondemand(\(z).(z + v));
+process = g(t), (t : \(v).((clock, 0) : ondemand(\(z).(z + v))));
+// g(t)         : t substitué dans le corps, un nouveau compteur de déclenchements
+// t : \(v).(…) : t lié à l'entrée de la lambda, échantillonné à chaque déclenchement
 ```
 
 ## 4. Cas d'utilisation typiques
@@ -496,8 +510,10 @@ mise à jour dans le **même** domaine.
 Une définition référencée dans un corps est réinstanciée dans le domaine du
 corps (section 3) : `ba.time` dans un bloc compte les déclenchements, et le
 même `x @ n` écrit dans et hors d'un bloc fait deux lignes de retard. Une
-entrée du bloc, ou un paramètre de lambda lié à l'extérieur, est échantillonné
-au déclenchement. Les générateurs de tables sont l'exception par nature : une
+entrée du bloc, ou le paramètre d'une lambda liée à une entrée, est
+échantillonné au déclenchement ; un argument passé par application (`g(x)`)
+est substitué dans le corps et réinstancié avec lui. Les générateurs de
+tables sont l'exception par nature : une
 table est remplie une fois, hors de tout domaine, où qu'elle soit lue.
 
 Un `rad` dont la perte et les graines vivent dans un corps tourne dans le
