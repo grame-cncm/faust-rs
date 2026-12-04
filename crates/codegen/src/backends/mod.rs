@@ -31,6 +31,7 @@
 //!   Rust-native options/results).
 
 pub(crate) mod c_family;
+pub(crate) mod c_minmax;
 pub(crate) mod faust_api;
 pub(crate) mod literals;
 pub(crate) mod module_view;

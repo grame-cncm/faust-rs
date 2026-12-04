@@ -855,7 +855,14 @@ pub(crate) fn emit_value_common<E>(
                 (Err(err), _, _) | (_, Err(err), _) | (_, _, Err(err)) => Err(err),
             }
         }
-        FirMatch::FunCall { name, args, .. } => {
+        FirMatch::FunCall { name, args, typ } => {
+            // A real `max`/`min` is a `faustmax*`/`faustmin*` helper, its
+            // operands possibly swapped (upstream Faust 2.95, `minmax`).
+            let (callee, args) = match super::c_minmax::real_min_max_call(store, &name, &args, &typ)
+            {
+                Some((helper, ordered)) => (helper, ordered.to_vec()),
+                None => ((ctx.fun_name)(&name), args),
+            };
             let mut rendered = Vec::with_capacity(args.len());
             for arg in args {
                 match (ctx.recurse)(arg) {
@@ -863,11 +870,7 @@ pub(crate) fn emit_value_common<E>(
                     Err(err) => return Some(Err(err)),
                 }
             }
-            Ok(format!(
-                "{}({})",
-                (ctx.fun_name)(&name),
-                rendered.join(", ")
-            ))
+            Ok(format!("{callee}({})", rendered.join(", ")))
         }
         FirMatch::NullValue { .. } => Ok(ctx.syntax.null_value.to_owned()),
         FirMatch::LoadSoundfileLength { var, part } => match (ctx.recurse)(part) {

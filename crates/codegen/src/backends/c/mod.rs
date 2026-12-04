@@ -258,6 +258,11 @@ fn generate_c_module_step(
         mem0.is_some(),
         &crate::backends::c_family::ForeignDependencies::of(store, module_id),
     );
+    // The real max and min (maximumNumber/minimumNumber), before the bit
+    // helpers as in upstream `CCodeContainer::produceClass` (Faust 2.95).
+    if crate::backends::c_minmax::module_uses_real_min_max(store, module_id) {
+        crate::backends::c_minmax::emit_min_max_helpers(&mut out, false);
+    }
     // `-ftz 2` reads the exponent bits of real values (issue #1407): the
     // helpers follow the integer-wrap ones, as in C++ `produceClass`.
     if crate::backends::c_family::module_uses_bitcast(store, module_id) {

@@ -369,6 +369,11 @@ fn generate_cpp_module_step(
     if crate::backends::c_family::module_uses_bitcast(store, module_id) {
         crate::backends::c_family::emit_float_bits_helpers(&mut out, false);
     }
+    // The real max and min (maximumNumber/minimumNumber), after the bit
+    // helpers as in upstream `CPPCodeContainer::produceClass` (Faust 2.95).
+    if crate::backends::c_minmax::module_uses_real_min_max(store, module_id) {
+        crate::backends::c_minmax::emit_min_max_helpers(&mut out, true);
+    }
     if let Some(namespace) = options.namespace.as_deref() {
         let _ = writeln!(out, "namespace {namespace} {{");
         let _ = writeln!(out);
