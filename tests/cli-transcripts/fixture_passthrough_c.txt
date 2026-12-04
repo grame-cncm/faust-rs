@@ -1,6 +1,6 @@
 /* ------------------------------------------------------------
 name: "passthrough"
-Code generated with Faust 0.9.7 (https://faust.grame.fr)
+Code generated with Faust 0.9.8 (https://faust.grame.fr)
 Compilation options: -lang c -single
 ------------------------------------------------------------ */
 
