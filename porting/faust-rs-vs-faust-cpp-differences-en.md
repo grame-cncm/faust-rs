@@ -891,7 +891,9 @@ to `FaustInstallPaths`. Evidence: `crates/compiler/tests/cli_architecture_paths.
 
 ### DIFF-BEH-019 — a signal proved constant by its interval keeps its widgets
 
-- Status: `parity-gap`, 2026-10-10; samples impact added 2026-12-04.
+- Status: `parity-gap`, 2026-10-10; samples impact added 2026-12-04. Kept
+  as a recorded gap by user decision (2026-12-04): `newConstantPropagation`
+  is not ported for now.
 - C++ `1aafc196a` (2026-10-06, first released in 2.90.4) runs
   `newConstantPropagation` in `InstructionsCompiler::prepare`, as the `ocpp`
   compiler has done since 2024. The pinned reference runs it too, in
