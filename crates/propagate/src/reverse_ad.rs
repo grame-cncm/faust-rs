@@ -43,7 +43,8 @@
 //! - unary trig/exp/log/sqrt/abs and inverse-trig (Acos/Asin/Atan),
 //! - binary math `Pow`, `Atan2`, `Fmod`, `Remainder`,
 //! - `Min`/`Max` via primal comparison,
-//! - `Select2` routes adjoint to the chosen branch,
+//! - `Select2` routes adjoint to the chosen branch, and the nodes below a
+//!   branch it may not choose get the strong zero ([`rad_strong_zero`]),
 //! - `IntCast` (zero) and `FloatCast` (forward),
 //! - bargraphs: the identity on their signal, the meter being a side effect,
 //!   so the adjoint passes through, as the tangent does under FAD (and in the
@@ -149,7 +150,8 @@ use signals::{
     BinOp, BlockRevPolicy, SigBuilder, SigId, SigMatch,
     ad_rules::{
         RadBinaryMathRule, RadUnaryMathRule, rad_binary_contributions, rad_binary_math_rule,
-        rad_binop_contributions, rad_binop_rule, rad_unary_contribution, rad_unary_math_rule,
+        rad_binop_contributions, rad_binop_rule, rad_routes_by_branch, rad_strong_zero,
+        rad_unary_contribution, rad_unary_math_rule,
     },
     match_sig,
 };
@@ -174,6 +176,14 @@ struct ReverseADTransform<'a> {
     visited: AHashSet<SigId>,
     /// Accumulated adjoint per visited node.
     adjoints: AHashMap<SigId, SigId>,
+    /// Nodes below an operand that `select2`, `min` or `max` may not choose:
+    /// their adjoint can be exactly 0 while their partials are non-finite,
+    /// so their contributions go through [`rad_strong_zero`].
+    gated: AHashSet<SigId>,
+    /// While `Some`, [`Self::add_adjoint`] records `(target, contribution)`
+    /// here instead of accumulating, so that the caller can gate the terms
+    /// of one node before adding them.
+    captured: Option<Vec<(SigId, SigId)>>,
 }
 
 impl<'a> ReverseADTransform<'a> {
@@ -188,6 +198,8 @@ impl<'a> ReverseADTransform<'a> {
             postorder: Vec::new(),
             visited: AHashSet::new(),
             adjoints: AHashMap::new(),
+            gated: AHashSet::new(),
+            captured: None,
         }
     }
 
@@ -408,6 +420,10 @@ impl<'a> ReverseADTransform<'a> {
     /// `target_bar = target_bar + contribution`, with cheap zero-folding so
     /// `0 + x` becomes `x` instead of materializing a redundant Add.
     fn add_adjoint(&mut self, target: SigId, contribution: SigId) {
+        if let Some(captured) = self.captured.as_mut() {
+            captured.push((target, contribution));
+            return;
+        }
         match self.adjoints.get(&target).copied() {
             None => {
                 self.adjoints.insert(target, contribution);
@@ -633,6 +649,38 @@ impl<'a> ReverseADTransform<'a> {
         }
     }
 
+    /// [`Self::propagate_adjoint`] with the strong zero below branch choices.
+    ///
+    /// The operands of a `select2`, `min` or `max`, and every node below a
+    /// gated node, are gated. The reverse postorder visits every parent of a
+    /// node before the node, so its gated status is final when it is
+    /// visited. The contributions of a gated node are
+    /// `rad_strong_zero(y_bar, c)`, except a bare `y_bar` (an identity
+    /// partial), which is already 0 where `y_bar` is. Nodes outside any
+    /// branch keep their plain contributions.
+    fn propagate_gated_adjoint(&mut self, y: SigId, y_bar: SigId) -> Result<(), PropagateError> {
+        let gated = self.gated.contains(&y);
+        let routes = rad_routes_by_branch(&match_sig(self.arena, y));
+        if !gated && !routes {
+            return self.propagate_adjoint(y, y_bar);
+        }
+        self.captured = Some(Vec::new());
+        let result = self.propagate_adjoint(y, y_bar);
+        let terms = self.captured.take().unwrap_or_default();
+        result?;
+        for (target, contribution) in terms {
+            let contribution = if gated && contribution != y_bar {
+                let mut b = SigBuilder::new(self.arena);
+                rad_strong_zero(&mut b, y_bar, contribution)
+            } else {
+                contribution
+            };
+            self.gated.insert(target);
+            self.add_adjoint(target, contribution);
+        }
+        Ok(())
+    }
+
     /// Drives the three passes and returns the bundled
     /// `[primals…, adjoint(seeds)…]` output list.
     fn run(&mut self, primals: &[SigId], seeds: &[SigId]) -> Result<Vec<SigId>, PropagateError> {
@@ -657,7 +705,7 @@ impl<'a> ReverseADTransform<'a> {
                 // before we visit it. Skip defensively.
                 continue;
             };
-            self.propagate_adjoint(y, y_bar)?;
+            self.propagate_gated_adjoint(y, y_bar)?;
         }
 
         let zero = SigBuilder::new(self.arena).real(0.0);

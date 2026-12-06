@@ -1139,6 +1139,39 @@ process = fad(select2(a > 0.0, pow(a, b), b), (a, b));
     assert_rad_matches_fad("rad-vs-fad-pow-select2", 1, 2, 4, 1.0e-5, rad, fad);
 }
 
+/// The branch a `select2`, a `min` or a `max` does not take may have a
+/// non-finite partial derivative (`log(0)`, `1/0`). Its adjoint is 0, and the
+/// gradient must stay 0 there, as the FAD tangent does: `0 * inf` must not
+/// turn into a NaN gradient (strong zero).
+#[test]
+fn rad_vs_fad_parity_on_non_finite_untaken_branch() {
+    for (stem, body) in [
+        ("select2-log", "select2(x > 0.0, 0.0, g * log(x))"),
+        ("select2-div", "select2(x != 0.0, 0.0, g / x)"),
+        ("max-log", "max(0.0, g * log(x))"),
+        ("min-log", "min(0.0, 0.0 - g * log(x))"),
+    ] {
+        let source = |mode: &str| {
+            format!(
+                r#"
+g = hslider("g", 1.0, 0.5, 2.0, 0.001);
+x = hslider("x", 0.0, -1.0, 1.0, 0.001);
+process = {mode}({body}, g);
+"#
+            )
+        };
+        assert_rad_matches_fad(
+            &format!("rad-vs-fad-non-finite-{stem}"),
+            1,
+            1,
+            4,
+            1.0e-5,
+            || source("rad"),
+            || source("fad"),
+        );
+    }
+}
+
 // -----------------------------------------------------------------------
 // Corpus-driven smoke tests
 // -----------------------------------------------------------------------
@@ -1851,6 +1884,39 @@ fn rad_select2_in_recursive_body_bra_total_grad_matches_fd() {
                    t = (+(1) ~ _) % 2;
                    y = c : +~sin;
                    process = select2(t, y * y, 0.5 * y * y);"#,
+                s[0]
+            )
+        },
+    );
+}
+
+/// The same strong zero in the block reverse sweep: inside a recursive body,
+/// the branch `select2` does not take reads `log(0)` every other sample, and
+/// the block total gradient stays finite and matches a finite difference.
+#[test]
+fn rad_select2_non_finite_untaken_branch_in_recursive_body_matches_fd() {
+    assert_bra_block_total_grad_matches_fd(
+        "rad-select2-non-finite-one-pole",
+        1,
+        8,
+        &[0.1],
+        &[5e-4],
+        5e-2,
+        |s| {
+            format!(
+                r#"c = hslider("c", {}, -0.9, 0.9, 0.001);
+                   t = (+(1) ~ _) % 2;
+                   y = c : +~sin;
+                   process = rad(select2(t, y * y, c * log(t)), c);"#,
+                s[0]
+            )
+        },
+        |s| {
+            format!(
+                r#"c = hslider("c", {}, -0.9, 0.9, 0.001);
+                   t = (+(1) ~ _) % 2;
+                   y = c : +~sin;
+                   process = select2(t, y * y, c * log(t));"#,
                 s[0]
             )
         },

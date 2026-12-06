@@ -45,6 +45,8 @@ use crate::signal_fir::module::match_sym_ref;
 use crate::signal_fir::module::rad_binary_math_rule;
 use crate::signal_fir::module::rad_binop_contributions;
 use crate::signal_fir::module::rad_binop_rule;
+use crate::signal_fir::module::rad_routes_by_branch;
+use crate::signal_fir::module::rad_strong_zero;
 use crate::signal_fir::module::rad_unary_math_rule;
 use crate::signal_fir::module::tree_to_int;
 
@@ -544,16 +546,7 @@ impl<'a> SignalToFirLower<'a> {
 
         // 4. Backward propagation in reverse postorder. A seed's adjoint is
         //    the gradient itself; nothing flows below it.
-        for &sig in postorder.iter().rev() {
-            if stops.contains(&sig) {
-                continue;
-            }
-            let y_bar = match adj.get(&sig).copied() {
-                Some(fir) => fir,
-                None => continue,
-            };
-            self.propagate_bra_adj(sig, y_bar, &mut adj, group)?;
-        }
+        self.propagate_bra_postorder(&postorder, &stops, &mut adj, group)?;
 
         // 5. Cache gradient FirIds.
         for (j, &seed) in seed_sigs.iter().enumerate() {
@@ -564,6 +557,58 @@ impl<'a> SignalToFirLower<'a> {
             self.bra.grad_cache.insert((group, j), grad);
         }
 
+        Ok(())
+    }
+
+    /// Step 4 of [`Self::ensure_bra_backward_sweep`]: walks `postorder` in
+    /// reverse and propagates each node's adjoint to its children, stopping
+    /// at the seeds (`stops`), whose adjoint is the gradient.
+    fn propagate_bra_postorder(
+        &mut self,
+        postorder: &[SigId],
+        stops: &HashSet<SigId>,
+        adj: &mut std::collections::HashMap<SigId, FirId>,
+        group: SigId,
+    ) -> Result<(), SignalFirError> {
+        let real_ty = self.real_ty.clone();
+        // Strong zero below branch choices, as in the symbolic sweep
+        // (`reverse_ad.rs`): the operands of a `select2`, `min` or `max`,
+        // and every node below a gated node, are gated, and the terms a
+        // gated node contributes are `rad_strong_zero(y_bar, term)`, so
+        // that the branch not taken at this sample, whose adjoint is 0,
+        // contributes 0 even where its partials are non-finite. The
+        // reverse postorder visits the parents of a node first, so its
+        // gated status is final when it is visited.
+        let mut gated: HashSet<SigId> = HashSet::new();
+        for &sig in postorder.iter().rev() {
+            if stops.contains(&sig) {
+                continue;
+            }
+            let y_bar = match adj.get(&sig).copied() {
+                Some(fir) => fir,
+                None => continue,
+            };
+            let is_gated = gated.contains(&sig);
+            if !is_gated && !rad_routes_by_branch(&match_sig(self.arena, sig)) {
+                self.propagate_bra_adj(sig, y_bar, adj, group)?;
+                continue;
+            }
+            let mut local: HashMap<SigId, FirId> = HashMap::new();
+            self.propagate_bra_adj(sig, y_bar, &mut local, group)?;
+            // Sorted, so that the emitted sums do not depend on hash order.
+            let mut terms: Vec<(SigId, FirId)> = local.into_iter().collect();
+            terms.sort_unstable_by_key(|&(target, _)| target);
+            for (target, term) in terms {
+                let term = if is_gated && term != y_bar {
+                    let mut b = FirRadFormulaBuilder::new(self, real_ty.clone());
+                    rad_strong_zero(&mut b, y_bar, term)
+                } else {
+                    term
+                };
+                gated.insert(target);
+                Self::add_to_adjoint(&mut self.store, adj, target, term, real_ty.clone());
+            }
+        }
         Ok(())
     }
 

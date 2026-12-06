@@ -2523,6 +2523,8 @@ fn rad_binary_contributions
 fn rad_binary_math_rule
 fn rad_binop_contributions
 fn rad_binop_rule
+fn rad_routes_by_branch
+fn rad_strong_zero
 fn rad_unary_contribution
 fn rad_unary_math_rule
 fn simplify_fir

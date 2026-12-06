@@ -127,6 +127,10 @@ impl RadFormulaBuilder for FirRadFormulaBuilder<'_, '_> {
         self.binop(FirBinOp::Ge, x, y, FirType::Int32)
     }
 
+    fn eq(&mut self, x: Self::Value, y: Self::Value) -> Self::Value {
+        self.binop(FirBinOp::Eq, x, y, FirType::Int32)
+    }
+
     fn select_nonzero(
         &mut self,
         cond: Self::Value,

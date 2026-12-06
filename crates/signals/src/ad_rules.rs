@@ -105,6 +105,7 @@ pub trait RadFormulaBuilder {
     fn le(&mut self, x: Self::Value, y: Self::Value) -> Self::Value;
     fn gt(&mut self, x: Self::Value, y: Self::Value) -> Self::Value;
     fn ge(&mut self, x: Self::Value, y: Self::Value) -> Self::Value;
+    fn eq(&mut self, x: Self::Value, y: Self::Value) -> Self::Value;
     /// Selects `when_true` when `cond != 0`, otherwise `when_false`.
     ///
     /// This semantic wrapper hides the historical argument-order difference
@@ -196,6 +197,10 @@ impl RadFormulaBuilder for SigBuilder<'_> {
 
     fn ge(&mut self, x: Self::Value, y: Self::Value) -> Self::Value {
         SigBuilder::ge(self, x, y)
+    }
+
+    fn eq(&mut self, x: Self::Value, y: Self::Value) -> Self::Value {
+        SigBuilder::eq(self, x, y)
     }
 
     fn select_nonzero(
@@ -447,6 +452,38 @@ pub fn rad_binary_math_rule(sig: &SigMatch<'_>) -> Option<(RadBinaryMathRule, Si
         SigMatch::Remainder(x, y) => Some((RadBinaryMathRule::Remainder, x, y)),
         _ => None,
     }
+}
+
+/// Whether the reverse rule of `sig` routes its adjoint to one operand and
+/// sends exactly 0 to the other: `select2`, and `min`/`max` through their
+/// primal comparison.
+///
+/// The operand that is not chosen may have non-finite partial derivatives at
+/// that sample (`select2(x > 0, 0, g * log(x))` at `x = 0`). Its zero adjoint
+/// times such a partial is `0 * inf = NaN`, where the FAD tangent, selected
+/// rather than multiplied, is 0. Both reverse sweeps therefore apply
+/// [`rad_strong_zero`] to the contributions of every node below such an
+/// operand.
+pub fn rad_routes_by_branch(sig: &SigMatch<'_>) -> bool {
+    matches!(
+        sig,
+        SigMatch::Select2(..) | SigMatch::Min(..) | SigMatch::Max(..)
+    )
+}
+
+/// Strong zero: `contribution` where `y_bar != 0`, exactly `0` where
+/// `y_bar == 0`, so that a zero adjoint times a non-finite partial
+/// derivative contributes `0` instead of NaN (the `0 * inf = 0` convention of
+/// Enzyme's strong-zero mode). A NaN `y_bar` still propagates: `NaN == 0` is
+/// false.
+pub fn rad_strong_zero<B: RadFormulaBuilder>(
+    b: &mut B,
+    y_bar: B::Value,
+    contribution: B::Value,
+) -> B::Value {
+    let zero = b.zero();
+    let dead = b.eq(y_bar, zero);
+    b.select_nonzero(dead, zero, contribution)
 }
 
 /// Classifies a primitive binary operator for local reverse-AD dispatch.
@@ -786,9 +823,25 @@ mod tests {
         fn ge(&mut self, x: f64, y: f64) -> f64 {
             f64::from(u8::from(x >= y))
         }
+        fn eq(&mut self, x: f64, y: f64) -> f64 {
+            f64::from(u8::from(x == y))
+        }
         fn select_nonzero(&mut self, cond: f64, when_true: f64, when_false: f64) -> f64 {
             if cond != 0.0 { when_true } else { when_false }
         }
+    }
+
+    /// Strong zero: a zero adjoint times a non-finite partial gives 0, a
+    /// non-zero adjoint keeps its contribution, and a NaN adjoint still
+    /// propagates.
+    #[test]
+    fn ad_rules_strong_zero_gives_zero_only_for_a_zero_adjoint() {
+        let b = &mut F64Builder;
+        for partial in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            assert_eq!(rad_strong_zero(b, 0.0, 0.0 * partial), 0.0);
+        }
+        assert_eq!(rad_strong_zero(b, 2.0, 2.0 * 3.0), 6.0);
+        assert!(rad_strong_zero(b, f64::NAN, f64::NAN * 3.0).is_nan());
     }
 
     /// `tan' = 1 + tan²` built on the primal agrees with the analytic

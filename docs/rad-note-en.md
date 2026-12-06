@@ -213,6 +213,20 @@ selector.
 | `int_cast(x)` | no contribution (discontinuous truncation) |
 | `bit_cast(x)` | unsupported representation-level operation; RAD rejects it |
 
+**Strong zero below a branch choice.** The operand that `select2`, `min`
+or `max` does not take at a sample receives an adjoint of exactly 0, but its
+own partial derivatives may be non-finite there: in
+`select2(x > 0, 0, g * log(x))` at `x = 0`, the branch not taken holds
+`log(0) = -inf`, and `0 * -inf` is NaN. FAD selects the tangent instead of
+multiplying it, and gives 0. Both reverse sweeps therefore gate every node
+below such an operand (the operands themselves and, transitively, every node
+they contribute to): each term such a node contributes is
+`select2(y_bar == 0, term, 0)` (`ad_rules::rad_strong_zero`), the
+`0 * inf = 0` convention of Enzyme's strong-zero mode. A bare `y_bar` term
+is left as it is, and a NaN `y_bar` still propagates. Bodies with no
+`select2`, `min` or `max` are unchanged; in a Newton solver whose step
+limiter is a `select2`, the backward sweep costs about 20 % more.
+
 The symbolic sweep and the `BlockReverseAD` sweep apply the same `int_cast`
 rule, and FAD's tangent through `int` is zero too: `rad(int(10 * g)', g)`
 gives 0, not the straight-through 10 that the block sweep returned before
