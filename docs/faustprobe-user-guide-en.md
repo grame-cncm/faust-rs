@@ -589,7 +589,7 @@ render with a few descriptors, separated by commas:
 
 | Descriptor | Value |
 |---|---|
-| `loudness` | the loudest envelope frame, `10 log10(e_peak)` dBFS (`-inf` when silent) |
+| `loudness` | the loudest envelope frame, `10 log10(e_peak)` dBFS (`-inf` when silent); unweighted, on the mid: **not** BS.1770 loudness, for which see `lufs` below |
 | `attack` | start of the first frame reaching `0.81 e_peak` (90 % in amplitude), s |
 | `decay[:DB]` | from the loudest frame to the first later one at or below `e_peak - DB` dB, s; `decay` is `decay:30`; `NaN` when the window ends first |
 | `sustain:A..B` | mean energy of the frames lying wholly within `[A, B)` s, against the loudest, dB |
@@ -600,7 +600,7 @@ The definitions, which every number depends on:
 
 - Everything reads the **window** (the frames after `--skip`), and every time
   is in seconds from its first frame: start the note there.
-- The signal is the **mid**, the mean of the outputs, except for `width`.
+- The signal is the **mid**, the mean of the outputs, except for `width` and the loudness descriptors below.
 - The **envelope** is the mean of `mid²` over frames of `--describe-hop`
   seconds (default 0.01, rounded to whole samples) from the window's start; a
   last partial frame is left out. Times are whole frames: resolution one hop,
@@ -644,6 +644,89 @@ flatness and harmonicity, which that script also computes, are not here: the
 first depends on a floor and a band more than on the sound, the second needs
 a fundamental and a tolerance that are the study's choices. Compute them from
 `--out` renders.
+
+### Loudness: ITU-R BS.1770 and EBU R 128
+
+Six more descriptors measure loudness as broadcast and streaming normalize
+it, so that a level study needs no post-processing of `--out` renders:
+
+| Descriptor | Value |
+|---|---|
+| `lufs` | integrated loudness (EBU "I"), LUFS; `-inf` when no block passes the absolute gate |
+| `lufs-momentary` | the largest 400 ms loudness at any frame (EBU "max M"), LUFS |
+| `lufs-short` | the largest 3 s loudness at any frame (EBU "max S"), LUFS |
+| `lra` | loudness range of EBU Tech 3342, LU; `NaN` when no 3 s block passes its gates |
+| `sample-peak` | the largest sample magnitude of any output, dBFS |
+| `true-peak` | the same, oversampled (BS.1770 Annex 2), dBTP |
+
+The definitions:
+
+- They read the window, like the others, but **every output** rather than
+  the mid. Each output is K-weighted (BS.1770's head shelf and 38 Hz
+  high-pass, derived for the sample rate from libebur128's analog constants:
+  at 48 kHz they are the coefficients BS.1770 publishes), **from zero state
+  at the window's first frame**: the meter is reset where the measurement
+  starts, so `--skip` past a start-up transient keeps it out of the
+  filters too.
+- The loudness of a stretch is `-0.691 + 10 log10 Σ_i G_i z_i`, `z_i` the
+  mean square of K-weighted output `i` and `G_i` its weight.
+- `lufs`: blocks of 400 ms starting every 100 ms (`round(sr/10)` frames), a
+  last incomplete one discarded; the blocks above -70 LUFS, then those more
+  than 10 LU above their mean; the loudness of what is left.
+- `lufs-momentary`, `lufs-short`: ungated, at **every frame offset**, not on
+  the 100 ms grid (EBU Tech 3341 test 13: a 400 ms tone that starts between
+  grid points must still read its level).
+- `lra`: 3 s loudness every 100 ms, gates `>= -70` LUFS then `>= -20` LU
+  below their power mean, the 95th minus the 10th percentile by nearest
+  rank, as the MATLAB reference of Tech 3342.
+- `true-peak`: 4x oversampling below 96 kHz, 2x below 192 kHz, none above,
+  with a 49-tap Hann-windowed sinc. Every sample counts, but an
+  interpolated point only when the filter lies wholly within the window: a
+  window cut mid-signal is a step whose ringing would otherwise read up to
+  0.75 dB high. Inter-sample peaks within 6 frames of either edge are not
+  seen.
+- What cannot be measured is refused before any render: a window shorter
+  than 400 ms (`lufs`, `lufs-momentary`) or 3 s (`lufs-short`, `lra`), a
+  sample rate at or below 3364 Hz (the K shelf above Nyquist).
+
+**The weights.** BS.1770 weighs L, R and C by 1, the surrounds by 1.41, and
+leaves LFE out. A Faust program does not say which output is which, so the
+weights are `--lufs-weights G0,G1,...`, one per output. Without it every
+weight is 1 for a program of 1 to 3 outputs (mono, stereo, L/R/C), and a
+program of more outputs is refused (5.1 as L,R,C,LFE,Ls,Rs is
+`--lufs-weights 1,1,1,0,1.41,1.41`). What follows from the sum:
+
+- two equal outputs read **3.01 LU above one output alone**: a mono sound
+  duplicated to stereo is louder, by the standard, than its mono render;
+- `--lufs-weights 1,0` measures the first output alone, `2` a mono program
+  played on two loudspeakers (EBU R 128's "dual mono");
+- `x` and `-x` are not silence, as they are for the mid of `loudness`.
+
+```
+$ faustprobe --double --sr 48000 -n 192000 --in sine:1000 --quiet --describe lufs,lufs-momentary,true-peak gain.dsp
+# frames=192000 sr=48000 window=0..192000 (192000 frames)
+# out0: peak=0.5 rms=0.35355339059327373 dc=1.2214831287641707e-16 finite=yes peak_at=12
+# describe lufs=-9.024203573843753 lufs-momentary=-9.023679186525172 true-peak=-6.020599913279624
+```
+
+A 1 kHz sine at -6 dBFS on one output reads -9.02 LUFS: -6, minus 3.01 for
+one channel, plus the K-weighting's +0.007 dB at 1 kHz. On two equal
+outputs it would read -6.0.
+
+To measure what a given loudspeaker lets through, put its curve in Faust
+rather than in the tool, around the program under test, with the same
+`--set` and `--at`:
+
+```
+// phone.dsp: what a phone loudspeaker, which renders little below 400 Hz, lets through
+import("stdfaust.lib");
+process = component("app.dsp") : par(i, 2, fi.highpass(4, 400));
+```
+
+The values were checked against EBU Tech 3341 (2023, cases 1–6, 9, 10, 12,
+13, 15–23) and Tech 3342 (2023, cases 1–4), whose signals the unit tests of
+`probe::bs1770` synthesize; the "authentic programme" cases need EBU's
+files and are not in the tests.
 
 ## 8. Measuring aliasing and distortion
 

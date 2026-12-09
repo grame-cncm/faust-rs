@@ -42,6 +42,8 @@
 //! - [`schedule`] — frame-scheduled parameter changes and note events.
 //! - [`sweep`] — parameter sweeps and the reductions applied to each point.
 //! - [`spectrum`] — the radix-2 FFT behind the `f0` reduction.
+//! - [`bs1770`] — ITU-R BS.1770 loudness and true peak, EBU R 128 measures
+//!   (`--describe lufs`, ...); FFI-free.
 //! - [`describe`] — what a render sounds like: loudness, envelope times,
 //!   centroid, width (`--describe`); FFI-free.
 //! - [`number`] — the text of a number: round-trip at the program's width.
@@ -59,6 +61,7 @@
 
 pub mod audio_file;
 pub mod audio_out;
+pub(crate) mod bs1770;
 pub mod compare;
 pub mod describe;
 pub mod diagram;

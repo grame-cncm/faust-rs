@@ -1,0 +1,13 @@
+$ faustprobe --double --in zero -n 132300 --quiet --describe lufs,lra tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+# frames=132300 sr=44100 window=0..132300 (132300 frames)
+# out0: peak=0.0 rms=0.0 dc=0.0 finite=yes peak_at=none
+# describe lufs=-inf lra=NaN
+# note: lufs is -inf: every 400 ms block is below the absolute gate (-70 LUFS)
+# note: lra is NaN: no 3 s block is above its gates (-70 LUFS, then -20 LU)
+# note: every output is exactly zero over the window
+# note: input is `zero` and the program has 1 input(s)
+
+--- stderr
+

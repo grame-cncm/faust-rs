@@ -291,7 +291,9 @@ pub(crate) struct Args {
     pub(crate) f0: Option<f64>,
 
     /// Describe each render: `loudness`, `attack`, `decay[:DB]`,
-    /// `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`, separated by commas.
+    /// `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`, `lufs`,
+    /// `lufs-momentary`, `lufs-short`, `lra`, `sample-peak`, `true-peak`,
+    /// separated by commas.
     ///
     /// Computed on the window (after `--skip`), times in seconds from its
     /// first frame, on the mid (the mean of the outputs), in envelope frames
@@ -303,8 +305,34 @@ pub(crate) struct Args {
     /// outputs (dB). A sweep's rows get one column per descriptor, named as
     /// written here (`decay` is `decay:30`); a single render a `# describe`
     /// line; JSON a `describe` object.
+    ///
+    /// `loudness` is not BS.1770 loudness. The ITU-R BS.1770 / EBU R 128
+    /// measures read every output, K-weighted from the window's first frame,
+    /// summed with `--lufs-weights`: `lufs` the integrated loudness (400 ms
+    /// blocks every 100 ms, gates -70 LUFS and -10 LU), `lufs-momentary` and
+    /// `lufs-short` the largest 400 ms and 3 s loudness at any frame (LUFS),
+    /// `lra` the loudness range of EBU Tech 3342 (LU), `sample-peak` the
+    /// largest sample of any output (dBFS), `true-peak` the same oversampled
+    /// 4x below 96 kHz (dBTP).
     #[arg(long = "describe", value_name = "LIST")]
     pub(crate) describe: Option<String>,
+
+    /// BS.1770 weight of each output for `lufs`, `lufs-momentary`,
+    /// `lufs-short` and `lra`, one per output, separated by commas.
+    ///
+    /// Default 1 for each of 1 to 3 outputs (mono, stereo, L/R/C); a program
+    /// of more outputs must give them (5.1 as L,R,C,LFE,Ls,Rs is
+    /// `1,1,1,0,1.41,1.41`). Two equal outputs read 3.01 LU above one: `1,0`
+    /// measures the first output alone, `2` a mono program played on two
+    /// loudspeakers.
+    #[arg(
+        long = "lufs-weights",
+        value_name = "G0,G1,...",
+        value_delimiter = ',',
+        allow_negative_numbers = true,
+        requires = "describe"
+    )]
+    pub(crate) lufs_weights: Vec<f64>,
 
     /// Envelope frame of `--describe`, seconds.
     #[arg(
@@ -551,7 +579,7 @@ pub(crate) struct Args {
             "input", "skip", "every", "list_params", "bargraphs", "quiet", "precision",
             "out", "compare", "reference", "tolerance", "rel_tolerance",
             "compare_outputs", "checks", "fail_above", "sweeps", "points", "reduce", "f0",
-            "describe", "describe_hop", "describe_fft", "ats",
+            "describe", "describe_hop", "describe_fft", "lufs_weights", "ats",
             "notes", "chords", "nvoices", "effect", "voice_stop_level", "train",
             "loss_lane", "grad_lane", "optimizer", "lr", "blocks", "reset_per_block",
             "fd_check", "fd_step", "fd_tolerance", "train_verbose", "time", "freqresp",

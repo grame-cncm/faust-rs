@@ -1,0 +1,12 @@
+$ faustprobe --double --lufs-weights 1 tests/output/dsp/gain.dsp
+exit=2
+--- stdout
+
+--- stderr
+error: the following required arguments were not provided:
+  --describe <LIST>
+
+Usage: faustprobe --describe <LIST> --double --lufs-weights <G0,G1,...> <FILE>
+
+For more information, try '--help'.
+

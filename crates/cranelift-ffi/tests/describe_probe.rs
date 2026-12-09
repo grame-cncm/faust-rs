@@ -288,3 +288,74 @@ fn what_cannot_be_measured_is_refused_before_rendering() {
         assert!(stderr.contains(expected), "{args:?}: {stderr}");
     }
 }
+
+/// EBU Tech 3341 case 1 as a Faust program: a 1 kHz sine at -23.0 dBFS on
+/// both outputs.
+const TECH3341_CASE_1: &str = r#"
+SR = fconstant(int fSamplingFreq, <math.h>);
+n = (+(1) ~ _) - 1;
+process = 0.07079457843841379 * sin(6.283185307179586 * 1000 * n / SR) <: _, _;
+"#;
+
+#[test]
+fn the_ebu_reference_sine_reads_minus_23_lufs_at_every_rate() {
+    for sr in ["44100", "48000", "96000"] {
+        let frames = (3.5 * sr.parse::<f64>().unwrap()).to_string();
+        let (ok, stdout, stderr) = probe_source(
+            "tech3341_case_1",
+            TECH3341_CASE_1,
+            &[
+                "--double",
+                "--sr",
+                sr,
+                "-n",
+                &frames,
+                "--in",
+                "zero",
+                "--format",
+                "json",
+                "--describe",
+                "lufs,lufs-momentary,lufs-short,lra,sample-peak,true-peak",
+            ],
+        );
+        assert!(ok, "{stderr}");
+        let doc = json(&stdout);
+        let described = &doc["runs"][0]["describe"];
+        for name in ["lufs", "lufs-momentary", "lufs-short"] {
+            let value = number(&described[name]);
+            assert!((value + 23.0).abs() <= 0.1, "{name} at {sr} Hz: {value}");
+        }
+        assert!(number(&described["lra"]).abs() < 0.1, "{described}");
+        for name in ["sample-peak", "true-peak"] {
+            let value = number(&described[name]);
+            assert!((value + 23.0).abs() <= 0.02, "{name} at {sr} Hz: {value}");
+        }
+    }
+}
+
+#[test]
+fn one_output_of_two_equal_ones_is_three_db_softer() {
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            "--double",
+            "-n",
+            "44100",
+            "--in",
+            "zero",
+            "--format",
+            "json",
+            "--describe",
+            "lufs",
+        ];
+        args.extend_from_slice(extra);
+        let (ok, stdout, stderr) = probe_source("tech3341_case_1", TECH3341_CASE_1, &args);
+        assert!(ok, "{stderr}");
+        number(&json(&stdout)["runs"][0]["describe"]["lufs"])
+    };
+    let both = run(&[]);
+    let first = run(&["--lufs-weights", "1,0"]);
+    assert!(
+        (both - first - 10.0 * 2f64.log10()).abs() < 1e-9,
+        "{both} {first}"
+    );
+}

@@ -74,7 +74,9 @@ Options:
       --f0 <HZ>
           Fundamental in Hz for `--reduce sfdr` / `--reduce thd`
       --describe <LIST>
-          Describe each render: `loudness`, `attack`, `decay[:DB]`, `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`, separated by commas
+          Describe each render: `loudness`, `attack`, `decay[:DB]`, `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`, `lufs`, `lufs-momentary`, `lufs-short`, `lra`, `sample-peak`, `true-peak`, separated by commas
+      --lufs-weights <G0,G1,...>
+          BS.1770 weight of each output for `lufs`, `lufs-momentary`, `lufs-short` and `lra`, one per output, separated by commas
       --describe-hop <SECONDS>
           Envelope frame of `--describe`, seconds [default: 0.01]
       --describe-fft <N>

@@ -1,0 +1,9 @@
+$ faustprobe --double --in sine:1000 -n 44100 --sweep cutoff=500,2000 --describe lufs,sample-peak --lufs-weights 1,0 tests/output/dsp/filt.dsp
+exit=0
+--- stdout
+cutoff,lufs,sample-peak
+500,-14.162542056037905,-0.5240577290809894
+2000,-2.1060143181900557,0.9187666912689387
+
+--- stderr
+

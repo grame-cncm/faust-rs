@@ -3,5 +3,5 @@ exit=1
 --- stdout
 
 --- stderr
-faustprobe: unknown descriptor `brightness`; expected loudness, attack, decay[:DB], sustain:A..B, centroid[:A..B], width[:A..B]
+faustprobe: unknown descriptor `brightness`; expected loudness, attack, decay[:DB], sustain:A..B, centroid[:A..B], width[:A..B], lufs, lufs-momentary, lufs-short, lra, sample-peak, true-peak
 

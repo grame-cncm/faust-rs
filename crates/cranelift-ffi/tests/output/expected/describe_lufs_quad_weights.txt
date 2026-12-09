@@ -1,0 +1,12 @@
+$ faustprobe --double --in sine:1000 -n 17640 --quiet --describe lufs --lufs-weights 1,1,1,1.41 tests/output/dsp/quad.dsp
+exit=0
+--- stdout
+# frames=17640 sr=44100 window=0..17640 (17640 frames)
+# out0: peak=0.9999936564536103 rms=0.7071067811865448 dc=1.6832088758829472e-16 finite=yes peak_at=15424
+# out1: peak=0.9999936564536103 rms=0.7071067811865448 dc=1.6832088758829472e-16 finite=yes peak_at=15424
+# out2: peak=0.9999936564536103 rms=0.7071067811865448 dc=1.6832088758829472e-16 finite=yes peak_at=15424
+# out3: peak=0.9999936564536103 rms=0.7071067811865448 dc=1.6832088758829472e-16 finite=yes peak_at=15424
+# describe lufs=3.4432480181410687
+
+--- stderr
+

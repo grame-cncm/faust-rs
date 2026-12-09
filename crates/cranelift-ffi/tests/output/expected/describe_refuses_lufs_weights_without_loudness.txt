@@ -1,0 +1,7 @@
+$ faustprobe --double --describe true-peak --lufs-weights 1 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --lufs-weights weights the BS.1770 loudness descriptors (lufs, lufs-momentary, lufs-short, lra); none is asked
+

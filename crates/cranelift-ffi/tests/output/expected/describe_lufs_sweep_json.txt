@@ -1,0 +1,63 @@
+$ faustprobe --double --sr 48000 --in sine:1000 -n 19200 --sweep gain=0.1,1 --format json --describe lufs,lufs-momentary,true-peak tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+{
+  "dsp": "tests/output/dsp/gain.dsp",
+  "frames": 19200,
+  "reduce": null,
+  "runs": [
+    {
+      "channels": [
+        {
+          "dc": -1.727649056801339e-17,
+          "peak": 0.1,
+          "peak_at": 12,
+          "rms": 0.07071067811865525,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "describe": {
+        "lufs": -23.003895271123824,
+        "lufs-momentary": -23.003895271123962,
+        "true-peak": -20.0
+      },
+      "set": {
+        "gain": 0.1
+      },
+      "window": {
+        "frames": 19200,
+        "start": 0
+      }
+    },
+    {
+      "channels": [
+        {
+          "dc": -1.672331254957508e-16,
+          "peak": 1.0,
+          "peak_at": 12,
+          "rms": 0.7071067811865476,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "describe": {
+        "lufs": -3.0038952711238283,
+        "lufs-momentary": -3.0038952711237936,
+        "true-peak": 0.0
+      },
+      "set": {
+        "gain": 1.0
+      },
+      "window": {
+        "frames": 19200,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 48000
+}
+
+--- stderr
+

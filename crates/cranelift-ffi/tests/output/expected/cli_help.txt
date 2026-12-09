@@ -160,9 +160,16 @@ Options:
           Pins what the estimator would otherwise guess. Worth setting whenever the fundamental is known: a signal whose loudest partial is not the fundamental — a bright pluck, a filtered saw — is misread without it.
 
       --describe <LIST>
-          Describe each render: `loudness`, `attack`, `decay[:DB]`, `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`, separated by commas.
+          Describe each render: `loudness`, `attack`, `decay[:DB]`, `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`, `lufs`, `lufs-momentary`, `lufs-short`, `lra`, `sample-peak`, `true-peak`, separated by commas.
           
           Computed on the window (after `--skip`), times in seconds from its first frame, on the mid (the mean of the outputs), in envelope frames of `--describe-hop`: `loudness` is the loudest frame (dBFS), `attack` the start of the first frame at 90 % of its amplitude, `decay:DB` (default 30) the time from it down DB dB (`NaN` when not reached), `sustain:A..B` the level of the frames within `[A, B)` s against it (dB), `centroid` the spectral centroid (Hz, Hann window, hop of half a transform), `width` side against mid energy of two outputs (dB). A sweep's rows get one column per descriptor, named as written here (`decay` is `decay:30`); a single render a `# describe` line; JSON a `describe` object.
+          
+          `loudness` is not BS.1770 loudness. The ITU-R BS.1770 / EBU R 128 measures read every output, K-weighted from the window's first frame, summed with `--lufs-weights`: `lufs` the integrated loudness (400 ms blocks every 100 ms, gates -70 LUFS and -10 LU), `lufs-momentary` and `lufs-short` the largest 400 ms and 3 s loudness at any frame (LUFS), `lra` the loudness range of EBU Tech 3342 (LU), `sample-peak` the largest sample of any output (dBFS), `true-peak` the same oversampled 4x below 96 kHz (dBTP).
+
+      --lufs-weights <G0,G1,...>
+          BS.1770 weight of each output for `lufs`, `lufs-momentary`, `lufs-short` and `lra`, one per output, separated by commas.
+          
+          Default 1 for each of 1 to 3 outputs (mono, stereo, L/R/C); a program of more outputs must give them (5.1 as L,R,C,LFE,Ls,Rs is `1,1,1,0,1.41,1.41`). Two equal outputs read 3.01 LU above one: `1,0` measures the first output alone, `2` a mono program played on two loudspeakers.
 
       --describe-hop <SECONDS>
           Envelope frame of `--describe`, seconds

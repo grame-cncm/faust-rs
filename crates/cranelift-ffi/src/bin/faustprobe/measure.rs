@@ -44,12 +44,13 @@ impl Measures {
         let settings = DescribeSettings {
             hop_seconds: args.describe_hop,
             fft: args.describe_fft,
+            weights: (!args.lufs_weights.is_empty()).then(|| args.lufs_weights.clone()),
         };
         let sr = f64::from(sample_rate);
         let descriptors = match args.describe.as_deref() {
             Some(list) => {
                 let descriptors = parse_descriptors(list)?;
-                check(&descriptors, settings, outputs, window, sr)?;
+                check(&descriptors, &settings, outputs, window, sr)?;
                 descriptors
             }
             None => Vec::new(),
@@ -103,7 +104,7 @@ impl Measures {
         let described = if self.descriptors.is_empty() {
             Vec::new()
         } else {
-            describe(collected, self.sr, &self.descriptors, self.settings)
+            describe(collected, self.sr, &self.descriptors, &self.settings)
         };
         Measured { reduced, described }
     }
@@ -176,11 +177,8 @@ impl Measures {
             .collect();
         let mut lines = vec![format!("# describe {}", pairs.join(" "))];
         for (descriptor, value) in self.descriptors.iter().zip(&measured.described) {
-            if value.is_nan() {
-                lines.push(format!(
-                    "# note: {descriptor} is NaN: {}",
-                    why_nan(*descriptor)
-                ));
+            if let Some((what, why)) = why_no_value(*descriptor, *value) {
+                lines.push(format!("# note: {descriptor} is {what}: {why}"));
             }
         }
         lines
@@ -191,12 +189,15 @@ impl Measures {
     pub(crate) fn sweep_notes(&self, all: &[Measured]) -> Vec<String> {
         let mut notes = Vec::new();
         for (index, descriptor) in self.descriptors.iter().enumerate() {
-            let count = all.iter().filter(|m| m.described[index].is_nan()).count();
-            if count > 0 {
+            let missing: Vec<_> = all
+                .iter()
+                .filter_map(|m| why_no_value(*descriptor, m.described[index]))
+                .collect();
+            if let Some((what, why)) = missing.first() {
                 notes.push(format!(
-                    "# note: {descriptor} is NaN at {count} of {} point(s): {}",
+                    "# note: {descriptor} is {what} at {} of {} point(s): {why}",
+                    missing.len(),
                     all.len(),
-                    why_nan(*descriptor)
                 ));
             }
         }
@@ -204,16 +205,34 @@ impl Measures {
     }
 }
 
-/// Why a descriptor has no value.
-fn why_nan(descriptor: Descriptor) -> &'static str {
-    match descriptor {
+/// Why a descriptor has no value: `NaN`, or the `-inf` of an integrated
+/// loudness that no block reaches (a gate, not a level); `None` when it has
+/// one.
+fn why_no_value(descriptor: Descriptor, value: f64) -> Option<(&'static str, &'static str)> {
+    if descriptor == Descriptor::Lufs && value == f64::NEG_INFINITY {
+        return Some((
+            "-inf",
+            "every 400 ms block is below the absolute gate (-70 LUFS)",
+        ));
+    }
+    if !value.is_nan() {
+        return None;
+    }
+    let why = match descriptor {
         Descriptor::Decay(_) => "not reached before the window ends (or the window is silent)",
         Descriptor::Centroid(_) => "its stretch holds no energy above the second bin",
         Descriptor::Width(_) => "both outputs are silent over its stretch",
-        Descriptor::Loudness | Descriptor::Attack | Descriptor::Sustain(_) => {
-            "the window is silent"
-        }
-    }
+        Descriptor::Lra => "no 3 s block is above its gates (-70 LUFS, then -20 LU)",
+        Descriptor::Loudness
+        | Descriptor::Attack
+        | Descriptor::Sustain(_)
+        | Descriptor::Lufs
+        | Descriptor::LufsMomentary
+        | Descriptor::LufsShort
+        | Descriptor::SamplePeak
+        | Descriptor::TruePeak => "the window is silent",
+    };
+    Some(("NaN", why))
 }
 
 /// One channel of a rendered window, reduced to a single number.

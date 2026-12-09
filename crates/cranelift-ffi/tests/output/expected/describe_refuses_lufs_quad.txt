@@ -1,0 +1,7 @@
+$ faustprobe --double --describe lufs tests/output/dsp/quad.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `lufs` sums the outputs with the weights of BS.1770, which depend on what each output is; this program has 4: give one weight per output with --lufs-weights (5.1 as L,R,C,LFE,Ls,Rs is 1,1,1,0,1.41,1.41)
+

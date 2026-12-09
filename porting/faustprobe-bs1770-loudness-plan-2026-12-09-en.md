@@ -21,8 +21,9 @@ scipy:
 
 The question is whether `faustprobe` should measure loudness itself, so that a
 study like this one needs no numpy post-processing. This document is the
-analysis and the plan; **nothing is implemented yet**. Every claim about the
-present tool was read from `main-dev` at `ef75a1a2`.
+analysis and the plan. Every claim about the tool as it was before was read
+from `main-dev` at `ef75a1a2`. **Status: L1–L4 implemented on 2026-12-09
+(§8), with the decisions of §7 as recommended.**
 
 ## 1. Where it fits
 
@@ -174,10 +175,15 @@ all inside the ±0.1 LU of Tech 3341. `check` refuses a rate at or below
   2 below 192 kHz, 1 above (libebur128's choice; BS.1770 Annex 2 specifies
   4x at 48 kHz). Filter: 49 taps, as libebur128,
   `h[k] = sinc((k - 24)/F) · (0.5 - 0.5 cos(2 pi k / 48))`, `k = 0..48`,
-  split into `F` phases, odd and centred, so phase 0 returns the input samples exactly and
-  `true-peak ≥ sample-peak` holds by construction. Zero samples are assumed
-  outside the window. No 12.04 dB input attenuation (Annex 2 needs it for
-  fixed point; this is f64).
+  split into `F` phases, odd and centred, so phase 0 returns the input
+  samples exactly. Every sample of the window counts, but an interpolated
+  point only when the filter's support lies wholly within the window (6
+  input samples on each side at 4x): the first implementation assumed zero
+  samples outside the window, and a 1 kHz sine at -20 dBFS cut mid-period
+  read -19.25 dBTP, the Gibbs ringing of the step to zero. Inter-sample
+  peaks within 6 samples of either edge are therefore not seen;
+  `true-peak ≥ sample-peak` holds. No 12.04 dB input attenuation (Annex 2
+  needs it for fixed point; this is f64).
 
 What `check` refuses before any render: `lufs` and `lufs-momentary` on a window
 shorter than one block (400 ms); `lufs-short` and `lra` on one shorter than
@@ -354,6 +360,9 @@ are independent of each other and of L4; L4 needs only L1.
 
 ## 7. Decisions asked
 
+Answered 2026-12-09: L1–L3 implemented, then L4; the phone filter stays in
+Faust (a); more than 3 outputs without weights are refused.
+
 1. Scope: L1 alone (what Rumori uses today), or L1–L3 (the full EBU R 128
    set, so that the tool is a conforming file-based meter)? Recommended:
    L1–L3; L2 and L3 are small once L1 exists.
@@ -364,3 +373,46 @@ are independent of each other and of L4; L4 needs only L1.
 
 Rumori's own choice (one-output convention or BS.1770 stereo, §3) is left to
 the Rumori side.
+
+## 8. Outcome (2026-12-09)
+
+Implemented as planned, with these adjustments:
+
+- `crates/cranelift-ffi/src/probe/bs1770.rs` is `pub(crate)`: the binary
+  reaches it only through `--describe`, so the public API baseline did not
+  grow. `DescribeSettings` gained `weights` and lost `Copy`; `check` and
+  `describe` take it by reference.
+- The integrated loudness, momentary and short-term maxima, LRA and peaks
+  read one per-sample weighted power `Σ_i G_i y_i²` (every measure is linear
+  in it), computed once per render when a loudness descriptor is asked.
+- The `# note:` of a descriptor without a value also covers `lufs = -inf`
+  (every block below the absolute gate).
+- True peak: the edge rule of §2.3, found by the first run on a cut sine.
+
+**Conformance** (unit tests of `probe::bs1770`): every case of §4.1 passes.
+The true-peak margins: cases 15–18 read -6.02, -6.05, -6.00, -6.02 dBTP for
+-6.0, case 19 +2.95 for +3.0, cases 20–23 -0.13, -0.08, -0.18, -0.08 for
+0.0 (tolerance +0.2/-0.4). Each mutation of §4.2 was applied to the code and
+fails at least one test (dropping the K-weighting fails 8 tests; the relative
+gate case 3–5; the absolute gate the -80 dBFS test; the 100 ms grid cases 10
+and 13; no oversampling cases 15–23; an LRA gate of -10 LU 3342 case 3; zero
+padding the cut-sine test). Two integration tests in
+`crates/cranelift-ffi/tests/describe_probe.rs` render case 1 as a Faust
+program at 44.1, 48 and 96 kHz, and the +3.01 LU of two equal outputs.
+
+**L4, against `rumori/tools/loudness.py`** (branch `loudness`, its 47
+scenarios, `faustprobe --skip` for its start-up second; script
+`compare.py`, scratch):
+
+| Quantity | faustprobe | Difference over the 47 |
+|---|---|---|
+| integrated, one output | `lufs --lufs-weights 1,0` | at most 1.4e-12 LU |
+| integrated, stereo | `lufs` | +3.010 LU on every scenario |
+| largest momentary | `lufs-momentary` | 0 to +0.30 LU (sample offsets against the 100 ms grid; largest on the `hurleur` voice) |
+| phone loudness | `lufs` of `component(app) : par(i, 2, fi.highpass(4, 400))` | -1.1e-3 to +1.7e-4 LU against scipy's `butter(4, 400)` |
+| sample peak | `sample-peak` | 0 |
+
+`true-peak` adds what the script did not measure: `resonateur` reaches
++0.18 dBTP at 4 hits/s for a sample peak of -1.44 dBFS, and the strong
+`accordeur` shakes -0.38 dBTP for -4.24 dBFS, inter-sample peaks that a
+sample-peak limiter does not see.

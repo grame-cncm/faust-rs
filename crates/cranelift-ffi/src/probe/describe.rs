@@ -35,18 +35,41 @@
 //! These are `describe()` of `gen_atlas.mjs`, with the same hop, window and
 //! bands, except where a number would have hidden a fact there: a decay not
 //! reached is `NaN` (not the render's end), and no level is floored.
+//!
+//! # Loudness (ITU-R BS.1770, EBU R 128)
+//! `loudness` above is not BS.1770 loudness: it is unweighted and reads the
+//! mid. The following are, and are defined in [`super::bs1770`]. They read
+//! every output, K-weighted from zero state at the window's first frame, and
+//! sum them with the weights of `--lufs-weights` (default 1 for each of 1 to
+//! 3 outputs: mono, stereo, L/R/C; a program of more outputs must give them).
+//!
+//! - `lufs`: integrated loudness, LUFS: 400 ms blocks every 100 ms, absolute
+//!   gate -70 LUFS, relative gate -10 LU; `-inf` when no block passes.
+//! - `lufs-momentary`: the largest 400 ms loudness at any sample offset,
+//!   ungated, LUFS.
+//! - `lufs-short`: the same over 3 s.
+//! - `lra`: loudness range of EBU Tech 3342, LU; `NaN` when no 3 s block
+//!   passes its gates.
+//! - `sample-peak`: the largest sample magnitude of every output, dBFS.
+//! - `true-peak`: the same, oversampled 4x below 96 kHz (2x below 192 kHz),
+//!   dBTP.
 
 use std::fmt;
 
+use super::bs1770;
 use super::spectrum::fft;
 
-/// Envelope hop and transform length: the parameters every descriptor shares.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Envelope hop, transform length and loudness weights: the parameters the
+/// descriptors share.
+#[derive(Debug, Clone, PartialEq)]
 pub struct DescribeSettings {
     /// Envelope frame, seconds (`--describe-hop`).
     pub hop_seconds: f64,
     /// Transform length of `centroid`, a power of two (`--describe-fft`).
     pub fft: usize,
+    /// The BS.1770 weight of each output (`--lufs-weights`); `None` is 1 for
+    /// each of 1 to 3 outputs.
+    pub weights: Option<Vec<f64>>,
 }
 
 impl Default for DescribeSettings {
@@ -54,7 +77,16 @@ impl Default for DescribeSettings {
         Self {
             hop_seconds: 0.01,
             fft: 2048,
+            weights: None,
         }
+    }
+}
+
+impl DescribeSettings {
+    /// The weight of each of `outputs` outputs. Call [`check`] first: it
+    /// refuses a default for more than 3.
+    fn weights(&self, outputs: usize) -> Vec<f64> {
+        self.weights.clone().unwrap_or_else(|| vec![1.0; outputs])
     }
 }
 
@@ -97,6 +129,29 @@ pub enum Descriptor {
     Sustain(Range),
     Centroid(Option<Range>),
     Width(Option<Range>),
+    /// BS.1770 integrated loudness, LUFS.
+    Lufs,
+    /// Largest momentary (400 ms) loudness, LUFS.
+    LufsMomentary,
+    /// Largest short-term (3 s) loudness, LUFS.
+    LufsShort,
+    /// EBU Tech 3342 loudness range, LU.
+    Lra,
+    /// Largest sample magnitude, dBFS.
+    SamplePeak,
+    /// BS.1770 Annex 2 true peak, dBTP.
+    TruePeak,
+}
+
+impl Descriptor {
+    /// Whether it is a BS.1770 loudness, which `--lufs-weights` weights.
+    #[must_use]
+    pub(crate) fn is_bs1770_loudness(self) -> bool {
+        matches!(
+            self,
+            Self::Lufs | Self::LufsMomentary | Self::LufsShort | Self::Lra
+        )
+    }
 }
 
 impl fmt::Display for Descriptor {
@@ -112,12 +167,31 @@ impl fmt::Display for Descriptor {
             Self::Centroid(Some(range)) => write!(f, "centroid:{range}"),
             Self::Width(None) => f.write_str("width"),
             Self::Width(Some(range)) => write!(f, "width:{range}"),
+            Self::Lufs => f.write_str("lufs"),
+            Self::LufsMomentary => f.write_str("lufs-momentary"),
+            Self::LufsShort => f.write_str("lufs-short"),
+            Self::Lra => f.write_str("lra"),
+            Self::SamplePeak => f.write_str("sample-peak"),
+            Self::TruePeak => f.write_str("true-peak"),
         }
     }
 }
 
 /// The names `--describe` accepts, for its messages.
-const ACCEPTED: &str = "loudness, attack, decay[:DB], sustain:A..B, centroid[:A..B], width[:A..B]";
+const ACCEPTED: &str = "loudness, attack, decay[:DB], sustain:A..B, centroid[:A..B], \
+    width[:A..B], lufs, lufs-momentary, lufs-short, lra, sample-peak, true-peak";
+
+/// The descriptors that take no parameter, by name.
+const PLAIN: [(&str, Descriptor); 8] = [
+    ("loudness", Descriptor::Loudness),
+    ("attack", Descriptor::Attack),
+    ("lufs", Descriptor::Lufs),
+    ("lufs-momentary", Descriptor::LufsMomentary),
+    ("lufs-short", Descriptor::LufsShort),
+    ("lra", Descriptor::Lra),
+    ("sample-peak", Descriptor::SamplePeak),
+    ("true-peak", Descriptor::TruePeak),
+];
 
 /// Parse a `--describe` list: descriptors separated by commas.
 ///
@@ -146,9 +220,13 @@ fn parse_descriptor(item: &str) -> Result<Descriptor, String> {
         None => (item, None),
     };
     let range = |parameter: &str| parse_range(item, parameter);
+    if let Some((_, descriptor)) = PLAIN.iter().find(|(plain, _)| *plain == name) {
+        return match parameter {
+            None => Ok(*descriptor),
+            Some(_) => Err(format!("`{name}` takes no parameter, got `{item}`")),
+        };
+    }
     match (name, parameter) {
-        ("loudness", None) => Ok(Descriptor::Loudness),
-        ("attack", None) => Ok(Descriptor::Attack),
         ("decay", None) => Ok(Descriptor::Decay(30.0)),
         ("decay", Some(db)) => {
             let db: f64 = db
@@ -169,9 +247,6 @@ fn parse_descriptor(item: &str) -> Result<Descriptor, String> {
         ),
         ("centroid", parameter) => Ok(Descriptor::Centroid(parameter.map(range).transpose()?)),
         ("width", parameter) => Ok(Descriptor::Width(parameter.map(range).transpose()?)),
-        ("loudness" | "attack", Some(_)) => {
-            Err(format!("`{name}` takes no parameter, got `{item}`"))
-        }
         _ => Err(format!("unknown descriptor `{item}`; expected {ACCEPTED}")),
     }
 }
@@ -205,10 +280,14 @@ fn parse_range(item: &str, parameter: &str) -> Result<Range, String> {
 /// beyond the window or holds no whole frame (no envelope frame for
 /// `sustain`, fewer samples than one transform for `centroid`), an envelope
 /// hop shorter than a sample, or a transform length that is not a power of
-/// two of at least 8.
+/// two of at least 8; for the BS.1770 descriptors, a window shorter than
+/// their block (400 ms, or 3 s for `lufs-short` and `lra`), a sample rate at
+/// or below twice the K-weighting shelf, more than 3 outputs without
+/// weights, or weights that are not one finite non-negative number per
+/// output with one positive; weights without a BS.1770 loudness.
 pub fn check(
     descriptors: &[Descriptor],
-    settings: DescribeSettings,
+    settings: &DescribeSettings,
     outputs: usize,
     window: usize,
     sr: f64,
@@ -217,6 +296,7 @@ pub fn check(
         return Err("--describe-hop must be a positive number of seconds".to_owned());
     }
     let hop = hop_samples(settings, sr);
+    check_loudness(descriptors, settings, outputs, window, sr)?;
     if hop == 0 {
         return Err(format!(
             "--describe-hop {} is shorter than one sample at {sr} Hz",
@@ -275,6 +355,12 @@ pub fn check(
                     ));
                 }
             }
+            Descriptor::Lufs
+            | Descriptor::LufsMomentary
+            | Descriptor::LufsShort
+            | Descriptor::Lra
+            | Descriptor::SamplePeak
+            | Descriptor::TruePeak => {}
             Descriptor::Width(range) => {
                 if outputs != 2 {
                     return Err(format!(
@@ -290,7 +376,79 @@ pub fn check(
     Ok(())
 }
 
-fn hop_samples(settings: DescribeSettings, sr: f64) -> usize {
+/// The BS.1770 part of [`check`].
+fn check_loudness(
+    descriptors: &[Descriptor],
+    settings: &DescribeSettings,
+    outputs: usize,
+    window: usize,
+    sr: f64,
+) -> Result<(), String> {
+    let loudness: Vec<Descriptor> = descriptors
+        .iter()
+        .copied()
+        .filter(|d| d.is_bs1770_loudness())
+        .collect();
+    if loudness.is_empty() {
+        if settings.weights.is_some() {
+            return Err("--lufs-weights weights the BS.1770 loudness descriptors \
+                 (lufs, lufs-momentary, lufs-short, lra); none is asked"
+                .to_owned());
+        }
+        return Ok(());
+    }
+    if sr <= 2.0 * bs1770::SHELF_HZ {
+        return Err(format!(
+            "`{}` needs a sample rate above {:.0} Hz, twice the K-weighting shelf; got {sr}",
+            loudness[0],
+            2.0 * bs1770::SHELF_HZ
+        ));
+    }
+    match &settings.weights {
+        None if outputs > 3 => {
+            return Err(format!(
+                "`{}` sums the outputs with the weights of BS.1770, which depend on what \
+                 each output is; this program has {outputs}: give one weight per output with \
+                 --lufs-weights (5.1 as L,R,C,LFE,Ls,Rs is 1,1,1,0,1.41,1.41)",
+                loudness[0]
+            ));
+        }
+        None => {}
+        Some(weights) => {
+            if weights.len() != outputs {
+                return Err(format!(
+                    "--lufs-weights gives {} weight(s); this program has {outputs} output(s)",
+                    weights.len()
+                ));
+            }
+            if let Some(bad) = weights.iter().find(|g| !(g.is_finite() && **g >= 0.0)) {
+                return Err(format!(
+                    "--lufs-weights: `{bad}` is not a finite non-negative weight"
+                ));
+            }
+            if !weights.iter().any(|g| *g > 0.0) {
+                return Err("--lufs-weights: every weight is zero".to_owned());
+            }
+        }
+    }
+    let step = bs1770::step_samples(sr);
+    for descriptor in loudness {
+        let (steps, length) = match descriptor {
+            Descriptor::Lufs | Descriptor::LufsMomentary => (bs1770::BLOCK_STEPS, "400 ms"),
+            _ => (bs1770::SHORT_TERM_STEPS, "3 s"),
+        };
+        if window < steps * step {
+            return Err(format!(
+                "`{descriptor}` needs a window of at least {length} ({} frames at {sr} Hz); \
+                 the window has {window}",
+                steps * step
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn hop_samples(settings: &DescribeSettings, sr: f64) -> usize {
     seconds_to_samples(settings.hop_seconds, sr)
 }
 
@@ -307,9 +465,16 @@ pub fn describe(
     channels: &[Vec<f64>],
     sr: f64,
     descriptors: &[Descriptor],
-    settings: DescribeSettings,
+    settings: &DescribeSettings,
 ) -> Vec<f64> {
     let mid = mid(channels);
+    // the K-weighted power of every output, once for every loudness
+    let power = descriptors
+        .iter()
+        .any(|d| d.is_bs1770_loudness())
+        .then(|| bs1770::weighted_power(channels, sr, &settings.weights(channels.len())));
+    let power = power.as_deref().unwrap_or_default();
+    let step = bs1770::step_samples(sr);
     let hop = hop_samples(settings, sr);
     let envelope = envelope(&mid, hop);
     // the first largest frame
@@ -361,6 +526,12 @@ pub fn describe(
                 let (from, to) = range.map_or((0, mid.len()), |r| r.samples(sr));
                 width(&channels[0][from..to], &channels[1][from..to])
             }
+            Descriptor::Lufs => bs1770::integrated(power, sr),
+            Descriptor::LufsMomentary => bs1770::max_sliding(power, bs1770::BLOCK_STEPS * step),
+            Descriptor::LufsShort => bs1770::max_sliding(power, bs1770::SHORT_TERM_STEPS * step),
+            Descriptor::Lra => bs1770::loudness_range(power, sr),
+            Descriptor::SamplePeak => bs1770::sample_peak(channels),
+            Descriptor::TruePeak => bs1770::true_peak(channels, sr),
         })
         .collect()
 }
@@ -446,8 +617,8 @@ mod tests {
     fn one(channels: &[Vec<f64>], descriptor: Descriptor) -> f64 {
         let settings = DescribeSettings::default();
         let window = channels[0].len();
-        check(&[descriptor], settings, channels.len(), window, SR).unwrap();
-        describe(channels, SR, &[descriptor], settings)[0]
+        check(&[descriptor], &settings, channels.len(), window, SR).unwrap();
+        describe(channels, SR, &[descriptor], &settings)[0]
     }
 
     #[test]
@@ -596,24 +767,100 @@ mod tests {
     }
 
     #[test]
+    fn the_loudness_names_round_trip() {
+        let text = "lufs,lufs-momentary,lufs-short,lra,sample-peak,true-peak";
+        let names: Vec<String> = parse_descriptors(text)
+            .unwrap()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(names.join(","), text);
+        assert!(parse_descriptors("lufs:3").is_err());
+        assert!(parse_descriptors("lufs,lufs").is_err());
+    }
+
+    #[test]
+    fn two_equal_outputs_are_three_db_louder_than_one() {
+        let x = sine(32_000, 1000.0, 0.1);
+        let both = one(&[x.clone(), x.clone()], Descriptor::Lufs);
+        let alone = one(std::slice::from_ref(&x), Descriptor::Lufs);
+        assert!(
+            (both - alone - 10.0 * 2f64.log10()).abs() < 1e-9,
+            "{both} {alone}"
+        );
+        // the mid of `loudness` would cancel x and -x; BS.1770 does not
+        let opposite: Vec<f64> = x.iter().map(|v| -v).collect();
+        assert!((one(&[x.clone(), opposite], Descriptor::Lufs) - both).abs() < 1e-9);
+        // weights 1,0 measure the first output alone
+        let settings = DescribeSettings {
+            weights: Some(vec![1.0, 0.0]),
+            ..DescribeSettings::default()
+        };
+        let channels = [x.clone(), x];
+        check(&[Descriptor::Lufs], &settings, 2, 32_000, SR).unwrap();
+        let first = describe(&channels, SR, &[Descriptor::Lufs], &settings)[0];
+        assert!((first - alone).abs() < 1e-12, "{first} {alone}");
+    }
+
+    #[test]
+    fn check_refuses_what_loudness_cannot_measure() {
+        let s = DescribeSettings::default();
+        // under 400 ms, under 3 s
+        assert!(check(&[Descriptor::Lufs], &s, 2, 12_000, SR).is_err());
+        assert!(check(&[Descriptor::Lufs], &s, 2, 12_800, SR).is_ok());
+        assert!(check(&[Descriptor::LufsShort], &s, 2, 32_000, SR).is_err());
+        assert!(check(&[Descriptor::Lra], &s, 2, 96_000, SR).is_ok());
+        // more than 3 outputs without weights
+        assert!(check(&[Descriptor::Lufs], &s, 4, 32_000, SR).is_err());
+        assert!(check(&[Descriptor::SamplePeak], &s, 6, 32_000, SR).is_ok());
+        let with = |weights: &[f64]| DescribeSettings {
+            weights: Some(weights.to_vec()),
+            ..DescribeSettings::default()
+        };
+        assert!(
+            check(
+                &[Descriptor::Lufs],
+                &with(&[1.0, 1.0, 1.0, 1.41]),
+                4,
+                32_000,
+                SR
+            )
+            .is_ok()
+        );
+        for bad in [&[1.0][..], &[1.0, -1.0], &[0.0, 0.0], &[1.0, f64::NAN]] {
+            assert!(
+                check(&[Descriptor::Lufs], &with(bad), 2, 32_000, SR).is_err(),
+                "{bad:?}"
+            );
+        }
+        // weights without a loudness to weigh
+        assert!(check(&[Descriptor::TruePeak], &with(&[1.0, 1.0]), 2, 32_000, SR).is_err());
+        // the shelf above Nyquist
+        assert!(check(&[Descriptor::Lufs], &s, 1, 32_000, 3000.0).is_err());
+    }
+
+    #[test]
     fn check_refuses_what_cannot_be_measured() {
         let s = DescribeSettings::default();
         let width = Descriptor::Width(None);
-        assert!(check(&[width], s, 1, 32_000, SR).is_err());
+        assert!(check(&[width], &s, 1, 32_000, SR).is_err());
         let late = Descriptor::Sustain(Range { from: 0.5, to: 2.0 });
-        assert!(check(&[late], s, 1, 32_000, SR).is_err());
+        assert!(check(&[late], &s, 1, 32_000, SR).is_err());
         let thin = Descriptor::Sustain(Range {
             from: 0.001,
             to: 0.015,
         });
-        assert!(check(&[thin], s, 1, 32_000, SR).is_err());
-        assert!(check(&[Descriptor::Centroid(None)], s, 1, 1000, SR).is_err());
-        let odd = DescribeSettings { fft: 1000, ..s };
-        assert!(check(&[Descriptor::Loudness], odd, 1, 32_000, SR).is_err());
+        assert!(check(&[thin], &s, 1, 32_000, SR).is_err());
+        assert!(check(&[Descriptor::Centroid(None)], &s, 1, 1000, SR).is_err());
+        let odd = DescribeSettings {
+            fft: 1000,
+            ..s.clone()
+        };
+        assert!(check(&[Descriptor::Loudness], &odd, 1, 32_000, SR).is_err());
         let tiny = DescribeSettings {
             hop_seconds: 1e-6,
             ..s
         };
-        assert!(check(&[Descriptor::Loudness], tiny, 1, 32_000, SR).is_err());
+        assert!(check(&[Descriptor::Loudness], &tiny, 1, 32_000, SR).is_err());
     }
 }

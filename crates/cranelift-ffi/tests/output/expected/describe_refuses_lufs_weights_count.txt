@@ -1,0 +1,7 @@
+$ faustprobe --double --describe lufs --lufs-weights 1,1 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --lufs-weights gives 2 weight(s); this program has 1 output(s)
+

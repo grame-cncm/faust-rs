@@ -1,0 +1,7 @@
+$ faustprobe --double -n 44100 --describe lufs-short tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `lufs-short` needs a window of at least 3 s (132300 frames at 44100 Hz); the window has 44100
+

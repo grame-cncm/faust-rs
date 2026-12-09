@@ -1,0 +1,9 @@
+$ faustprobe --double --sr 48000 --in sine:1000 -n 192000 --quiet --describe loudness,lufs,lufs-momentary,lufs-short,lra,sample-peak,true-peak tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+# frames=192000 sr=48000 window=0..192000 (192000 frames)
+# out0: peak=0.5 rms=0.35355339059327373 dc=1.2214831287641707e-16 finite=yes peak_at=12
+# describe loudness=-9.030899869919008 lufs=-9.024203573843753 lufs-momentary=-9.023679186525172 lufs-short=-9.02412663197663 lra=2.6645352591003757e-14 sample-peak=-6.020599913279624 true-peak=-6.020599913279624
+
+--- stderr
+
