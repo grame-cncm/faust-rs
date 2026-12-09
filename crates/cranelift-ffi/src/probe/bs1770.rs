@@ -552,6 +552,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn tech3342_percentiles_by_nearest_rank() {
+        // The two-level signals of Tech 3342 read the same range whatever the
+        // percentiles: 40 steps of a rising level give 11 short-term values,
+        // all distinct and within the gates, and (11 - 1) 95 / 100 = 9.5
+        // rounds up to the last (1-based round((n - 1) p / 100 + 1) of its
+        // MATLAB reference).
+        let step = step_samples(SR);
+        let ramp: Vec<f64> = (0..40)
+            .flat_map(|k| {
+                std::iter::repeat_n(10f64.powf((-30.0 + 0.5 * f64::from(k)) / 10.0), step)
+            })
+            .collect();
+        let window = SHORT_TERM_STEPS * step;
+        let levels: Vec<f64> = (0..)
+            .map(|i| i * step)
+            .take_while(|start| start + window <= ramp.len())
+            .map(|start| lufs_of(ramp[start..start + window].iter().sum::<f64>() / window as f64))
+            .collect();
+        assert_eq!(levels.len(), 11);
+        near(
+            loudness_range(&ramp, SR),
+            levels[10] - levels[1],
+            1e-9,
+            "nearest rank",
+        );
+    }
+
     /// A stereo sine at `fs / divisor`, `amplitude` of full scale, starting
     /// phase `degrees`, 1 s with 10 ms fades (Tech 3341 cases 15 to 19).
     fn peaked_sine(divisor: f64, amplitude: f64, degrees: f64) -> Vec<Vec<f64>> {
