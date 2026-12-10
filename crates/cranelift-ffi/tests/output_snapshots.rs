@@ -46,8 +46,9 @@
 //! The comparison is byte for byte on the platform the recordings were made
 //! on (`tests/output/expected/PLATFORM`, written by a bless). On another
 //! the last digit of a sine or a tangent is the math library's: the text
-//! must be the same and the numbers within [`RELATIVE_TOLERANCE`], and a
-//! stream recorded as a fingerprint is not compared. So a refactoring is
+//! must be the same and the numbers within [`RELATIVE_TOLERANCE`] or
+//! [`ABSOLUTE_TOLERANCE`], and a stream recorded as a fingerprint is not
+//! compared. So a refactoring is
 //! held to the bit where the recordings were made, and to the digits it
 //! prints everywhere else.
 //!
@@ -90,6 +91,13 @@ const COMMIT_DATE: &str = "<COMMIT_DATE>";
 const PLATFORM_FILE: &str = "tests/output/expected/PLATFORM";
 /// What another platform's numbers may differ by, relative to the larger.
 const RELATIVE_TOLERANCE: f64 = 1e-9;
+/// What another platform's numbers may differ by whatever their size. The
+/// rounding residue of a quantity that is zero, such as the `dc` of a sine
+/// (about 1e-16), has no relative precision: its digits are the order of
+/// the additions, and they differed between macOS aarch64 and Linux x86_64
+/// in the BS.1770 cases of 2026-12-09. Audio-scale values sit far above it,
+/// and the recording platform still compares byte for byte.
+const ABSOLUTE_TOLERANCE: f64 = 1e-12;
 
 struct Case {
     name: String,
@@ -4767,7 +4775,8 @@ fn tokens(text: &str) -> Vec<(bool, &str)> {
 }
 
 /// Whether two recordings say the same on another platform: the same text,
-/// and numbers within [`RELATIVE_TOLERANCE`]. The first difference otherwise.
+/// and numbers within [`RELATIVE_TOLERANCE`] or [`ABSOLUTE_TOLERANCE`]. The
+/// first difference otherwise.
 fn same_but_for_the_last_digits(expected: &str, actual: &str) -> Result<(), String> {
     let (expected, actual) = (without_fingerprints(expected), without_fingerprints(actual));
     let (want, got) = (tokens(&expected), tokens(&actual));
@@ -4778,7 +4787,10 @@ fn same_but_for_the_last_digits(expected: &str, actual: &str) -> Result<(), Stri
         let close = a.0
             && b.0
             && match (a.1.parse::<f64>(), b.1.parse::<f64>()) {
-                (Ok(x), Ok(y)) => (x - y).abs() <= RELATIVE_TOLERANCE * x.abs().max(y.abs()),
+                (Ok(x), Ok(y)) => {
+                    let gap = (x - y).abs();
+                    gap <= ABSOLUTE_TOLERANCE || gap <= RELATIVE_TOLERANCE * x.abs().max(y.abs())
+                }
                 _ => false,
             };
         if !close {
@@ -4835,6 +4847,39 @@ fn record(case: &Case, tmp: &Path) -> String {
 /// corpus filter is not empty-handed: a program that imports `stdfaust.lib`
 /// is not self-contained, `tests/output/dsp/filt.dsp` (which imports
 /// `mini.lib`) is.
+#[test]
+fn another_platform_may_differ_in_last_digits_and_rounding_residues() {
+    let recorded = "dc=1.2214831287641707e-16 rms=0.35355339059327373 lufs=-9.024203573843753";
+    // A rounding residue near zero and a last digit: the same.
+    assert_eq!(
+        same_but_for_the_last_digits(
+            recorded,
+            "dc=1.2200028313980037e-16 rms=0.35355339059327380 lufs=-9.024203573843753"
+        ),
+        Ok(())
+    );
+    // A residue grown past the absolute floor: different.
+    assert!(
+        same_but_for_the_last_digits(
+            recorded,
+            "dc=3.2e-12 rms=0.35355339059327373 lufs=-9.024203573843753"
+        )
+        .is_err()
+    );
+    // An audio-scale value off in its seventh digit: different.
+    assert!(
+        same_but_for_the_last_digits(
+            recorded,
+            "dc=1.2214831287641707e-16 rms=0.3535537 lufs=-9.024203573843753"
+        )
+        .is_err()
+    );
+    // Different text: different.
+    assert!(
+        same_but_for_the_last_digits(recorded, recorded.replace("lufs", "lra").as_str()).is_err()
+    );
+}
+
 #[test]
 fn case_programs_need_no_installed_library() {
     let dir = Path::new("tests/output/dsp");
