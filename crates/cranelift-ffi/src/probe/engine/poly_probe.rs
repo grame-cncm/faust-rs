@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use super::{Factory, Frame, Probe, next_block, push_block};
+use super::{Factory, Frame, Probe, push_block};
 use crate::probe::params::{ControlMap, Resolution, Write};
 use crate::probe::poly;
 use crate::probe::render::{InputMode, RenderStats, StatsAccumulator};
@@ -151,6 +151,7 @@ impl PolyProbe {
         if nvoices == 0 {
             return Err("nvoices must be at least 1".to_owned());
         }
+        check_stop_level(voice_stop_level)?;
         let factory = Rc::new(Factory::compile(path, import_dirs, double, opt_level)?);
         let voices = Self::voices_of(&factory, sample_rate, nvoices)?;
         let bus_outputs = voices[0].probe.outputs();
@@ -221,6 +222,7 @@ impl PolyProbe {
         if nvoices == 0 {
             return Err("nvoices must be at least 1".to_owned());
         }
+        check_stop_level(voice_stop_level)?;
         let factory = Rc::new(Factory::compile_from_string(
             name,
             source,
@@ -612,9 +614,13 @@ impl PolyProbe {
     /// the number of frames affected, the first sample above the limit, the
     /// peak's frame, the subnormal samples at the instrument's width.
     ///
-    /// The loop used to live in the command line with statistics of its own,
-    /// a peak and an RMS over the finite samples: a render that ran away to
-    /// infinity reported `rms=inf` and succeeded.
+    /// The render keeps a grid of `spec.block` frames, as a host calls
+    /// `compute` with its buffer size: a note or a write cuts the block it
+    /// falls in into slices ([`PolyProbe::compute_block`]), so it lands on
+    /// its exact frame without moving the grid. This is how faustwasm's
+    /// `FaustPolyWebAudioDsp` renders timed events, and what the TypeScript
+    /// faustprobe renders through it. The last block is computed whole and
+    /// cut to `spec.frames`: its release decisions see a whole block.
     ///
     /// # Errors
     /// A scheduled write that does not resolve ([`PolyProbe::set_all`]); the
@@ -633,47 +639,44 @@ impl PolyProbe {
         let sample_rate = f64::from(self.sample_rate);
         let mut timer = spec.time.then(|| BlockTimer::new(sample_rate));
         let mut frame: Frame = vec![0.0; self.outputs];
-        let mut written = 0usize;
-        while written < spec.frames {
-            // Apply what is due exactly here, then shorten the block so the
-            // next event also lands on a boundary: the note timing is what a
-            // release measurement reads, so rounding it to the block grid
-            // would put a systematic error straight into the result.
-            for event in spec.schedule.at(written) {
-                match event {
-                    Event::NoteOn { pitch, velocity } => {
-                        self.key_on(*pitch, *velocity);
-                    }
-                    Event::NoteOff { pitch } => {
-                        self.key_off(*pitch, false);
-                    }
-                    Event::SetParam { path, value } => self.set_all(path, *value)?,
-                }
+        let mut start = 0usize;
+        while start < spec.frames {
+            let n = block.min(spec.frames - start);
+            // the events of this block, at their frame within it; none at or
+            // past the end of the render
+            let end = start + n;
+            let mut due: Vec<(usize, &Event)> = Vec::new();
+            let mut at = (!spec.schedule.at(start).is_empty()).then_some(start);
+            if at.is_none() {
+                at = spec.schedule.next_after(start);
             }
-            let n = next_block(&spec.schedule, block, spec.frames, written);
+            while let Some(f) = at.filter(|f| *f < end) {
+                due.extend(spec.schedule.at(f).iter().map(|e| (f - start, e)));
+                at = spec.schedule.next_after(f);
+            }
             // position-addressed, as for a scalar render: the excitation at a
             // frame does not depend on how the render was cut into blocks
             let inputs: Vec<Vec<f64>> = (0..self.inputs)
                 .map(|ch| {
-                    (0..n)
-                        .map(|j| spec.input.sample(ch, written + j, sample_rate))
+                    (0..block)
+                        .map(|j| spec.input.sample(ch, start + j, sample_rate))
                         .collect()
                 })
                 .collect();
             // the voices, their mix and the effect: what a host's callback runs
             let started = timer.is_some().then(Instant::now);
-            let block_out = self.compute_with_inputs(&inputs, n);
+            let block_out = self.compute_block(&inputs, block, &due)?;
             if let (Some(timer), Some(started)) = (timer.as_mut(), started) {
-                timer.record(written, n, started.elapsed());
+                timer.record(start, n, started.elapsed());
             }
             push_block(
                 &mut acc,
                 &mut frame,
-                (written, n, spec.skip),
+                (start, n, spec.skip),
                 |ch, j| block_out[ch][j],
                 &mut on_frame,
             );
-            written += n;
+            start += n;
         }
         let mut stats = acc.finish();
         stats.timing = timer.map(BlockTimer::finish);
@@ -688,56 +691,137 @@ impl PolyProbe {
         self.compute_with_inputs(&silence, frames)
     }
 
-    /// Render one host block across every voice, mix, and run the effect:
-    /// [`PolyProbe::outputs`] channels of `frames` samples.
-    ///
-    /// Mirrors `mydsp_poly::compute` (`poly-dsp.h:828`) in its
-    /// `fVoiceControl` branch, **the host's inputs included**: the reference
-    /// hands the same `inputs` to every playing voice
-    /// (`voice->compute(count, inputs, fMixBuffer)`), which is what makes a
-    /// voice with an input (a vocoder band, a per-note filter on an external
-    /// signal) an instrument at all. This port gave every voice silence, and
-    /// the command line's `--in` meant nothing under `--nvoices`.
+    /// Render one host block of `frames` frames with no event in it: every
+    /// voice, the mix, the effect; [`PolyProbe::outputs`] channels.
     ///
     /// `inputs[ch]` holds at least `frames` samples for each of
-    /// [`PolyProbe::inputs`] channels. `frames` should not exceed the
-    /// reference `MIX_BUFFER_SIZE` (4096); nothing here enforces that bound
-    /// the way `poly-dsp.h`'s `assert` does; it is a design constraint of a
-    /// fixed-size C mix buffer that Rust's `Vec`-backed buffers do not share.
+    /// [`PolyProbe::inputs`] channels: the reference hands the same `inputs`
+    /// to every playing voice (`voice->compute(count, inputs, fMixBuffer)`),
+    /// which is what makes a voice with an input (a vocoder band, a per-note
+    /// filter on an external signal) an instrument at all.
     #[must_use]
     pub fn compute_with_inputs(&mut self, inputs: &[Vec<f64>], frames: usize) -> Vec<Vec<f64>> {
+        self.compute_block(inputs, frames, &[])
+            .expect("a block without events writes no control")
+    }
+
+    /// Render one host block of `frames` frames, applying `events` (frame
+    /// within the block, in time order) on their frame.
+    ///
+    /// Mirrors `mydsp_poly::compute` (`poly-dsp.h`) as faustwasm's
+    /// `FaustPolyWebAudioDsp::compute` runs it with timed events:
+    /// 1. the levels of the previous block are forgotten;
+    /// 2. every voice stolen before the block (in [`poly::LEGATO_VOICE`] state
+    ///    now) renders its crossfade over the **whole** block, the outgoing
+    ///    note on the first half faded out, the incoming one on the second
+    ///    half faded in, and is mixed in;
+    /// 3. the block is cut at each event: the events of a frame are applied
+    ///    before the slice that starts there, and each slice renders every
+    ///    other voice that is not free, mixed at its offset, the voice keeping
+    ///    the loudest level of its slices, then the effect on that slice of
+    ///    the mix. A voice stolen by an event inside the block plays out the
+    ///    note it is losing and crossfades at the top of the next block;
+    /// 4. a releasing voice whose level stayed under the stop level is free.
+    ///
+    /// # Errors
+    /// A write event that does not resolve ([`PolyProbe::set_all`]).
+    pub fn compute_block(
+        &mut self,
+        inputs: &[Vec<f64>],
+        frames: usize,
+        events: &[(usize, &Event)],
+    ) -> Result<Vec<Vec<f64>>, String> {
         debug_assert_eq!(inputs.len(), self.inputs, "input arity mismatch");
         // the voices' width, not the instrument's: the effect may change it
         let mut mixed = vec![vec![0.0_f64; frames]; self.bus_outputs];
+        let mut out = self
+            .effect
+            .as_ref()
+            .map(|_| vec![vec![0.0_f64; frames]; self.outputs]);
+        self.state.clear_levels();
 
-        for i in 0..self.voices.len() {
-            let cur_note = self.state.voices[i].cur_note;
-            if cur_note == poly::FREE_VOICE {
-                continue;
-            }
-            let voice_out = if cur_note == poly::LEGATO_VOICE {
-                self.compute_legato(i, frames, inputs)
-            } else {
-                self.voices[i].probe.compute_raw(inputs, frames)
-            };
-            let level = poly::mix_check_voice(&voice_out, &mut mixed);
-            self.state.record_level(i, level, self.stop_level);
+        let stolen: Vec<usize> = (0..self.voices.len())
+            .filter(|&i| self.state.voices[i].cur_note == poly::LEGATO_VOICE)
+            .collect();
+        for &i in &stolen {
+            let voice_out = self.compute_legato(i, frames, inputs);
+            let level = poly::mix_check_voice(&voice_out, &mut mixed, 0);
+            self.state.raise_level(i, level);
         }
 
-        match &self.effect {
-            Some(effect) => effect.compute_raw(&mixed, frames),
-            None => mixed,
+        let mut pos = 0usize;
+        for &(at, event) in events {
+            let at = at.min(frames);
+            if at > pos {
+                self.render_slice((pos, at - pos), inputs, &stolen, &mut mixed, out.as_mut());
+                pos = at;
+            }
+            match event {
+                Event::NoteOn { pitch, velocity } => {
+                    self.key_on(*pitch, *velocity);
+                }
+                Event::NoteOff { pitch } => {
+                    self.key_off(*pitch, false);
+                }
+                Event::SetParam { path, value } => self.set_all(path, *value)?,
+            }
+        }
+        if pos < frames {
+            self.render_slice(
+                (pos, frames - pos),
+                inputs,
+                &stolen,
+                &mut mixed,
+                out.as_mut(),
+            );
+        }
+
+        self.state.free_released(self.stop_level);
+        Ok(out.unwrap_or(mixed))
+    }
+
+    /// One slice `(offset, count)` of a block: every voice that is neither
+    /// free nor rendered as stolen at the top of the block, mixed at
+    /// `offset`, then the effect on that slice of the mix.
+    fn render_slice(
+        &mut self,
+        (offset, count): (usize, usize),
+        inputs: &[Vec<f64>],
+        stolen: &[usize],
+        mixed: &mut [Vec<f64>],
+        out: Option<&mut Vec<Vec<f64>>>,
+    ) {
+        let slice_inputs: Vec<Vec<f64>> = inputs
+            .iter()
+            .map(|c| c[offset..offset + count].to_vec())
+            .collect();
+        for i in 0..self.voices.len() {
+            if self.state.voices[i].cur_note == poly::FREE_VOICE || stolen.contains(&i) {
+                continue;
+            }
+            let voice_out = self.voices[i].probe.compute_raw(&slice_inputs, count);
+            let level = poly::mix_check_voice(&voice_out, mixed, offset);
+            self.state.raise_level(i, level);
+        }
+        if let (Some(effect), Some(out)) = (&self.effect, out) {
+            let slice_mix: Vec<Vec<f64>> = mixed
+                .iter()
+                .map(|c| c[offset..offset + count].to_vec())
+                .collect();
+            for (channel, samples) in out.iter_mut().zip(effect.compute_raw(&slice_mix, count)) {
+                channel[offset..offset + count].copy_from_slice(&samples);
+            }
         }
     }
 
     /// Render a voice being stolen: the outgoing note's tail on the first
     /// half of the block, the incoming note's onset on the second half,
-    /// faded across the splice.
+    /// faded out and faded in across the splice.
     ///
-    /// Mirrors `dsp_voice::computeLegato` (`poly-dsp.h:213`) plus the
-    /// `fadeOut(count/2, ...)` call `mydsp_poly::compute` makes immediately
-    /// after it (`poly-dsp.h:843`) — kept together here because in C++ they
-    /// are two calls the caller must remember to sequence, and getting that
+    /// Mirrors `dsp_voice::computeLegato` (`poly-dsp.h`) plus the
+    /// `fadeOut(count/2, ...)` and `fadeIn(...)` calls `mydsp_poly::compute`
+    /// makes immediately after it -- kept together here because in C++ they
+    /// are calls the caller must remember to sequence, and getting that
     /// sequencing wrong (fading before rendering, say) would silently mute
     /// the wrong half.
     fn compute_legato(
@@ -773,6 +857,7 @@ impl PolyProbe {
         }
 
         poly::fade_out(&mut first, half);
+        poly::fade_in(&mut first, half, rest);
         first
     }
 }
@@ -796,5 +881,16 @@ fn apply_write(voice: &Voice, write: poly::VoiceWrite) {
                 let _ = voice.probe.set_exact(path, 0.0);
             }
         }
+    }
+}
+
+/// The stop level `poly-dsp.h` and faustwasm accept: ]0, 0.01], up to -40 dB.
+fn check_stop_level(level: f64) -> Result<(), String> {
+    if level > 0.0 && level <= 0.01 {
+        Ok(())
+    } else {
+        Err(format!(
+            "the voice stop level must be in ]0, 0.01] (up to -40 dB), not {level}"
+        ))
     }
 }

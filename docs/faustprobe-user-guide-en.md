@@ -798,7 +798,25 @@ tool it checks.
 `--nvoices N` compiles `N` instances from one JIT and drives them through the
 polyphonic wrapper ported from `poly-dsp.h`: allocation, stealing, mixing, and
 reclamation of a releasing voice once it falls below `--voice-stop-level`
-(default `0.00003162`, i.e. −90 dB, the value from `poly-dsp.h`).
+(default `0.00003162`, i.e. −90 dB, the value from `poly-dsp.h`; it must be in
+]0, 0.01], up to −40 dB, as `poly-dsp.h` and faustwasm accept it).
+
+**The render keeps a grid of `--block` frames**, as a host calls `compute`
+with its buffer size, and a note or a write cuts the block it falls in into
+slices, so it lands on its exact frame: this is how faustwasm's
+`FaustPolyWebAudioDsp` renders timed events, and the TypeScript faustprobe
+(`@grame/faustprobe`) renders through it, sample for sample the same. A
+releasing voice is freed at the end of a block, on the loudest of its slices.
+A note that has to steal takes the voice allocated longest ago, on one clock
+for the whole instrument (`poly-dsp.h`'s `fDate`). The stolen voice plays out
+the note it is losing until the end of the block, then crossfades over the
+next whole block: the old note, its gate down, faded out on the first half,
+the new one faded in on the second.
+
+Until 2026-12-12 the grid restarted at each event, a releasing voice was
+judged on its last slice, the allocation date was counted per voice (a slot
+reused by released notes looked younger than a note held since, and the
+younger note was stolen), and a stolen block faded out without fading in.
 
 ```bash
 faustprobe --nvoices 4 --note "60@0" --note "64@2000" -n 8000 --quiet synth.dsp

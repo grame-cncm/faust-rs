@@ -179,9 +179,11 @@ pub struct VoiceState {
     pub next_note: i32,
     /// In [`LEGATO_VOICE`] state, the velocity queued to start mid-buffer.
     pub next_vel: i32,
-    /// Monotonic allocation counter; higher is more recently allocated.
+    /// When the voice was last allocated, on the bus's global clock
+    /// ([`PolyState`]'s `next_date`); lower is older.
     pub date: u64,
-    /// RMS level of the voice's last rendered block.
+    /// RMS level of the voice's last rendered block: the loudest of its
+    /// slices when notes or writes cut the block.
     pub level: f64,
 }
 
@@ -281,6 +283,14 @@ pub enum VoiceWrite {
 pub struct PolyState {
     /// One entry per voice, in voice-table order.
     pub voices: Vec<VoiceState>,
+    /// The date the next allocation receives: one monotonic clock for the
+    /// whole bus, as `mydsp_poly::fDate` (`allocVoice`: `fVoiceTable[voice]->fDate = fDate++`).
+    /// A date counted per voice, as this port first had it (and the
+    /// `poly-dsp.h` it was ported from), counts how often a slot was reused:
+    /// notes played and released before a chord kept reusing slot 0, and
+    /// when the chord overflowed the pool the allocator took a younger note
+    /// for the oldest and stole it.
+    pub next_date: u64,
 }
 
 impl PolyState {
@@ -295,6 +305,7 @@ impl PolyState {
         assert!(n > 0, "a polyphonic bus needs at least one voice");
         Self {
             voices: vec![VoiceState::free(); n],
+            next_date: 0,
         }
     }
 
@@ -304,7 +315,7 @@ impl PolyState {
     ///
     /// Mirrors `mydsp_poly::keyOn` (`poly-dsp.h:900`) composed with
     /// `allocVoice` (`poly-dsp.h:622`) and `dsp_voice::keyOn`
-    /// (`poly-dsp.h:273`): `allocVoice` bumps `date` and sets `cur_note` to
+    /// (`poly-dsp.h:273`): `allocVoice` dates the voice and sets `cur_note` to
     /// the *placeholder* state ([`ACTIVE_VOICE`] or [`LEGATO_VOICE`]) before
     /// `dsp_voice::keyOn` decides, from that placeholder, whether the
     /// assignment is immediate or deferred. Returns the voice index and the
@@ -323,7 +334,7 @@ impl PolyState {
             get_free_voice(&self.voices).expect("PolyState::new guarantees at least one voice");
         match allocation {
             Allocation::Free(i) => {
-                self.voices[i].date += 1;
+                self.allocate(i);
                 self.voices[i].cur_note = pitch;
                 let write = VoiceWrite::KeyOn {
                     freq: key_fun.convert(pitch),
@@ -332,13 +343,19 @@ impl PolyState {
                 (i, Some(write))
             }
             Allocation::Steal(i) => {
-                self.voices[i].date += 1;
+                self.allocate(i);
                 self.voices[i].cur_note = LEGATO_VOICE;
                 self.voices[i].next_note = pitch;
                 self.voices[i].next_vel = velocity;
                 (i, None)
             }
         }
+    }
+
+    /// Date voice `i` on the bus clock: `allocVoice`'s `fDate = fDate++`.
+    fn allocate(&mut self, i: usize) {
+        self.voices[i].date = self.next_date;
+        self.next_date += 1;
     }
 
     /// Note off: find the oldest voice sounding `pitch` and release it.
@@ -381,15 +398,31 @@ impl PolyState {
         }
     }
 
-    /// Record a voice's just-rendered block level, and reclaim it if it was
-    /// releasing and fell below `stop_level`.
-    ///
-    /// Mirrors the bookkeeping at the end of `mydsp_poly::compute`'s
-    /// per-voice branch (`poly-dsp.h:850-853`).
-    pub fn record_level(&mut self, voice: usize, level: f64, stop_level: f64) {
-        self.voices[voice].level = level;
-        if self.voices[voice].cur_note == RELEASE_VOICE && level < stop_level {
-            self.voices[voice].cur_note = FREE_VOICE;
+    /// Forget the levels of the previous block, before a new one renders.
+    pub fn clear_levels(&mut self) {
+        for voice in &mut self.voices {
+            voice.level = 0.0;
+        }
+    }
+
+    /// Record the level of a slice a voice rendered: the voice keeps the
+    /// loudest of its slices. A few frames that land on a zero crossing read
+    /// near silence from a voice still sounding, so the release is decided on
+    /// the whole block ([`Self::free_released`]), as faustwasm's
+    /// `FaustPolyWebAudioDsp` decides it.
+    pub fn raise_level(&mut self, voice: usize, level: f64) {
+        if level > self.voices[voice].level {
+            self.voices[voice].level = level;
+        }
+    }
+
+    /// At the end of a block: free every releasing voice whose level stayed
+    /// under `stop_level` (`poly-dsp.h`'s `mydsp_poly::compute`).
+    pub fn free_released(&mut self, stop_level: f64) {
+        for voice in &mut self.voices {
+            if voice.cur_note == RELEASE_VOICE && voice.level < stop_level {
+                voice.cur_note = FREE_VOICE;
+            }
         }
     }
 
@@ -403,7 +436,8 @@ impl PolyState {
     }
 }
 
-/// Mix `voice`'s rendered block into `out` (summing per sample), and return
+/// Mix `voice`'s rendered slice into `out` from frame `offset` on (summing
+/// per sample), and return
 /// the block's RMS level across every channel and sample.
 ///
 /// Mirrors `mixCheckVoice` (`poly-dsp.h:552`). The level is what
@@ -417,15 +451,18 @@ impl PolyState {
 /// per-channel length; both always come from the same render call in
 /// [`crate::probe::engine::PolyProbe`], so a mismatch is a programming error.
 #[must_use]
-pub fn mix_check_voice(voice: &[Vec<f64>], out: &mut [Vec<f64>]) -> f64 {
+pub fn mix_check_voice(voice: &[Vec<f64>], out: &mut [Vec<f64>], offset: usize) -> f64 {
     assert_eq!(voice.len(), out.len(), "channel count mismatch");
     let mut sum_squares = 0.0;
     let mut total = 0usize;
     for (channel, samples) in voice.iter().enumerate() {
-        assert_eq!(samples.len(), out[channel].len(), "block length mismatch");
+        assert!(
+            offset + samples.len() <= out[channel].len(),
+            "block length mismatch"
+        );
         for (i, &sample) in samples.iter().enumerate() {
             sum_squares += sample * sample;
-            out[channel][i] += sample;
+            out[channel][offset + i] += sample;
         }
         total += samples.len();
     }
@@ -453,6 +490,27 @@ pub fn fade_out(buffer: &mut [Vec<f64>], half: usize) {
         for sample in channel.iter_mut().take(half) {
             *sample *= factor;
             factor -= step;
+        }
+    }
+}
+
+/// Linearly fade in the `count` samples of every channel in `buffer` from
+/// frame `from` on, from `1/count` up to 1, in place.
+///
+/// The second half of a stolen voice's block: the incoming note, faded in as
+/// the outgoing one fades out. `poly-dsp.h` calls it `fadeIn(count/2,
+/// count/2, ...)`; faustwasm fades the whole second half (`count - count/2`
+/// frames), which differs only for an odd block, and is what this follows.
+pub fn fade_in(buffer: &mut [Vec<f64>], from: usize, count: usize) {
+    if count == 0 {
+        return;
+    }
+    let step = 1.0 / count as f64;
+    for channel in buffer {
+        let mut factor = step;
+        for sample in channel.iter_mut().skip(from).take(count) {
+            *sample *= factor;
+            factor += step;
         }
     }
 }
@@ -690,29 +748,73 @@ mod tests {
     }
 
     #[test]
-    fn record_level_reclaims_a_releasing_voice_below_the_stop_level() {
+    fn a_releasing_voice_below_the_stop_level_is_freed_at_the_end_of_the_block() {
         let mut state = PolyState::new(1);
         state.voices[0].cur_note = RELEASE_VOICE;
-        state.record_level(0, 0.00001, DEFAULT_VOICE_STOP_LEVEL);
+        state.clear_levels();
+        state.raise_level(0, 0.00001);
+        state.free_released(DEFAULT_VOICE_STOP_LEVEL);
         assert_eq!(state.voices[0].cur_note, FREE_VOICE);
     }
 
     #[test]
-    fn record_level_keeps_a_releasing_voice_above_the_stop_level() {
+    fn a_releasing_voice_keeps_the_loudest_of_its_slices() {
+        // one slice on a zero crossing reads near silence; the block's other
+        // slice is loud: the voice is still sounding
         let mut state = PolyState::new(1);
         state.voices[0].cur_note = RELEASE_VOICE;
-        state.record_level(0, 0.1, DEFAULT_VOICE_STOP_LEVEL);
+        state.clear_levels();
+        state.raise_level(0, 0.1);
+        state.raise_level(0, 0.00001);
+        state.free_released(DEFAULT_VOICE_STOP_LEVEL);
         assert_eq!(state.voices[0].cur_note, RELEASE_VOICE);
     }
 
     #[test]
-    fn record_level_does_not_reclaim_a_playing_voice() {
+    fn a_playing_voice_is_not_freed_by_its_level() {
         // Only a releasing voice is ever reclaimed by level; a sustained,
         // quiet-but-playing voice must not be silently dropped.
         let mut state = PolyState::new(1);
         state.voices[0].cur_note = 60;
-        state.record_level(0, 0.0, DEFAULT_VOICE_STOP_LEVEL);
+        state.clear_levels();
+        state.free_released(DEFAULT_VOICE_STOP_LEVEL);
         assert_eq!(state.voices[0].cur_note, 60);
+    }
+
+    #[test]
+    fn a_slot_reused_by_earlier_notes_does_not_look_younger_when_a_chord_overflows() {
+        // Two voices. Two notes played and released one after the other both
+        // take slot 0; then a three-note chord. The third note must steal the
+        // oldest note of the chord (60, on slot 0), not 64 on slot 1, which a
+        // date counted per slot (slot 0 reused three times) took for older.
+        let (freq, gain) = (KeyConversion::Freq, VelConversion::Gain);
+        let mut state = PolyState::new(2);
+        for pitch in [50, 52] {
+            assert_eq!(state.key_on(pitch, 100, freq, gain).0, 0);
+            let _ = state.key_off(pitch, true);
+        }
+        assert_eq!(state.key_on(60, 100, freq, gain).0, 0);
+        assert_eq!(state.key_on(64, 100, freq, gain).0, 1);
+        let (stolen, write) = state.key_on(67, 100, freq, gain);
+        assert_eq!(stolen, 0, "the oldest note of the chord is stolen");
+        assert!(write.is_none());
+        assert_eq!(state.voices[0].next_note, 67);
+    }
+
+    #[test]
+    fn mix_check_voice_mixes_a_slice_at_its_offset() {
+        let voice = vec![vec![1.0, 1.0]];
+        let mut out = vec![vec![0.0; 4]];
+        let level = mix_check_voice(&voice, &mut out, 2);
+        assert_eq!(out[0], vec![0.0, 0.0, 1.0, 1.0]);
+        assert!((level - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn fade_in_ramps_the_second_half_from_one_count_th_up_to_one() {
+        let mut buffer = vec![vec![1.0; 6]];
+        fade_in(&mut buffer, 2, 4);
+        assert_eq!(buffer[0], vec![1.0, 1.0, 0.25, 0.5, 0.75, 1.0]);
     }
 
     #[test]
@@ -728,7 +830,7 @@ mod tests {
     fn mix_check_voice_sums_into_out_and_reports_rms() {
         let voice = vec![vec![1.0, -1.0], vec![1.0, -1.0]];
         let mut out = vec![vec![0.0, 0.0], vec![0.0, 0.0]];
-        let level = mix_check_voice(&voice, &mut out);
+        let level = mix_check_voice(&voice, &mut out, 0);
         assert!((level - 1.0).abs() < f64::EPSILON);
         assert_eq!(out, voice);
     }
@@ -737,7 +839,7 @@ mod tests {
     fn mix_check_voice_accumulates_rather_than_overwrites() {
         let voice = vec![vec![1.0]];
         let mut out = vec![vec![2.0]];
-        let _ = mix_check_voice(&voice, &mut out);
+        let _ = mix_check_voice(&voice, &mut out, 0);
         assert!((out[0][0] - 3.0).abs() < f64::EPSILON);
     }
 

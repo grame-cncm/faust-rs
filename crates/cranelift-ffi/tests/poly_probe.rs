@@ -183,7 +183,8 @@ fn every_voice_is_given_the_inputs_and_a_stolen_one_its_own_half_of_them() {
     assert!(probe.compute(64)[0].iter().all(|v| *v == 0.0));
 
     // one voice, a second note: it is stolen. The outgoing half has its gate
-    // down (silence here), the incoming half reads the ramp from 32 on
+    // down (silence here), the incoming half reads the ramp from 32 on,
+    // faded in from 1/32 up to 1
     probe.key_on(64, 100);
     let stolen = probe.compute_with_inputs(&ramp, 64);
     assert!(
@@ -191,7 +192,12 @@ fn every_voice_is_given_the_inputs_and_a_stolen_one_its_own_half_of_them() {
         "{:?}",
         &stolen[0][..32]
     );
-    assert_eq!(stolen[0][32..], ramp[0][32..]);
+    let faded_in: Vec<f64> = (0..32_u32)
+        .map(|i| ramp[0][32 + i as usize] * (f64::from(i) + 1.0) / 32.0)
+        .collect();
+    for (got, want) in stolen[0][32..].iter().zip(&faded_in) {
+        assert!((got - want).abs() < 1e-12, "{got} vs {want}");
+    }
 }
 
 #[test]

@@ -243,7 +243,9 @@ gate = button(\"gate\");\n\
 process = sin(6.283185307179586 * phasor(freq)) * gain * gate;\n";
 
 /// What a host's callback runs under `--nvoices`: the voices, their mix and
-/// the effect, per block, and a note cuts the block it falls in.
+/// the effect, per block. A note cuts the block it falls in into slices
+/// inside the one callback, as a host's timed events do: the grid of blocks
+/// stays.
 #[test]
 fn a_polyphonic_render_is_timed_too() {
     let fixtures = Fixtures::new("poly");
@@ -262,13 +264,13 @@ fn a_polyphonic_render_is_timed_too() {
     args.push(&file);
     let (ok, stdout, stderr) = probe(&args);
     assert!(ok, "{stderr}");
-    // 100 frames up to the note (64 + 36), then 156 (64 + 64 + 28)
-    assert!(stdout.contains("(256 frames in 5 blocks)"), "{stdout}");
+    // four blocks of 64, the second cut at the note (frame 100) inside
+    assert!(stdout.contains("(256 frames in 4 blocks)"), "{stdout}");
     args.extend(["--format", "json"]);
     let (ok, stdout, stderr) = probe(&args);
     assert!(ok, "{stderr}");
     let timing = &json(&stdout)["timing"];
-    assert_eq!(timing["blocks"], 5);
+    assert_eq!(timing["blocks"], 4);
     assert!(timing["compile_s"].as_f64().unwrap() > 0.0);
     assert!(timing["compute_s"].as_f64().unwrap() > 0.0);
 }
