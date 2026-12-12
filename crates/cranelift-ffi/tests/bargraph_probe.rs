@@ -64,8 +64,11 @@ fn a_bargraph_reads_back_what_the_program_wrote() {
 
 #[test]
 fn a_bargraph_holds_the_value_of_the_last_block() {
-    // g steps from 0.25 to 0.5 at frame 100: read after every block, the
-    // bargraph shows 0.5 before the step's block ends and 1.0 from then on.
+    // g steps from 0.25 to 0.5 at frame 100: read after every block of the
+    // grid, the bargraph shows 0.5 up to frame 63 and 1.0 from frame 64 on.
+    // The write cuts the block 64..128 but does not end it: the bargraph is
+    // read once that block is whole, after the step, as a host reads it
+    // after its `compute` call.
     let probe = probe(true);
     let mut schedule = Schedule::new();
     schedule.push(
@@ -81,11 +84,20 @@ fn a_bargraph_holds_the_value_of_the_last_block() {
     });
     let at = |frame: usize| seen.iter().find(|(f, _)| *f == frame).expect("frame").1;
     assert!((at(0) - 0.5).abs() < 1e-9, "first block: {}", at(0));
-    assert!((at(99) - 0.5).abs() < 1e-9, "before the step: {}", at(99));
     assert!(
-        (at(100) - 1.0).abs() < 1e-9,
-        "the step's block: {}",
-        at(100)
+        (at(63) - 0.5).abs() < 1e-9,
+        "before the step's block: {}",
+        at(63)
+    );
+    assert!(
+        (at(64) - 1.0).abs() < 1e-9,
+        "the step's block, read once whole: {}",
+        at(64)
+    );
+    assert!(
+        (at(99) - 1.0).abs() < 1e-9,
+        "before the step, same block: {}",
+        at(99)
     );
     assert!((at(199) - 1.0).abs() < 1e-9, "the end: {}", at(199));
 }

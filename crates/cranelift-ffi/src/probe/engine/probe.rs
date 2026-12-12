@@ -7,7 +7,7 @@ use super::backend::InstanceHandle;
 use crate::types::FaustFloat;
 use ffi_common::abi::FfiFaustFloat;
 
-use super::{Factory, Frame, RenderSpec, next_block, push_block};
+use super::{Factory, Frame, RenderSpec, push_block};
 use crate::probe::params::{Control, ControlKind, ControlMap};
 use crate::probe::render::{RenderStats, StatsAccumulator};
 use crate::probe::schedule::Event;
@@ -313,17 +313,22 @@ impl Probe {
                 } else {
                     Vec::new()
                 };
-                let mut written = 0usize;
+                // The grid of `block` frames is kept, as a host calls
+                // `compute` with its buffer size: a write cuts the block it
+                // falls in into slices, so it lands on its exact frame, and
+                // the block is handed over (statistics, `on_frame`, the
+                // bargraphs a caller reads there) once whole. The last block
+                // has the frames left, the `count` of a host's last call.
+                let mut start = 0usize;
                 let mut cycle = 0usize;
-                while written < spec.frames {
-                    // Apply anything due exactly here, then shorten the block
-                    // so the next event also lands on a boundary.
-                    for event in spec.schedule.at(written) {
+                while start < spec.frames {
+                    let n = block.min(spec.frames - start);
+                    let end = start + n;
+                    for event in spec.schedule.at(start) {
                         if let Event::SetParam { path, value } = event {
                             let _ = self.set(path, *value);
                         }
                     }
-                    let n = next_block(&spec.schedule, block, spec.frames, written);
                     if spec.drive_buttons {
                         let value = f64::from(u8::from(cycle == 0));
                         for &zone in &buttons {
@@ -332,38 +337,64 @@ impl Probe {
                     }
                     for (ch, channel) in ins.iter_mut().enumerate() {
                         for (j, sample) in channel.iter_mut().enumerate().take(n) {
-                            *sample = spec.input.sample(ch, written + j, sample_rate) as $elem;
+                            *sample = spec.input.sample(ch, start + j, sample_rate) as $elem;
                         }
                     }
-                    let mut in_ptrs: Vec<*mut FaustFloat> = ins
-                        .iter_mut()
-                        .map(|c| c.as_mut_ptr().cast::<FaustFloat>())
-                        .collect();
-                    let mut out_ptrs: Vec<*mut FaustFloat> = outs
-                        .iter_mut()
-                        .map(|c| c.as_mut_ptr().cast::<FaustFloat>())
-                        .collect();
-                    // the `compute` call and nothing else: not the
+                    // the `compute` calls and nothing else: not the
                     // excitation, not the statistics, not the dump
                     let started = timer.is_some().then(Instant::now);
-                    // SAFETY: both pointer arrays have the arity the instance
-                    // reported, and each buffer holds at least `n` elements of
-                    // the compiled width.
-                    unsafe {
-                        self.dsp
-                            .compute(n as i32, in_ptrs.as_mut_ptr(), out_ptrs.as_mut_ptr());
+                    {
+                        let mut slice = |pos: usize, count: usize| {
+                            if count == 0 {
+                                return;
+                            }
+                            // SAFETY: `pos + count <= n <= block`, the length
+                            // of every buffer.
+                            let mut in_ptrs: Vec<*mut FaustFloat> = ins
+                                .iter_mut()
+                                .map(|c| unsafe { c.as_mut_ptr().add(pos) }.cast::<FaustFloat>())
+                                .collect();
+                            let mut out_ptrs: Vec<*mut FaustFloat> = outs
+                                .iter_mut()
+                                .map(|c| unsafe { c.as_mut_ptr().add(pos) }.cast::<FaustFloat>())
+                                .collect();
+                            // SAFETY: both pointer arrays have the arity the
+                            // instance reported, and each buffer holds at
+                            // least `count` elements of the compiled width
+                            // from `pos` on.
+                            unsafe {
+                                self.dsp.compute(
+                                    count as i32,
+                                    in_ptrs.as_mut_ptr(),
+                                    out_ptrs.as_mut_ptr(),
+                                );
+                            }
+                        };
+                        let mut pos = 0usize;
+                        let mut at = spec.schedule.next_after(start);
+                        while let Some(f) = at.filter(|f| *f < end) {
+                            slice(pos, f - start - pos);
+                            for event in spec.schedule.at(f) {
+                                if let Event::SetParam { path, value } = event {
+                                    let _ = self.set(path, *value);
+                                }
+                            }
+                            pos = f - start;
+                            at = spec.schedule.next_after(f);
+                        }
+                        slice(pos, n - pos);
                     }
                     if let (Some(timer), Some(started)) = (timer.as_mut(), started) {
-                        timer.record(written, n, started.elapsed());
+                        timer.record(start, n, started.elapsed());
                     }
                     push_block(
                         &mut acc,
                         &mut frame,
-                        (written, n, spec.skip),
+                        (start, n, spec.skip),
                         |ch, j| outs[ch][j] as f64,
                         &mut on_frame,
                     );
-                    written += n;
+                    start = end;
                     cycle += 1;
                 }
             }};

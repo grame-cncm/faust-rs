@@ -331,9 +331,13 @@ it; the error message prints the range as declared.
 Under `--nvoices` the rule is the same, for the control of every voice and
 for the effect's (§10).
 
-`--at FRAME PATH=VALUE` writes a control at an exact frame. The render splits
-its block so the change lands on the requested frame rather than at the next
-block boundary — which is what makes an attack measurable:
+`--at FRAME PATH=VALUE` writes a control at an exact frame. The render cuts
+the block it falls in into slices so the change lands on the requested frame
+rather than at the next block boundary — which is what makes an attack
+measurable. The grid of `--block` frames stays: the block is handed over
+whole, as a host calls `compute` with its buffer size and gets its timed
+events rendered inside (faustwasm's `FaustOfflineProcessor`), and the last
+block has the frames left:
 
 ```bash
 faustprobe --at 0 gate=1 --at 1 gate=0 --in zero -n 5000 pluck.dsp
@@ -374,10 +378,11 @@ preset,rms_out0,rms_out1,/jot_presets_bargraph/T60_at_dc,...
 7,0.024210882299051106,0.024210882299051106,6.9848,...
 ```
 
-A bargraph's zone holds the value of the last sample of the last `compute`
-call, so in a per-frame dump a row carries the value at the end of the block
-its frame belongs to: the time resolution is `--block` (and the blocks that
-`--at` splits). Lower `--block` to follow a meter more finely. A bargraph
+A bargraph's zone holds the value of the last sample computed, so in a
+per-frame dump a row carries the value at the end of the block of the grid
+its frame belongs to, a block that `--at` cut included: the time resolution
+is `--block`. Lower `--block` to follow a meter more finely. Until 2026-12-12
+the grid restarted at each `--at`, and a row read the value at the write. A bargraph
 cannot be written: `--set`, `--sweep` and `--at` refuse one,
 
 ```

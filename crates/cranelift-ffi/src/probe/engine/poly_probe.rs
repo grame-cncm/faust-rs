@@ -619,8 +619,8 @@ impl PolyProbe {
     /// falls in into slices ([`PolyProbe::compute_block`]), so it lands on
     /// its exact frame without moving the grid. This is how faustwasm's
     /// `FaustPolyWebAudioDsp` renders timed events, and what the TypeScript
-    /// faustprobe renders through it. The last block is computed whole and
-    /// cut to `spec.frames`: its release decisions see a whole block.
+    /// faustprobe renders through it. The last block has the frames left,
+    /// the `count` of a host's last `compute` call (faustwasm 0.24.1).
     ///
     /// # Errors
     /// A scheduled write that does not resolve ([`PolyProbe::set_all`]); the
@@ -658,14 +658,14 @@ impl PolyProbe {
             // frame does not depend on how the render was cut into blocks
             let inputs: Vec<Vec<f64>> = (0..self.inputs)
                 .map(|ch| {
-                    (0..block)
+                    (0..n)
                         .map(|j| spec.input.sample(ch, start + j, sample_rate))
                         .collect()
                 })
                 .collect();
             // the voices, their mix and the effect: what a host's callback runs
             let started = timer.is_some().then(Instant::now);
-            let block_out = self.compute_block(&inputs, block, &due)?;
+            let block_out = self.compute_block(&inputs, n, &due)?;
             if let (Some(timer), Some(started)) = (timer.as_mut(), started) {
                 timer.record(start, n, started.elapsed());
             }

@@ -96,20 +96,6 @@ impl Default for RenderSpec {
 /// One rendered frame, as `f64` regardless of the compiled sample width.
 pub type Frame = Vec<f64>;
 
-/// The length of the block that starts at `written`: `block` frames, fewer at
-/// the end of the render, and fewer again so that the next scheduled event
-/// lands on a block boundary, which is what makes its timing sample-exact
-/// rather than rounded to the block grid.
-fn next_block(schedule: &Schedule, block: usize, frames: usize, written: usize) -> usize {
-    let mut n = block.min(frames - written);
-    if let Some(next) = schedule.next_after(written)
-        && next > written
-    {
-        n = n.min(next - written);
-    }
-    n
-}
-
 /// Hands the `n` frames of a computed block, which starts at `written`, to
 /// the statistics and, from the skip point on, to the caller. `sample` reads
 /// output `ch` at frame `j` of the block.

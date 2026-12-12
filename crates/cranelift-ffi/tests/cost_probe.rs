@@ -103,22 +103,17 @@ fn a_block_is_timed_against_its_own_budget() {
     assert_eq!(worst["frames"], 36);
     assert!((worst["budget_s"].as_f64().unwrap() - 36.0 / 44100.0).abs() < 1e-15);
 
-    // a scheduled write cuts the block it falls in: 10 frames, then 54
+    // a scheduled write cuts the block it falls in into slices, inside the
+    // one host block: it is timed whole, against the budget of 64 frames
     let (ok, stdout, stderr) = probe(&[
         "-n", "64", "--at", "10", "gain=0.2", "--time", "--format", "json", &file,
     ]);
     assert!(ok, "{stderr}");
     let timing = &json(&stdout)["runs"][0]["timing"];
-    assert_eq!(timing["blocks"], 2);
+    assert_eq!(timing["blocks"], 1);
     let worst = &timing["worst_block"];
-    let (frame, frames) = (
-        worst["frame"].as_u64().unwrap(),
-        worst["frames"].as_u64().unwrap(),
-    );
-    assert!(
-        (frame, frames) == (0, 10) || (frame, frames) == (10, 54),
-        "{worst}"
-    );
+    assert_eq!(worst["frame"], 0, "{worst}");
+    assert_eq!(worst["frames"], 64, "{worst}");
 }
 
 /// The one assertion about a duration, with a wide margin: a hundred
