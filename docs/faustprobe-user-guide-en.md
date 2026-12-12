@@ -1494,6 +1494,31 @@ When the render of silence explains the refusal (a DC offset, an oscillator
 mixed in), the error adds `with no input at all the program outputs a signal
 (out0 peaks at 0.25)`.
 
+Time invariance is then checked again over two long shifts, 23.71 % and
+41.29 % of the window (`-n`), the ones longer than 37 frames. A modulation
+slower than a few hundred frames does not move in 37, least of all near its
+peak or its trough: a low-pass swept by a 0.5 Hz LFO, measured after half a
+second of `--settle` at 48 kHz, has its LFO at the crest and passed the short
+check. The fractions are not round, so that common LFO rates come back at
+another phase. A refusal by a long shift adds `a shift of 37 frames did not
+see it change`:
+
+```text
+$ faustprobe --sr 48000 -n 48000 --freqresp 4 --settle 24000 tests/output/dsp/slow_lfo.dsp
+faustprobe: --freqresp: the program is not linear and time-invariant: its impulse response has no transfer function to give
+  time invariance: the response to an impulse at frame 35380 is not the response to an impulse at frame 24000, 11380 frames later
+  first: frame 35380, out0: 0.08233951 where 0.08966061 was expected (tolerance 1e-4 of the peak)
+  usual cause: a modulation (an LFO on a coefficient, a tremolo), an envelope, a noise source
+  a shift of 37 frames did not see it change: a slow modulation, or one near its peak or its trough at frame 24000
+  ...
+```
+
+It also catches a smoothed control still moving below what 37 frames show:
+`si.smoo` (a pole of 0.999) in double precision is within 1e-9 only after some
+21000 frames, so `--settle 20000` is refused and `--settle 30000` passes. A
+modulation slower than the window, or whose period divides a shift, still
+passes.
+
 The factors are powers of two, so that in a linear program the first two
 checks hold **to the bit**: scaling by a power of two and shifting in time
 commute with every rounding. What they print is then a measurement:
@@ -1552,7 +1577,9 @@ is exactly zero: nothing reaches this output from input 1`) and reads `-inf`.
 sweep point and a single one without a sweep, as in a render's document. A run
 holds `set` (the swept controls at that point, empty without a sweep),
 `linearity` (`tolerance`, `shift`, and the three measured departures
-`homogeneity`, `time_invariance`, `superposition`), `outputs[]` (`output`,
+`homogeneity`, `time_invariance`, `superposition`; `long_shifts[]` and
+`time_invariance_long`, the largest departure over them, when the window has
+long shifts), `outputs[]` (`output`,
 `mag_db[]`, `phase[]`, `peak`, `tail_energy_fraction`), and `clamped`, `notes`,
 `timing` when there is something to say; `eval` and `timing.compile_s` are on
 the document. A magnitude of `-inf` is `null`. (For the few hours between the

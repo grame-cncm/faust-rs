@@ -3135,8 +3135,22 @@ fn hand_written() -> Vec<Case> {
                 "--freqresp",
                 "4",
                 "--settle",
-                "20000",
+                "30000",
                 "tests/output/dsp/smoo.dsp",
+            ],
+        ),
+        case(
+            "fr_slow_lfo",
+            &[
+                "--sr",
+                "48000",
+                "-n",
+                "48000",
+                "--freqresp",
+                "4",
+                "--settle",
+                "24000",
+                "tests/output/dsp/slow_lfo.dsp",
             ],
         ),
         case(

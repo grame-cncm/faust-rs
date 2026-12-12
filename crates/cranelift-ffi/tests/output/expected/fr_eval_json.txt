@@ -19,9 +19,14 @@ exit=0
       {
         "linearity": {
           "homogeneity": 0.0,
+          "long_shifts": [
+            60,
+            105
+          ],
           "shift": 37,
           "superposition": 0.0,
           "time_invariance": 0.0,
+          "time_invariance_long": 0.0,
           "tolerance": 1e-9
         },
         "outputs": [

@@ -35,6 +35,8 @@ struct PointResponse {
     stats: RenderStats,
     /// The measured departure from each property, relative to the peak.
     deviations: Vec<(Property, f64)>,
+    /// The largest departure from time invariance over the long shifts.
+    long_deviation: f64,
     /// Per output, the response at each frequency.
     responses: Vec<Vec<freqresp::Point>>,
     /// Per output, the share of the energy in the last tenth of the window.
@@ -183,6 +185,8 @@ struct Family<'a> {
     tolerance: f64,
     /// The delay of the time-invariance check.
     shift: usize,
+    /// The delays of its second pass, for a slow modulation.
+    long_shifts: Vec<usize>,
     /// The excited input, or all of them.
     channel: Option<usize>,
     fixed: Vec<(&'a str, f64)>,
@@ -257,6 +261,7 @@ impl<'a> Family<'a> {
             grid,
             tolerance,
             shift: freqresp::shift_for(args.render),
+            long_shifts: freqresp::long_shifts_for(args.render),
             channel,
             fixed,
             points: cartesian(&axes),
@@ -317,11 +322,21 @@ impl<'a> Family<'a> {
             ));
         }
 
-        // is there a transfer function to measure?
+        // is there a transfer function to measure? The three checks, then
+        // time invariance again over long shifts, for a slow modulation.
+        let checks = Property::ALL
+            .iter()
+            .map(|&property| (property, self.shift))
+            .chain(
+                self.long_shifts
+                    .iter()
+                    .map(|&shift| (Property::TimeInvariance, shift)),
+            );
         let mut deviations = Vec::new();
-        for property in Property::ALL {
-            let (_, answer) = self.render_taps(point, property.taps(self.shift), false)?;
-            let expected = property.expected(&h, self.shift);
+        let mut long_deviation = 0.0_f64;
+        for (property, shift) in checks {
+            let (_, answer) = self.render_taps(point, property.taps(shift), false)?;
+            let expected = property.expected(&h, shift);
             let comparison = compare(
                 &answer,
                 &expected,
@@ -332,14 +347,25 @@ impl<'a> Family<'a> {
                 None,
             )?;
             if let Some((output, d)) = comparison.first_beyond() {
-                return Err(self.not_a_response(point, &at, property, output, d, &stats)?);
+                return Err(self.not_a_response(
+                    point,
+                    &at,
+                    (property, shift),
+                    output,
+                    d,
+                    &stats,
+                )?);
             }
             let worst = comparison
                 .channels
                 .iter()
                 .map(|(_, diff)| diff.max_rel)
                 .fold(0.0_f64, f64::max);
-            deviations.push((property, worst));
+            if shift == self.shift {
+                deviations.push((property, worst));
+            } else {
+                long_deviation = long_deviation.max(worst);
+            }
         }
         let sample_rate = f64::from(args.sr);
         Ok(PointResponse {
@@ -356,6 +382,7 @@ impl<'a> Family<'a> {
                 .collect(),
             stats,
             deviations,
+            long_deviation,
         })
     }
 
@@ -366,7 +393,7 @@ impl<'a> Family<'a> {
         &self,
         point: &Point,
         at: &str,
-        property: Property,
+        (property, shift): (Property, usize),
         output: usize,
         d: Disagreement,
         stats: &RenderStats,
@@ -376,12 +403,18 @@ impl<'a> Family<'a> {
             "--freqresp: {at}the program is not linear and time-invariant: its impulse response has no transfer function to give\n  \
              {}\n  first: frame {}, out{output}: {} where {} was expected (tolerance {tolerance:e} of the peak)\n  \
              usual cause: {}",
-            property.violation(args.settle, self.shift),
+            property.violation(args.settle, shift),
             d.frame,
             fmt.sample(d.value),
             fmt.sample(d.reference),
             property.usual_cause()
         );
+        if shift != self.shift {
+            error.push_str(&format!(
+                "\n  a shift of {} frames did not see it change: a slow modulation, or one near its peak or its trough at frame {}",
+                self.shift, args.settle
+            ));
+        }
         // an output that does not come from the input is a fact the tool can
         // establish: what the program says to silence. Said when it is of a
         // size to explain the refusal: the 1e-20 a reverberator injects
@@ -462,6 +495,16 @@ impl<'a> Family<'a> {
         linearity.insert("shift".to_owned(), serde_json::json!(self.shift));
         for (property, worst) in &response.deviations {
             linearity.insert(property.name().to_owned(), json_number(*worst));
+        }
+        if !self.long_shifts.is_empty() {
+            linearity.insert(
+                "long_shifts".to_owned(),
+                serde_json::json!(self.long_shifts),
+            );
+            linearity.insert(
+                "time_invariance_long".to_owned(),
+                json_number(response.long_deviation),
+            );
         }
         let mut set = serde_json::Map::new();
         for (query, value) in &response.set {

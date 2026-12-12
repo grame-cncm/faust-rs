@@ -17,9 +17,14 @@ exit=0
       {
         "linearity": {
           "homogeneity": 0.0,
+          "long_shifts": [
+            971,
+            1691
+          ],
           "shift": 37,
           "superposition": 4.87933495065692e-15,
           "time_invariance": 0.0,
+          "time_invariance_long": 0.0,
           "tolerance": 1e-9
         },
         "outputs": [
@@ -69,9 +74,14 @@ exit=0
       {
         "linearity": {
           "homogeneity": 2.5e-323,
+          "long_shifts": [
+            971,
+            1691
+          ],
           "shift": 37,
           "superposition": 1.1508935283465992e-15,
           "time_invariance": 0.0,
+          "time_invariance_long": 0.0,
           "tolerance": 1e-9
         },
         "outputs": [

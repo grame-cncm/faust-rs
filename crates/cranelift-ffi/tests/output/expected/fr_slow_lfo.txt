@@ -1,0 +1,13 @@
+$ faustprobe --sr 48000 -n 48000 --freqresp 4 --settle 24000 tests/output/dsp/slow_lfo.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --freqresp: the program is not linear and time-invariant: its impulse response has no transfer function to give
+  time invariance: the response to an impulse at frame 35380 is not the response to an impulse at frame 24000, 11380 frames later
+  first: frame 35380, out0: 0.08233951 where 0.08966061 was expected (tolerance 1e-4 of the peak)
+  usual cause: a modulation (an LFO on a coefficient, a tremolo), an envelope, a noise source
+  a shift of 37 frames did not see it change: a slow modulation, or one near its peak or its trough at frame 24000
+  a smoothed control (si.smoo) is such an envelope until it has settled: --settle N renders N frames of silence before the impulse
+  a program that is not linear is measured at one level and one frequency at a time: --in sine:HZ --skip N --reduce rms
+

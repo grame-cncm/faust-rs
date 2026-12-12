@@ -195,6 +195,30 @@ pub fn shift_for(frames: usize) -> usize {
     37.min(frames / 4).max(1)
 }
 
+/// The delays of the second time-invariance check for a window of `frames`:
+/// 23.71 % and 41.29 % of it. One shift of 37 frames does not see a slow
+/// modulation move, least of all near its peak or its trough; these do, and
+/// being non-round fractions they bring common LFO rates back at another
+/// phase. Only those longer than [`shift_for`], so a very short window has
+/// one or none.
+#[must_use]
+pub fn long_shifts_for(frames: usize) -> Vec<usize> {
+    let short = shift_for(frames);
+    let mut shifts = Vec::new();
+    for fraction in [0.2371, 0.4129] {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        let shift = (frames as f64 * fraction).floor() as usize;
+        if shift > short && !shifts.contains(&shift) {
+            shifts.push(shift);
+        }
+    }
+    shifts
+}
+
 /// One of the three properties checked before a response is transformed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Property {
@@ -394,6 +418,20 @@ mod tests {
             [1.0, 1.0, 0.5, 0.25]
         );
         assert_eq!(Property::TimeInvariance.taps(2), [(2, 1.0)]);
+    }
+
+    #[test]
+    fn the_long_shifts_are_fractions_of_the_window_beyond_the_short_one() {
+        assert_eq!(long_shifts_for(48000), [11380, 19819]);
+        assert_eq!(long_shifts_for(4096), [971, 1691]);
+        assert_eq!(long_shifts_for(160), [66]);
+        assert_eq!(long_shifts_for(16), [6]);
+        assert_eq!(long_shifts_for(4), Vec::<usize>::new());
+        for frames in [4, 16, 100, 1000, 15000] {
+            for shift in long_shifts_for(frames) {
+                assert!(shift > shift_for(frames) && shift < frames / 2);
+            }
+        }
     }
 
     #[test]
