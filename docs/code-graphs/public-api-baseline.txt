@@ -941,6 +941,7 @@ fn PolyProbe::check_write
 fn PolyProbe::compile
 fn PolyProbe::compile_from_string
 fn PolyProbe::compute
+fn PolyProbe::compute_block
 fn PolyProbe::compute_with_inputs
 fn PolyProbe::is_double
 fn PolyProbe::key_off
@@ -954,10 +955,12 @@ fn PolyProbe::voice_states
 fn PolyProbe::warnings
 fn PolyState::active_count
 fn PolyState::apply_legato
+fn PolyState::clear_levels
+fn PolyState::free_released
 fn PolyState::key_off
 fn PolyState::key_on
 fn PolyState::new
-fn PolyState::record_level
+fn PolyState::raise_level
 fn Precision::parse
 fn Probe::bargraphs
 fn Probe::check_writable
@@ -1013,6 +1016,7 @@ fn draw_program
 fn engine
 fn extract_paths
 fn factory_status
+fn fade_in
 fn fade_out
 fn fd_check
 fn frame_line
@@ -1024,6 +1028,7 @@ fn human_seconds
 fn instance_status
 fn last_compile_failure
 fn last_error_diagnostics_json
+fn long_shifts_for
 fn midi_to_freq
 fn mix_check_voice
 fn normalize
