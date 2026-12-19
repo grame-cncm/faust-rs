@@ -43,37 +43,103 @@ use super::*;
 /// ([`eval_box_to_i32`], [`eval_box_to_f64`]); one for which the fold is only an
 /// optimization gives up on it, and the expression stays as written for the
 /// typing stage to report if its value is used.
+#[cfg(test)]
 pub(crate) fn propagate_box_and_simplify(
     arena: &mut TreeArena,
     box_id: TreeId,
 ) -> Result<Option<SigId>, normalize::DivisionByZero> {
-    propagate_box_and_simplify_in(arena, box_id, &mut FoldCache::default())
+    propagate_box_and_simplify_in(arena, box_id, &mut LoopDetector::default())
 }
 
-/// [`propagate_box_and_simplify`] with the caches of one evaluation pass.
+/// The fold of an evaluated box, with the state of one evaluation pass.
 ///
 /// C++ memoizes every step of a fold on the trees (`isBoxNumeric`: `a2sb`,
 /// `getBoxType`, `boxPropagateSig`, `simplify`), so folding `x - 1` after `x`
-/// costs one node. Here `fold` keeps those caches for the pass (WP2 of the
-/// runaway-recursion plan): without it, a fold costs the size of the whole
-/// expression, and a recursion on a growing argument is quadratic.
+/// costs one node. Here `loop_detector.fold` keeps those caches for the pass
+/// (WP2 of the runaway-recursion plan): without it, a fold costs the size of
+/// the whole expression, and a recursion on a growing argument is quadratic.
+///
+/// C++ folds `a2sb(box)`, not the box (`isBoxNumeric`, `eval2int`,
+/// `eval2double`): a function left unapplied in a composition, the lambda of
+/// `2 : \(x).(x + 1)` or of `si.smooth`, is a symbolic box by then. Propagation
+/// does not read the evaluator's own forms, so a box that holds one is lowered
+/// and propagated again ([`lowered_for_fold`]). Before 2026-12-19 it was not,
+/// and no number was read from a box that held a lambda anywhere: a count
+/// taken from a list next to a smoothed slider was "not an integer constant",
+/// and a rule on a number was passed over for the rule on a variable.
 pub(crate) fn propagate_box_and_simplify_in(
     arena: &mut TreeArena,
     box_id: TreeId,
-    fold: &mut FoldCache,
+    loop_detector: &mut LoopDetector,
 ) -> Result<Option<SigId>, normalize::DivisionByZero> {
-    let Ok(signals) = propagate::propagate_fold(arena, box_id, &mut fold.session) else {
-        return Ok(None);
+    let signals = match propagate::propagate_fold(arena, box_id, &mut loop_detector.fold.session) {
+        Ok(signals) => signals,
+        // the box was read, and has inputs: no constant, lowered or not
+        Err(propagate::PropagateError::InputArityMismatch { .. }) => return Ok(None),
+        Err(_) => {
+            let Some(lowered) = lowered_for_fold(arena, box_id, loop_detector) else {
+                return Ok(None);
+            };
+            let Ok(signals) =
+                propagate::propagate_fold(arena, lowered, &mut loop_detector.fold.session)
+            else {
+                return Ok(None);
+            };
+            signals
+        }
     };
     let [sig] = signals.as_slice() else {
         return Ok(None);
     };
-    normalize::try_simplify_const_cached(arena, &mut fold.simplify, *sig).map(Some)
+    normalize::try_simplify_const_cached(arena, &mut loop_detector.fold.simplify, *sig).map(Some)
+}
+
+/// The box to propagate in place of `box_id` for a fold: `a2sb(box_id)`, when
+/// it differs.
+///
+/// `None` when the box holds nothing to lower, when the lowering fails, and
+/// for a box that is itself a function waiting for its arguments, or a list
+/// that holds one ([`holds_function`]): such a box is no number, and that is
+/// known without lowering it. Lowering rules applies them to slots, which no
+/// rule on a number matches and on which recursive rules do not end, although
+/// the function is only passed here, to be applied later to its arguments.
+fn lowered_for_fold(
+    arena: &mut TreeArena,
+    box_id: TreeId,
+    loop_detector: &mut LoopDetector,
+) -> Option<TreeId> {
+    if holds_function(arena, box_id) {
+        return None;
+    }
+    let lowered = a2sb(arena, box_id, loop_detector).ok()?;
+    (lowered != box_id).then_some(lowered)
+}
+
+/// Whether an evaluated box is a function that waits for its arguments (an
+/// abstraction, a closure, rules), or a list, a parallel composition, with
+/// such an element. Each one adds an input to the box.
+fn holds_function(arena: &TreeArena, box_id: TreeId) -> bool {
+    let mut rest = box_id;
+    loop {
+        match match_box(arena, rest) {
+            BoxMatch::Par(head, tail) => {
+                if holds_function(arena, head) {
+                    return true;
+                }
+                rest = tail;
+            }
+            BoxMatch::Abstr(_, _)
+            | BoxMatch::Closure(_)
+            | BoxMatch::Case(_)
+            | BoxMatch::PatternMatcher(_) => return true,
+            _ => return false,
+        }
+    }
 }
 
 /// The caches of constant folding for one evaluation pass: propagation and
 /// simplification (see [`propagate_box_and_simplify_in`]). Owned by the
-/// `LoopDetector`.
+/// [`LoopDetector`].
 #[derive(Default)]
 pub(crate) struct FoldCache {
     session: propagate::FoldSession,
@@ -114,7 +180,7 @@ impl std::fmt::Debug for FoldCache {
 pub(crate) fn simplify_pattern_in(
     arena: &mut TreeArena,
     box_id: TreeId,
-    fold: &mut FoldCache,
+    loop_detector: &mut LoopDetector,
 ) -> TreeId {
     // Fast path: already a literal — return unchanged, no type coercion.
     //
@@ -130,7 +196,7 @@ pub(crate) fn simplify_pattern_in(
     }
     // the fold is an optimization here: on a division by zero the pattern
     // argument stays as written (see `propagate_box_and_simplify`)
-    let Ok(Some(sig)) = propagate_box_and_simplify_in(arena, box_id, fold) else {
+    let Ok(Some(sig)) = propagate_box_and_simplify_in(arena, box_id, loop_detector) else {
         return box_id;
     };
     // For arithmetic expressions, the signal type determines the result type:
@@ -155,8 +221,12 @@ pub(crate) fn simplify_pattern_in(
 
 /// The simplified signal of a box that must be a constant: a division by a
 /// constant zero is this caller's error, not "not a constant".
-fn constant_signal(arena: &mut TreeArena, box_id: TreeId) -> Result<SigId, EvalError> {
-    propagate_box_and_simplify(arena, box_id)
+fn constant_signal(
+    arena: &mut TreeArena,
+    box_id: TreeId,
+    loop_detector: &mut LoopDetector,
+) -> Result<SigId, EvalError> {
+    propagate_box_and_simplify_in(arena, box_id, loop_detector)
         .map_err(|division| EvalError::DivisionByZero {
             node: box_id,
             detail: division.detail,
@@ -173,8 +243,12 @@ fn constant_signal(arena: &mut TreeArena, box_id: TreeId) -> Result<SigId, EvalE
 ///
 /// `static double eval2double(Tree exp, Tree visited, Tree localValEnv)` in
 /// `compiler/evaluate/eval.cpp`.
-pub(crate) fn eval_box_to_f64(arena: &mut TreeArena, box_id: TreeId) -> Result<f64, EvalError> {
-    let sig = constant_signal(arena, box_id)?;
+pub(crate) fn eval_box_to_f64(
+    arena: &mut TreeArena,
+    box_id: TreeId,
+    loop_detector: &mut LoopDetector,
+) -> Result<f64, EvalError> {
+    let sig = constant_signal(arena, box_id, loop_detector)?;
     match match_sig(arena, sig) {
         SigMatch::Real(x) => Ok(x),
         SigMatch::Int(i) => Ok(f64::from(i)),
@@ -191,8 +265,12 @@ pub(crate) fn eval_box_to_f64(arena: &mut TreeArena, box_id: TreeId) -> Result<f
 ///
 /// `static int eval2int(Tree exp, Tree visited, Tree localValEnv)` in
 /// `compiler/evaluate/eval.cpp`.
-pub(crate) fn eval_box_to_i32(arena: &mut TreeArena, box_id: TreeId) -> Result<i32, EvalError> {
-    let sig = constant_signal(arena, box_id)?;
+pub(crate) fn eval_box_to_i32(
+    arena: &mut TreeArena,
+    box_id: TreeId,
+    loop_detector: &mut LoopDetector,
+) -> Result<i32, EvalError> {
+    let sig = constant_signal(arena, box_id, loop_detector)?;
     match match_sig(arena, sig) {
         SigMatch::Int(i) => Ok(i),
         SigMatch::Real(x) => Ok(x as i32),
@@ -210,8 +288,9 @@ pub(crate) fn eval_box_to_i32(arena: &mut TreeArena, box_id: TreeId) -> Result<i
 pub(crate) fn eval_box_to_int_node(
     arena: &mut TreeArena,
     box_id: TreeId,
+    loop_detector: &mut LoopDetector,
 ) -> Result<TreeId, EvalError> {
-    let n = eval_box_to_i32(arena, box_id)?;
+    let n = eval_box_to_i32(arena, box_id, loop_detector)?;
     Ok(BoxBuilder::new(arena).int(n))
 }
 
@@ -293,7 +372,11 @@ pub(crate) fn flatten_route_spec(arena: &TreeArena, spec: TreeId, out: &mut Vec<
 ///
 /// `static Tree normalizeRouteList(Tree routes)` in
 /// `compiler/evaluate/eval.cpp`.
-pub(crate) fn normalize_route_spec(arena: &mut TreeArena, spec: TreeId) -> TreeId {
+pub(crate) fn normalize_route_spec(
+    arena: &mut TreeArena,
+    spec: TreeId,
+    loop_detector: &mut LoopDetector,
+) -> TreeId {
     // Phase 1: collect leaves with an immutable borrow.
     let mut leaves: Vec<TreeId> = Vec::new();
     flatten_route_spec(arena, spec, &mut leaves);
@@ -304,7 +387,7 @@ pub(crate) fn normalize_route_spec(arena: &mut TreeArena, spec: TreeId) -> TreeI
     // Phase 2: convert each leaf to i32 → boxInt (mutable borrow).
     let mut int_leaves: Vec<TreeId> = Vec::with_capacity(n);
     for leaf in leaves {
-        if let Ok(i) = eval_box_to_i32(arena, leaf) {
+        if let Ok(i) = eval_box_to_i32(arena, leaf, loop_detector) {
             int_leaves.push(BoxBuilder::new(arena).int(i));
         } else {
             int_leaves.push(leaf); // pattern var / wire / slot — keep as-is
@@ -454,7 +537,7 @@ const SIMPLIFIED_BOX_PROPERTY: &str = "simplified-box";
 /// `static Tree boxSimplification(Tree box)` in
 /// `compiler/evaluate/eval.cpp`.
 pub(crate) fn box_simplification(arena: &mut TreeArena, box_id: TreeId) -> TreeId {
-    box_simplification_in(arena, box_id, &mut FoldCache::default())
+    box_simplification_in(arena, box_id, &mut LoopDetector::default())
 }
 
 /// Gives the simplified form of each named box the box's name, when the
@@ -483,13 +566,13 @@ pub(crate) fn transfer_simplified_names(
 pub(crate) fn box_simplification_in(
     arena: &mut TreeArena,
     box_id: TreeId,
-    fold: &mut FoldCache,
+    loop_detector: &mut LoopDetector,
 ) -> TreeId {
     let key = arena.property_key(SIMPLIFIED_BOX_PROPERTY);
     if let Some(cached) = arena.node_property(box_id, key) {
         return cached;
     }
-    let result = numeric_box_simplification_in(arena, box_id, fold);
+    let result = numeric_box_simplification_in(arena, box_id, loop_detector);
     arena.set_node_property(box_id, key, result);
     result
 }
@@ -504,7 +587,7 @@ pub(crate) fn box_simplification_in(
 pub(crate) fn numeric_box_simplification_in(
     arena: &mut TreeArena,
     box_id: TreeId,
-    fold: &mut FoldCache,
+    loop_detector: &mut LoopDetector,
 ) -> TreeId {
     // Fast path: already a numeric literal.
     match match_box(arena, box_id) {
@@ -512,7 +595,7 @@ pub(crate) fn numeric_box_simplification_in(
         _ => {}
     }
     // General path: propagate + simplify → try to extract a numeric constant.
-    if let Ok(Some(sig)) = propagate_box_and_simplify_in(arena, box_id, fold) {
+    if let Ok(Some(sig)) = propagate_box_and_simplify_in(arena, box_id, loop_detector) {
         match match_sig(arena, sig) {
             SigMatch::Real(x) => {
                 // Observable C++ parity:
@@ -537,7 +620,7 @@ pub(crate) fn numeric_box_simplification_in(
         }
     }
     // Not a numeric constant: simplify children recursively.
-    inside_box_simplification_in(arena, box_id, fold)
+    inside_box_simplification_in(arena, box_id, loop_detector)
 }
 
 /// Recurses into composite boxes, calling [`box_simplification`] on each
@@ -553,7 +636,7 @@ pub(crate) fn numeric_box_simplification_in(
 pub(crate) fn inside_box_simplification_in(
     arena: &mut TreeArena,
     box_id: TreeId,
-    fold: &mut FoldCache,
+    loop_detector: &mut LoopDetector,
 ) -> TreeId {
     match match_box(arena, box_id) {
         // ── Leaves — return unchanged ──────────────────────────────────────
@@ -599,69 +682,69 @@ pub(crate) fn inside_box_simplification_in(
 
         // ── Recursive on 1 child ──────────────────────────────────────────
         BoxMatch::VGroup(label, body) => {
-            let sb = box_simplification_in(arena, body, fold);
+            let sb = box_simplification_in(arena, body, loop_detector);
             let mut bld = BoxBuilder::new(arena);
             bld.vgroup(label, sb)
         }
         BoxMatch::HGroup(label, body) => {
-            let sb = box_simplification_in(arena, body, fold);
+            let sb = box_simplification_in(arena, body, loop_detector);
             let mut bld = BoxBuilder::new(arena);
             bld.hgroup(label, sb)
         }
         BoxMatch::TGroup(label, body) => {
-            let sb = box_simplification_in(arena, body, fold);
+            let sb = box_simplification_in(arena, body, loop_detector);
             let mut bld = BoxBuilder::new(arena);
             bld.tgroup(label, sb)
         }
         BoxMatch::Symbolic(slot, body) => {
-            let sb = box_simplification_in(arena, body, fold);
+            let sb = box_simplification_in(arena, body, loop_detector);
             let mut bld = BoxBuilder::new(arena);
             bld.symbolic(slot, sb)
         }
 
         // ── Recursive on 2 children ───────────────────────────────────────
         BoxMatch::Seq(a, b) => {
-            let sa = box_simplification_in(arena, a, fold);
-            let sb = box_simplification_in(arena, b, fold);
+            let sa = box_simplification_in(arena, a, loop_detector);
+            let sb = box_simplification_in(arena, b, loop_detector);
             let mut bld = BoxBuilder::new(arena);
             bld.seq(sa, sb)
         }
         BoxMatch::Par(a, b) => {
-            let sa = box_simplification_in(arena, a, fold);
-            let sb = box_simplification_in(arena, b, fold);
+            let sa = box_simplification_in(arena, a, loop_detector);
+            let sb = box_simplification_in(arena, b, loop_detector);
             let mut bld = BoxBuilder::new(arena);
             bld.par(sa, sb)
         }
         BoxMatch::Split(a, b) => {
-            let sa = box_simplification_in(arena, a, fold);
-            let sb = box_simplification_in(arena, b, fold);
+            let sa = box_simplification_in(arena, a, loop_detector);
+            let sb = box_simplification_in(arena, b, loop_detector);
             let mut bld = BoxBuilder::new(arena);
             bld.split(sa, sb)
         }
         BoxMatch::Merge(a, b) => {
-            let sa = box_simplification_in(arena, a, fold);
-            let sb = box_simplification_in(arena, b, fold);
+            let sa = box_simplification_in(arena, a, loop_detector);
+            let sb = box_simplification_in(arena, b, loop_detector);
             let mut bld = BoxBuilder::new(arena);
             bld.merge(sa, sb)
         }
         BoxMatch::Rec(a, b) => {
-            let sa = box_simplification_in(arena, a, fold);
-            let sb = box_simplification_in(arena, b, fold);
+            let sa = box_simplification_in(arena, a, loop_detector);
+            let sb = box_simplification_in(arena, b, loop_detector);
             let mut bld = BoxBuilder::new(arena);
             bld.rec(sa, sb)
         }
 
         // ── Metadata: simplify body, keep metadata list ───────────────────
         BoxMatch::Metadata(body, meta) => {
-            let sb = box_simplification_in(arena, body, fold);
+            let sb = box_simplification_in(arena, body, loop_detector);
             let mut bld = BoxBuilder::new(arena);
             bld.metadata(sb, meta)
         }
 
         // ── Route: simplify ins/outs, keep spec ──────────────────────────
         BoxMatch::Route(ins, outs, routes) => {
-            let si = box_simplification_in(arena, ins, fold);
-            let so = box_simplification_in(arena, outs, fold);
+            let si = box_simplification_in(arena, ins, loop_detector);
+            let so = box_simplification_in(arena, outs, loop_detector);
             let mut bld = BoxBuilder::new(arena);
             bld.route(si, so, routes)
         }

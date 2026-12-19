@@ -344,10 +344,11 @@ Caches:
 Purpose:
 
 - a tree the evaluator has itself produced and that is in normal form — numbers,
-  wires, cuts, primitives, waveforms, widgets whose label carries no `%`
-  variable and whose parameters are in normal form, and the compositions of
-  those — evaluates to itself in every environment, so `eval_value` returns it
-  without walking it and without writing an entry per environment layer,
+  wires, cuts, slots (since 2026-12-19), primitives, waveforms, widgets whose
+  label carries no `%` variable and whose parameters are in normal form, and
+  the compositions of those — evaluates to itself in every environment, so
+  `eval_value` returns it without walking it and without writing an entry per
+  environment layer,
 - this removes the cubic cost of `ba.take` over a long list: in
   `take(n, (x, xs)) = take(n - 1, xs)` the variable `xs` is bound to the tail of
   the list, already evaluated, and every recursion level is a fresh layer that
@@ -384,6 +385,17 @@ Validation:
 - 480 elements go from more than two minutes to 1.0 s and 1090 elements compile
   in 3.1 s, where the C++ compiler takes 6.9 s; goldens, `expand_corpus` and the
   tutorial's learning programs are unchanged.
+- slots, 2026-12-19: a slot is the argument `a2sb` gives to the function it
+  lowers, and evaluates to itself. Rules that do not end on a slot
+  (`process = 3 : fact;`) bind an argument that grows by one node per level,
+  `slot - 1 - 1...`; out of the normal form, it was walked whole at each
+  level, a time quadratic in the depth budget: 1.0 s at 4 000 levels in
+  release, 68 s extrapolated at the release budget of 32 768, so the command
+  line ended on its 120 s timeout in place of `FRS-EVAL-0012`. With the slot a
+  leaf the same program is refused in 0.9 s
+  (`rules_that_do_not_end_on_a_slot_are_refused_in_linear_time` in
+  `crates/eval/src/loop_detector.rs`, which times out without it); goldens
+  unchanged.
 
 Note: this is a workaround for a representation difference, not parity. The
 reason C++ does not pay this cost is **not** hash-consed environments, as this

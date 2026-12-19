@@ -1228,6 +1228,46 @@ mod tests {
         );
     }
 
+    /// Rules that do not end on a slot are refused in a time linear in the
+    /// depth budget. `3 : fact` leaves `fact` unapplied: `a2sb` lowers it by
+    /// applying it to a slot, the argument grows by one node per level
+    /// (`slot - 1 - 1...`) and never is a number. A slot was not a tree in
+    /// normal form (`normal_form.rs`), so the argument was walked again at
+    /// each level: 1 s at 4 000 levels in release, 68 s at the release budget
+    /// of 32 768, past the 120 s of the command line with a second attempt.
+    /// The budget below is that of the test above.
+    #[test]
+    fn rules_that_do_not_end_on_a_slot_are_refused_in_linear_time() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .stack_size(512 * 1024 * 1024)
+            .spawn(move || {
+                let source = "fact(0) = 1;\nfact(n) = n * fact(n - 1);\nprocess = 3 : fact;";
+                let parsed = parser::parse_program(source, "rules_on_a_slot.dsp");
+                let mut arena = parsed.state.arena;
+                let root = parsed.root.expect("a parsed program");
+                let mut env = crate::Environment::empty();
+                crate::definitions::bind_definitions(&mut arena, root, &mut env).unwrap();
+                let mut detector = super::LoopDetector::with_max_depth(1 << 14);
+                detector.structural_max_depth = 1 << 14;
+                let entry = BoxBuilder::new(&mut arena).ident("process");
+                let result = crate::eval_value(&mut arena, entry, &env, &mut detector)
+                    .and_then(|v| crate::a2sb_value(&mut arena, v, &mut detector));
+                let _ = sender.send(result.map(|_| ()));
+            })
+            .expect("spawn worker");
+        let lowered = receiver
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("16 384 levels of rules applied to a slot must be refused within the budget");
+        assert!(
+            matches!(
+                lowered,
+                Err(super::EvalError::CaseArgumentNotConstant { .. })
+            ),
+            "the recursion is named: {lowered:?}"
+        );
+    }
+
     #[test]
     fn eval_nesting_trips_at_its_budget() {
         let mut detector = super::LoopDetector::with_nesting_max_depth(4);

@@ -273,7 +273,7 @@ pub(crate) fn simplify_slider_param(
     loop_detector: &mut LoopDetector,
 ) -> Result<TreeId, EvalError> {
     let evaled = eval_box(arena, param, env, loop_detector)?;
-    match eval_box_to_f64(arena, evaled) {
+    match eval_box_to_f64(arena, evaled, loop_detector) {
         Ok(x) => Ok(BoxBuilder::new(arena).real(x)),
         Err(division @ EvalError::DivisionByZero { .. }) => Err(division),
         Err(_) => Err(EvalError::WidgetParameterNotConstant {
@@ -305,7 +305,7 @@ pub(crate) fn eval_soundfile(
     // C++ eval.cpp: `tree(eval2int(chan, visited, localValEnv))`.
     let label = evaluated_label_node(arena, label, env, loop_detector)?;
     let evaled_chan = eval_box(arena, chan, env, loop_detector)?;
-    let chan = if let Ok(n) = eval_box_to_i32(arena, evaled_chan) {
+    let chan = if let Ok(n) = eval_box_to_i32(arena, evaled_chan, loop_detector) {
         BoxBuilder::new(arena).int(n)
     } else {
         evaled_chan

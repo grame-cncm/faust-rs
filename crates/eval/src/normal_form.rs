@@ -16,7 +16,7 @@
 //!
 //! # What is in normal form
 //!
-//! A tree built only of numbers, wires, cuts, primitives, waveforms, user
+//! A tree built only of numbers, wires, cuts, slots, primitives, waveforms, user
 //! interface elements whose label carries no `%` variable and whose numeric
 //! parameters are in normal form, and the compositions `,` `:` `~` `<:` `:>`
 //! of such trees. Everything that evaluation can rewrite is excluded:
@@ -60,6 +60,13 @@ fn shape(arena: &TreeArena, id: TreeId) -> Shape {
     let label_ok = |label: TreeId| label_node_text(arena, label).is_some_and(|s| !s.contains('%'));
     match match_box(arena, id) {
         BoxMatch::Int(_) | BoxMatch::Real(_) | BoxMatch::Wire | BoxMatch::Cut => Shape::Leaf(true),
+        // A slot is the argument that `a2sb` gives to a function it lowers, and
+        // evaluates to itself. Left out, an argument that holds one was walked
+        // again at each level of a recursion, and rules that do not end on a
+        // slot (`3 : fact`) took a time quadratic in the depth budget to be
+        // refused, 68 s for the release budget, in place of a fraction of a
+        // second.
+        BoxMatch::Slot(_) => Shape::Leaf(true),
         BoxMatch::Add
         | BoxMatch::Sub
         | BoxMatch::Mul

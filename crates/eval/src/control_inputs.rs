@@ -128,14 +128,14 @@ fn eval_control_index(
     loop_detector: &mut LoopDetector,
 ) -> Result<i32, EvalError> {
     let value = eval_box(arena, index, env, loop_detector)?;
-    match eval_box_to_i32(arena, value) {
+    match eval_box_to_i32(arena, value, loop_detector) {
         Ok(i) => Ok(i),
         // an index that divides by zero is that error, as for `par` counts
         Err(division @ EvalError::DivisionByZero { .. }) => Err(division),
         Err(_) => {
             let swapped = eval_box(arena, inner, env, loop_detector)
                 .ok()
-                .is_some_and(|value| eval_box_to_i32(arena, value).is_ok());
+                .is_some_and(|value| eval_box_to_i32(arena, value, loop_detector).is_ok());
             Err(EvalError::ControlIndexNotConstant {
                 node,
                 primitive,

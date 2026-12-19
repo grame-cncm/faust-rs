@@ -851,7 +851,7 @@ fn apply_pattern_matcher_internal(
     s: usize,
     x: TreeId,
     substs: &mut [Subst],
-    fold: &mut crate::simplify::FoldCache,
+    loop_detector: &mut crate::LoopDetector,
 ) -> Option<usize> {
     let state = &automaton.states[s];
 
@@ -860,7 +860,7 @@ fn apply_pattern_matcher_internal(
     // recursive sub-tree matching inside Op patterns — e.g., matching the `2`
     // inside `seq(max(1,min(2,4)), x)` against a constant transition.
     let x = if state.match_num {
-        crate::simplify::simplify_pattern_in(arena, x, fold)
+        crate::simplify::simplify_pattern_in(arena, x, loop_detector)
     } else {
         x
     };
@@ -885,11 +885,24 @@ fn apply_pattern_matcher_internal(
                         trans.state,
                         x0,
                         substs,
-                        fold,
+                        loop_detector,
                     )?;
-                    let cur =
-                        apply_pattern_matcher_internal(arena, automaton, cur, x1, substs, fold)?;
-                    return apply_pattern_matcher_internal(arena, automaton, cur, x2, substs, fold);
+                    let cur = apply_pattern_matcher_internal(
+                        arena,
+                        automaton,
+                        cur,
+                        x1,
+                        substs,
+                        loop_detector,
+                    )?;
+                    return apply_pattern_matcher_internal(
+                        arena,
+                        automaton,
+                        cur,
+                        x2,
+                        substs,
+                        loop_detector,
+                    );
                 }
             // Binary match (Seq, Par, …)
             } else if let Some((op1, x0, x1)) = is_box_pattern_op_binary(arena, x)
@@ -902,9 +915,16 @@ fn apply_pattern_matcher_internal(
                     trans.state,
                     x0,
                     substs,
-                    fold,
+                    loop_detector,
                 )?;
-                return apply_pattern_matcher_internal(arena, automaton, cur, x1, substs, fold);
+                return apply_pattern_matcher_internal(
+                    arena,
+                    automaton,
+                    cur,
+                    x1,
+                    substs,
+                    loop_detector,
+                );
             }
         }
     }
@@ -927,10 +947,10 @@ pub(crate) fn simplify_dispatch_argument(
     automaton: &Automaton,
     s: usize,
     x: TreeId,
-    fold: &mut crate::simplify::FoldCache,
+    loop_detector: &mut crate::LoopDetector,
 ) -> TreeId {
     if automaton.states[s].match_num {
-        crate::simplify::simplify_pattern_in(arena, x, fold)
+        crate::simplify::simplify_pattern_in(arena, x, loop_detector)
     } else {
         x
     }
@@ -1021,15 +1041,16 @@ pub(crate) fn apply_pattern_matcher(
     s: usize,
     x: TreeId,
     env_out: &mut [Option<Environment>],
-    fold: &mut crate::simplify::FoldCache,
+    loop_detector: &mut crate::LoopDetector,
 ) -> (Option<usize>, Option<TreeId>) {
     let n = automaton.n_rules();
     let mut substs: Vec<Subst> = vec![Vec::new(); n];
 
-    let s_idx = match apply_pattern_matcher_internal(arena, automaton, s, x, &mut substs, fold) {
-        None => return (None, None),
-        Some(s) => s,
-    };
+    let s_idx =
+        match apply_pattern_matcher_internal(arena, automaton, s, x, &mut substs, loop_detector) {
+            None => return (None, None),
+            Some(s) => s,
+        };
 
     // Apply variable substitutions to per-rule environments.
     // Nonlinearity: if the same variable is already bound to a *different* value, disqualify

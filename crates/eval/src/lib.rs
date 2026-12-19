@@ -1385,17 +1385,22 @@ fn eval_route_value(
 
     // a size that is not a constant yet stays as written; one that divides by
     // zero is an error here, not an "invalid integer" later
-    let mut size_node = |size: TreeId| match eval_box_to_int_node(arena, size) {
+    let mut size_node = |size: TreeId, loop_detector: &mut LoopDetector| match eval_box_to_int_node(
+        arena,
+        size,
+        loop_detector,
+    ) {
         Err(division @ EvalError::DivisionByZero { .. }) => Err(division),
         other => Ok(other.unwrap_or(size)),
     };
-    let ins_node = size_node(eval_ins)?;
-    let outs_node = size_node(eval_outs)?;
+    let ins_node = size_node(eval_ins, loop_detector)?;
+    let outs_node = size_node(eval_outs, loop_detector)?;
     check_route_parameters(arena, expr, eval_ins, eval_outs, eval_routes, loop_detector)?;
     let routes_node = a2sb(arena, eval_routes, loop_detector).unwrap_or(eval_routes);
     let spec_node = eval_box_to_int_list_node(arena, routes_node).unwrap_or_else(|| {
-        let simplified_routes = box_simplification(arena, routes_node);
-        normalize_route_spec(arena, simplified_routes)
+        let simplified_routes =
+            crate::simplify::box_simplification_in(arena, routes_node, loop_detector);
+        normalize_route_spec(arena, simplified_routes, loop_detector)
     });
 
     let mut bld = BoxBuilder::new(arena);
@@ -2307,7 +2312,7 @@ mod simplify_helpers_tests {
     fn eval_box_to_f64_literal() {
         let mut arena = TreeArena::default();
         let b = BoxBuilder::new(&mut arena).real(3.14);
-        let result = eval_box_to_f64(&mut arena, b);
+        let result = eval_box_to_f64(&mut arena, b, &mut LoopDetector::default());
         assert!(result.is_ok());
         assert!((result.unwrap() - 3.14).abs() < 1e-12);
     }
@@ -2317,7 +2322,7 @@ mod simplify_helpers_tests {
     fn eval_box_to_f64_from_int() {
         let mut arena = TreeArena::default();
         let b = BoxBuilder::new(&mut arena).int(4);
-        let result = eval_box_to_f64(&mut arena, b);
+        let result = eval_box_to_f64(&mut arena, b, &mut LoopDetector::default());
         assert!(result.is_ok());
         assert!((result.unwrap() - 4.0).abs() < 1e-12);
     }
@@ -2331,7 +2336,10 @@ mod simplify_helpers_tests {
     fn eval_box_to_i32_literal() {
         let mut arena = TreeArena::default();
         let b = BoxBuilder::new(&mut arena).int(5);
-        assert_eq!(eval_box_to_i32(&mut arena, b).unwrap(), 5);
+        assert_eq!(
+            eval_box_to_i32(&mut arena, b, &mut LoopDetector::default()).unwrap(),
+            5
+        );
     }
 
     /// Arithmetic `Seq(Par(Int(1), Int(1)), Add)` → `Ok(2)`.
@@ -2341,7 +2349,10 @@ mod simplify_helpers_tests {
     fn eval_box_to_i32_arithmetic() {
         let mut arena = TreeArena::default();
         let box_add = make_int_add(&mut arena, 1, 1);
-        assert_eq!(eval_box_to_i32(&mut arena, box_add).unwrap(), 2);
+        assert_eq!(
+            eval_box_to_i32(&mut arena, box_add, &mut LoopDetector::default()).unwrap(),
+            2
+        );
     }
 
     /// Wire (not a constant 0→1 box) → `Err(NotAConstantExpression)`.
@@ -2349,7 +2360,7 @@ mod simplify_helpers_tests {
     fn eval_box_to_i32_wire_is_err() {
         let mut arena = TreeArena::default();
         let wire = BoxBuilder::new(&mut arena).wire();
-        assert!(eval_box_to_i32(&mut arena, wire).is_err());
+        assert!(eval_box_to_i32(&mut arena, wire, &mut LoopDetector::default()).is_err());
     }
 
     // ── Seq numeric folding ────────────────────────────────────────────────────
@@ -2509,7 +2520,7 @@ mod simplify_helpers_tests {
     fn eval_box_to_int_node_literal() {
         let mut arena = TreeArena::default();
         let three = BoxBuilder::new(&mut arena).int(3);
-        let result = eval_box_to_int_node(&mut arena, three).unwrap();
+        let result = eval_box_to_int_node(&mut arena, three, &mut LoopDetector::default()).unwrap();
         assert!(matches!(match_box(&arena, result), BoxMatch::Int(3)));
     }
 
@@ -2518,7 +2529,7 @@ mod simplify_helpers_tests {
     fn eval_box_to_int_node_arithmetic() {
         let mut arena = TreeArena::default();
         let expr = make_int_add(&mut arena, 1, 1);
-        let result = eval_box_to_int_node(&mut arena, expr).unwrap();
+        let result = eval_box_to_int_node(&mut arena, expr, &mut LoopDetector::default()).unwrap();
         assert!(matches!(match_box(&arena, result), BoxMatch::Int(2)));
     }
 
@@ -2535,7 +2546,7 @@ mod simplify_helpers_tests {
         let inner = BoxBuilder::new(&mut arena).par(i3, i4);
         let mid = BoxBuilder::new(&mut arena).par(i2, inner);
         let spec = BoxBuilder::new(&mut arena).par(i1, mid);
-        let result = normalize_route_spec(&mut arena, spec);
+        let result = normalize_route_spec(&mut arena, spec, &mut LoopDetector::default());
         // Flatten and collect leaves
         let mut leaves = Vec::new();
         flatten_route_spec(&arena, result, &mut leaves);

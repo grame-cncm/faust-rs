@@ -105,11 +105,7 @@ pub(crate) fn eval_pattern(
     loop_detector: &mut LoopDetector,
 ) -> Result<TreeId, EvalError> {
     let evaluated = eval_box(arena, pattern, env, loop_detector)?;
-    Ok(pattern_simplification(
-        arena,
-        evaluated,
-        &mut loop_detector.fold,
-    ))
+    Ok(pattern_simplification(arena, evaluated, loop_detector))
 }
 
 /// Simplifies a pattern after evaluation, mirroring C++ `patternSimplification`.
@@ -135,38 +131,38 @@ pub(crate) fn eval_pattern(
 pub(crate) fn pattern_simplification(
     arena: &mut TreeArena,
     pattern: TreeId,
-    fold: &mut crate::simplify::FoldCache,
+    loop_detector: &mut crate::LoopDetector,
 ) -> TreeId {
     // (a) Try full constant folding on the whole expression first.
-    let folded = crate::simplify::simplify_pattern_in(arena, pattern, fold);
+    let folded = crate::simplify::simplify_pattern_in(arena, pattern, loop_detector);
     if folded != pattern {
         return folded;
     }
     // (b) Recurse into PatternOp children (Par/Seq/Split/Merge/Rec only).
     match match_box(arena, pattern) {
         BoxMatch::Par(a, b) => {
-            let sa = pattern_simplification(arena, a, fold);
-            let sb = pattern_simplification(arena, b, fold);
+            let sa = pattern_simplification(arena, a, loop_detector);
+            let sb = pattern_simplification(arena, b, loop_detector);
             BoxBuilder::new(arena).par(sa, sb)
         }
         BoxMatch::Seq(a, b) => {
-            let sa = pattern_simplification(arena, a, fold);
-            let sb = pattern_simplification(arena, b, fold);
+            let sa = pattern_simplification(arena, a, loop_detector);
+            let sb = pattern_simplification(arena, b, loop_detector);
             BoxBuilder::new(arena).seq(sa, sb)
         }
         BoxMatch::Split(a, b) => {
-            let sa = pattern_simplification(arena, a, fold);
-            let sb = pattern_simplification(arena, b, fold);
+            let sa = pattern_simplification(arena, a, loop_detector);
+            let sb = pattern_simplification(arena, b, loop_detector);
             BoxBuilder::new(arena).split(sa, sb)
         }
         BoxMatch::Merge(a, b) => {
-            let sa = pattern_simplification(arena, a, fold);
-            let sb = pattern_simplification(arena, b, fold);
+            let sa = pattern_simplification(arena, a, loop_detector);
+            let sb = pattern_simplification(arena, b, loop_detector);
             BoxBuilder::new(arena).merge(sa, sb)
         }
         BoxMatch::Rec(a, b) => {
-            let sa = pattern_simplification(arena, a, fold);
-            let sb = pattern_simplification(arena, b, fold);
+            let sa = pattern_simplification(arena, a, loop_detector);
+            let sb = pattern_simplification(arena, b, loop_detector);
             BoxBuilder::new(arena).rec(sa, sb)
         }
         // (c) Everything else (HGroup/VGroup/TGroup/Route/…) — unchanged.
