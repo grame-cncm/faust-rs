@@ -47,7 +47,10 @@ mod train;
 mod verify;
 mod writes;
 
-use cli::{Args, ErrorFormat, Format, Protocol, reject_protocol_conflicts};
+use cli::{
+    Args, ErrorFormat, Format, Protocol, json_version_request, reject_protocol_conflicts,
+    reject_report_and_repeat_conflicts,
+};
 
 /// Chooses the mode the command line asks for, after the checks that concern
 /// more than one of them.
@@ -65,6 +68,7 @@ fn run(mut args: Args) -> Result<(), String> {
         }
     }
 
+    reject_report_and_repeat_conflicts(&args)?;
     if args.effect.is_some() && args.nvoices == 0 {
         return Err("--effect requires --nvoices > 0".to_owned());
     }
@@ -128,7 +132,19 @@ fn main() -> ExitCode {
             arg
         }
     });
-    let args = Args::parse_from(compiler::normalize_legacy_args(args));
+    let argv = compiler::normalize_legacy_args(args);
+    // `-v --format json`: the provenance document, which Clap's version flag
+    // cannot print
+    if let Some(engine) = json_version_request(&argv) {
+        return match report::version_json(engine) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("faustprobe: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let args = Args::parse_from(argv);
     // Cranelift JIT plus the faust-rs front end recurse deeply; run on a large
     // stack, as `impulse-cranelift` and the differential tests do.
     let error_format = args.error_format;

@@ -197,7 +197,8 @@ c++ -std=c++11 -fsyntax-only -I crates/cranelift-ffi/include -I /path/to/faust/a
 (every mode, format and refusal, the failure paths, `--help`, the impulse-test
 corpus through `--protocol impulse-test`) and compares what each printed with
 its recording in `tests/output/expected/`, byte for byte, the numbers of
-`--time` masked. The other tests assert on fragments; this one is what says a
+`--time` and the build's commit, version and modified state in the JSON
+`provenance` masked. The other tests assert on fragments; this one is what says a
 refactoring changed nothing. A change of output is a decision: record it and
 review the diff before committing it.
 

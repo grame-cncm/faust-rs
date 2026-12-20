@@ -21,8 +21,8 @@ use crate::cli::{Args, Format, refuse, verification_requested};
 use crate::failure::{poly_failure_context, render_failure};
 use crate::measure::{Measured, Measures};
 use crate::report::{
-    Sink, TotalTiming, channel_lines, channels_json, document, json_number, print_controls,
-    print_json, render_time_lines, timing_json, window_json,
+    Sink, TotalTiming, channel_lines, channels_json, controls_json, document, json_number,
+    print_controls, print_json, render_time_lines, timing_json, window_json,
 };
 use crate::setup::{
     assignments, build_schedule, compiler_args, number_format, parse_input_at, sweep_flag,
@@ -99,6 +99,25 @@ pub(crate) fn run_poly(args: &Args) -> Result<(), String> {
         eprintln!("warning: {warning}");
     }
 
+    if args.list_params && args.format == Format::Json {
+        let mut document = document(args);
+        document.insert("nvoices".to_owned(), serde_json::json!(poly.voice_count()));
+        document.insert("voice_inputs".to_owned(), serde_json::json!(poly.inputs()));
+        document.insert("outputs".to_owned(), serde_json::json!(poly.outputs()));
+        document.insert(
+            "effect".to_owned(),
+            if poly.has_effect() {
+                serde_json::json!({ "inputs": poly.bus_outputs(), "outputs": poly.outputs() })
+            } else {
+                serde_json::Value::Null
+            },
+        );
+        document.insert(
+            "controls".to_owned(),
+            controls_json(poly.voice_controls(), args.compile.double),
+        );
+        return print_json(document);
+    }
     if args.list_params {
         // the instrument's outputs, after the effect, which says what it
         // makes of the voices' channels

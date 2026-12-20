@@ -1,0 +1,47 @@
+$ faustprobe --list-params --format json tests/output/dsp/filt.dsp
+exit=0
+--- stdout
+{
+  "controls": [
+    {
+      "init": 1000.0,
+      "kind": "slider",
+      "max": 20000.0,
+      "min": 20.0,
+      "path": "/filt/cutoff",
+      "step": 1.0
+    },
+    {
+      "init": 0.0,
+      "kind": "bargraph",
+      "max": 1.0,
+      "min": 0.0,
+      "path": "/filt/level",
+      "step": 0.0
+    },
+    {
+      "init": 1.0,
+      "kind": "slider",
+      "max": 20.0,
+      "min": 0.5,
+      "path": "/filt/q",
+      "step": 0.01
+    }
+  ],
+  "dsp": "tests/output/dsp/filt.dsp",
+  "inputs": 1,
+  "outputs": 2,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "schema_version": 1,
+  "sr": 44100
+}
+
+--- stderr
+

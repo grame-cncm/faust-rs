@@ -1,0 +1,10 @@
+$ faustprobe --double --quiet -n 16 --in dc --set g=1 --fail-above 0.1 --non-finite report tests/output/dsp/nan_sqrt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: a sample exceeds --fail-above 0.1
+  first: frame 0, out0 = 1.0
+  the render turns non-finite at frame 0, out1 (NaN)
+  controls written by then: /nan_sqrt/g=1
+

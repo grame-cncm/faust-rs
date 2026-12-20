@@ -6,12 +6,12 @@
 //! cannot word one fact in two ways.
 
 use cranelift_ffi::probe::engine::Probe;
-use cranelift_ffi::probe::number::NumberFormat;
+use cranelift_ffi::probe::number::{NumberFormat, Precision};
 use cranelift_ffi::probe::params::{ControlKind, ControlMap};
 use cranelift_ffi::probe::render::{InputMode, RenderStats};
-use cranelift_ffi::probe::timing::{Timing, WorstBlock, human_seconds};
+use cranelift_ffi::probe::timing::{Passes, Timing, WorstBlock, human_seconds};
 
-use crate::cli::Args;
+use crate::cli::{Args, EngineArg};
 
 /// Where the lines that go with a result are written.
 ///
@@ -75,6 +75,31 @@ pub(crate) fn print_controls(title: &str, controls: &ControlMap, fmt: &NumberFor
     }
 }
 
+/// The controls of [`print_controls`], for the JSON document of
+/// `--list-params`: path, kind, and the four numbers at the program's width,
+/// written as the table writes them with `--precision full`, whatever
+/// `--precision` says.
+pub(crate) fn controls_json(controls: &ControlMap, double: bool) -> serde_json::Value {
+    let width = NumberFormat::new(Precision::RoundTrip, double);
+    // the shortest text at the program's width, read back as a number
+    let number = |value: f64| json_number(width.sample(value).parse().unwrap_or(value));
+    serde_json::Value::Array(
+        controls
+            .iter()
+            .map(|control| {
+                serde_json::json!({
+                    "path": control.path,
+                    "kind": control.kind.to_string(),
+                    "init": number(control.init),
+                    "min": number(control.min),
+                    "max": number(control.max),
+                    "step": number(control.step),
+                })
+            })
+            .collect(),
+    )
+}
+
 /// The `# outN:` line of each channel.
 pub(crate) fn channel_lines(stats: &RenderStats, fmt: &NumberFormat) -> Vec<String> {
     stats
@@ -131,9 +156,40 @@ pub(crate) fn window_json(stats: &RenderStats) -> serde_json::Value {
 pub(crate) fn document(args: &Args) -> serde_json::Map<String, serde_json::Value> {
     let mut document = serde_json::Map::new();
     document.insert("schema_version".to_owned(), serde_json::json!(1));
+    document.insert("provenance".to_owned(), provenance(args.engine));
     document.insert("dsp".to_owned(), serde_json::json!(args.file));
     document.insert("sr".to_owned(), serde_json::json!(args.sr));
     document
+}
+
+/// Which tool made a JSON document: the implementation (`rust`, `c++` or
+/// `typescript`, the three faustprobes), its version, the Git commit of its
+/// repository it was built from and whether its sources differed from it
+/// (`null` both when it was not built from a checkout), the engine that ran
+/// the program, and the libfaust it ran on (`null` here: faust-rs is its own
+/// compiler).
+///
+/// The commit is `crates/compiler/build.rs`'s and the modified state
+/// `crates/cranelift-ffi/build.rs`'s, both read when this binary was built.
+pub(crate) fn provenance(engine: EngineArg) -> serde_json::Value {
+    let commit = compiler::Compiler::commit();
+    let modified = commit.and(option_env!("FAUSTPROBE_MODIFIED").map(|m| m == "true"));
+    serde_json::json!({
+        "implementation": "rust",
+        "version": env!("CARGO_PKG_VERSION"),
+        "commit": commit,
+        "modified": modified,
+        "engine": engine.name(),
+        "libfaust": null,
+    })
+}
+
+/// The document of `-v --format json`: the provenance alone.
+pub(crate) fn version_json(engine: EngineArg) -> Result<(), String> {
+    let mut document = serde_json::Map::new();
+    document.insert("schema_version".to_owned(), serde_json::json!(1));
+    document.insert("provenance".to_owned(), provenance(engine));
+    print_json(document)
 }
 
 /// What a document that holds several renders says of `--eval` and of
@@ -179,7 +235,7 @@ pub(crate) fn render_time_lines(compile_seconds: f64, timing: &Timing) -> Vec<St
 /// statistics block per render to carry it: a sweep's rows, an `.ir` text, a
 /// family of frequency responses.
 #[derive(Debug, Default)]
-pub(crate) struct TotalTiming(Option<Timing>);
+pub(crate) struct TotalTiming(Option<Timing>, Option<Passes>);
 
 impl TotalTiming {
     /// Adds a render, when it was timed.
@@ -188,6 +244,13 @@ impl TotalTiming {
         match self.0.as_mut() {
             Some(total) => total.absorb(timing),
             None => self.0 = Some(timing.clone()),
+        }
+    }
+
+    /// The passes of `--repeat`, which times one render.
+    pub(crate) fn add_passes(&mut self, passes: Option<Passes>) {
+        if passes.is_some() {
+            self.1 = passes;
         }
     }
 
@@ -202,6 +265,7 @@ impl TotalTiming {
             lines.push(format!("# time: {renders} renders"));
         }
         lines.extend(render_time_lines(compile_seconds, timing));
+        lines.extend(self.1.as_ref().map(passes_line));
         lines
     }
 }
@@ -281,6 +345,29 @@ pub(crate) fn time_lines(
         ));
     }
     lines
+}
+
+/// The `# time:` line of `--repeat`: the N passes' `compute` times.
+pub(crate) fn passes_line(passes: &Passes) -> String {
+    format!(
+        "# time: {} passes: compute min {}, median {}, max {}, spread {}%",
+        passes.count,
+        human_seconds(passes.min),
+        human_seconds(passes.median),
+        human_seconds(passes.max),
+        three_digits(100.0 * passes.spread())
+    )
+}
+
+/// [`passes_line`] for the JSON documents: the `passes` of a `timing`.
+pub(crate) fn passes_json(passes: &Passes) -> serde_json::Value {
+    serde_json::json!({
+        "count": passes.count,
+        "min_s": json_number(passes.min),
+        "median_s": json_number(passes.median),
+        "max_s": json_number(passes.max),
+        "spread": json_number(passes.spread()),
+    })
 }
 
 /// [`time_lines`] for the JSON documents. Seconds throughout.

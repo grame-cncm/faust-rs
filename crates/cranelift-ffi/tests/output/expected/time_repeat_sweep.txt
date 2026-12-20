@@ -1,0 +1,7 @@
+$ faustprobe --time --repeat 3 --sweep gain=0.1,0.2 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --repeat cannot be combined with --sweep: it times the passes of one render
+

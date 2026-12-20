@@ -1,0 +1,7 @@
+$ faustprobe --format ir --non-finite report tests/output/dsp/nan_sqrt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --non-finite report cannot be combined with --format ir: it reports a plain render, a sweep or --points
+

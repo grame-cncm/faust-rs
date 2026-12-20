@@ -936,6 +936,8 @@ fn KeyConversion::convert
 fn NumberFormat::computed
 fn NumberFormat::loss
 fn NumberFormat::sample
+fn Passes::fastest
+fn Passes::spread
 fn PolyProbe::active_voice_count
 fn PolyProbe::check_write
 fn PolyProbe::compile
@@ -1093,6 +1095,7 @@ struct FdCheck
 struct Grid
 struct Located
 struct NumberFormat
+struct Passes
 struct Point
 struct PolyProbe
 struct PolyRenderSpec

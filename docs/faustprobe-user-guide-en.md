@@ -294,6 +294,16 @@ path                                         kind            init        min    
 A bargraph is listed with the controls because it shares their address
 space, but it is an output of the program: see "Bargraphs" below.
 
+With `--format json` the list is a document, for a script that builds its
+command lines from the program: `controls[]` (`path`, `kind`, `init`, `min`,
+`max`, `step`), `inputs` and `outputs`, with the `schema_version`,
+`provenance`, `dsp` and `sr` of every document. The numbers are the shortest
+text at the program's width read back as JSON numbers, whatever `--precision`
+says: a step of `0.01` in a single-precision program is `0.01`. Under
+`--nvoices` it lists the controls of one voice, with `nvoices`,
+`voice_inputs`, `outputs` and `effect` (`null`, or its `inputs` and
+`outputs`).
+
 `--set PATH=VALUE` writes a control before rendering, repeatable. `PATH` may be
 a full address or a trailing fragment of one, so `--set freq=100` finds
 `/osc/freq`. An ambiguous fragment is reported rather than resolved arbitrarily:
@@ -443,6 +453,30 @@ number_of_frames  :      3
 **`json`** emits one versioned object. It is the format that carries the full
 structure of a sweep.
 
+Every JSON document, the index of `--svg` and the list of `--list-params`
+included, says which tool wrote it, so that a result kept in a file can be
+traced back:
+
+```json
+"provenance": {
+  "commit": "b7769e19cfd92e517938aacaa05a996c3a0bb2fc",
+  "engine": "cranelift",
+  "implementation": "rust",
+  "libfaust": null,
+  "modified": false,
+  "version": "0.9.9"
+}
+```
+
+`implementation` is `rust` here, `c++` for the port in the Faust repository
+and `typescript` for `@grame/faustprobe`, which promise the same options and
+output; `version` is the package's; `commit` is the commit of the repository
+the binary was built from and `modified` whether its sources differed from it
+(both `null` for a build outside a checkout); `engine` is `cranelift` or
+`llvm` (`--engine`); `libfaust` is the version of the libfaust a port runs
+on, `null` here. `faustprobe -v --format json` prints the provenance alone,
+for the engine of `--engine`.
+
 `--quiet` suppresses the per-frame dump and prints only the statistics. Under
 `--quiet` (or `--out`) those statistics *are* the output, so they go to stdout
 and can be redirected; without it they annotate a dump that already owns stdout
@@ -504,6 +538,33 @@ It also turns "stays bounded under these control changes" into an exit status:
 schedule the jumps with `--at`, set a level no sane signal reaches. The level is
 checked in the window only (a transient before `--skip` is not measured),
 non-finite samples everywhere.
+
+A sweep that looks for where a program breaks wants the opposite: every point
+rendered, the broken ones said. `--non-finite report` (the default is `fail`)
+makes a non-finite render a result. The statistics say what the failure would
+have said, as `# non-finite:` lines; a sweep's rows get two columns,
+`non_finite_frame` and `non_finite_out`, empty for a finite render, and the
+lines on stderr, after the row, tagged with its number:
+
+```
+$ faustprobe --double -n 64 --in dc --sweep g=0,1,0.25 --reduce peak --non-finite report nan_sqrt.dsp
+g,peak_out0,peak_out1,non_finite_frame,non_finite_out
+0,1.0,1.7071067811865475,,
+1,1.0,0.0,0,1
+0.25,1.0,1.5,,
+# non-finite: row 2: frame 0, out1 (NaN); 64 of 64 frames affected
+# non-finite: row 2: controls written by then: /nan_sqrt/g=1
+faustprobe: 1 of 3 renders produced non-finite samples
+```
+
+A JSON run gets `non_finite`: `null`, or `frame`, `output`, `value` (`"NaN"`,
+`"+inf"`, `"-inf"`), `frames`, `controls` and `last_scheduled_write`. The
+reductions and descriptors of a non-finite render are computed on what it
+holds (a NaN peak reads `NaN`); read them with its `non_finite`. The exit
+status is still 1 when a render was non-finite, after the whole output. A
+runaway that `--fail-above` sees first stops the command as before. A plain
+render, `--sweep` and `--points` only: `--nvoices`, `--freqresp`, `--train`,
+`--fd-check`, `--compare`, `--ref`, `--check` and `--format ir` refuse it.
 
 ### Silence
 
@@ -1375,6 +1436,25 @@ counted), and the worst is named by its number: `worst block: block 31`.
 `--format json` carries `timing` per run (`compute_s`, `audio_s`, `frames`,
 `blocks`, `realtime_factor`, `worst_block` with `frame`, `frames`, `seconds`,
 `budget_s`, `budget_fraction`) and `timing.compile_s` on the document.
+
+One run's time is the cost plus what a scheduler or a cold cache added, and
+that only adds. `--repeat N` renders N times, each pass from the cleared
+instance and the same writes, and reports the fastest; a last line gives the
+spread of the N, which says whether to trust it:
+
+```text
+$ faustprobe --double --quiet --time --repeat 3 -n 4096 filt.dsp
+…
+# time: compute 44.6 us for 92.9 ms of audio (4096 frames in 64 blocks): 2083x real time
+# time: worst block: frame 0, 64 frames in 1.08 us, 0.07% of its 1.45 ms budget
+# time: 3 passes: compute min 44.6 us, median 44.9 us, max 51.9 us, spread 16.4%
+```
+
+The samples, statistics and measures are those of the last pass, the same as
+without the flag; the first N - 1 are timed only. JSON adds `timing.passes`
+(`count`, `min_s`, `median_s`, `max_s`, `spread`, the median of an even count
+being the mean of the two middle times). One render: a sweep, `--points`,
+`--nvoices`, `--freqresp` and `--train` refuse it, and it needs `--time`.
 
 These are the only numbers of the tool that differ from one run to the next,
 which is why they are behind a flag: the default output being the same twice

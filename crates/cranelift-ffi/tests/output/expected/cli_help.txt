@@ -129,6 +129,17 @@ Options:
           
           A feedback loop that leaves its stable region runs away for thousands of frames before it turns non-finite; this catches it at the start, and makes "stays bounded under these control changes" an exit status.
 
+      --non-finite <fail|report>
+          What a render with a non-finite sample (NaN, +inf, -inf) is: `fail`, an error that stops the command at that render (the default), or `report`, a result like any other.
+          
+          With `report`, every render of a sweep or of `--points` keeps its row, and one that turned non-finite says where: its first non-finite frame and output, how many frames are affected, the controls written by then and the last scheduled write before it. They are `# non-finite:` lines with the statistics, the `non_finite_frame` and `non_finite_out` columns of a sweep's rows (empty for a finite render) with the lines on stderr, and a `non_finite` object per JSON run (`null` for a finite render). The exit status is 1 at the end when a render was non-finite. A runaway that `--fail-above` sees first still stops the command. A plain render, `--sweep` and `--points` only.
+
+          Possible values:
+          - fail:   An error that stops the command at that render
+          - report: A result like any other, its row kept; the exit status says at the end whether there was one
+          
+          [default: fail]
+
       --format <FORMAT>
           Output format for rendered frames
 
@@ -290,6 +301,11 @@ Options:
           Report what the run cost: the compilation, the `compute` calls against real time, and the worst block against its own deadline.
           
           Behind a flag because these are the only numbers here that differ from one run to the next. What is timed is `compute` alone: not the excitation, not the statistics, not the printing of the rows.
+
+      --repeat <N>
+          Under `--time`, render N times, each pass from the same cleared instance and the same writes, and report the fastest pass, with the least, the median and the largest `compute` time of the N and their spread, `(max - min) / min`.
+          
+          The samples, the statistics and the measures are those of the last pass, the same as without the flag; the first N - 1 are timed only. One render: not with a sweep or `--points`, `--nvoices`, `--freqresp` or `--train`.
 
       --freqresp <N[:FMIN:FMAX]>
           The frequency response of a linear program, from its impulse response: `N` log-spaced frequencies from 20 Hz to half the sample rate, or `N:FMIN:FMAX`. Rows `hz,mag_db_out0,phase_out0,...`, the phase in radians.

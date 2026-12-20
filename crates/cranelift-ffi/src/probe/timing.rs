@@ -84,6 +84,61 @@ impl Timing {
     }
 }
 
+/// The `compute` times of several passes of one render (`--time --repeat
+/// N`): one run's time is noise on top of the cost, a scheduler's or a
+/// cache's, which only adds, so the least of several is the estimate, and
+/// their spread says how much to trust it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Passes {
+    /// How many passes.
+    pub count: usize,
+    /// The fastest pass's `compute` time, in seconds.
+    pub min: f64,
+    /// The median, the mean of the two middle times for an even count.
+    pub median: f64,
+    /// The slowest pass's.
+    pub max: f64,
+}
+
+impl Passes {
+    /// The passes of these timings, and the fastest of them, the first of
+    /// two equal ones. `None` when there are none.
+    #[must_use]
+    pub fn fastest(timings: &[Timing]) -> Option<(Self, &Timing)> {
+        let fastest = timings.iter().reduce(|best, timing| {
+            if timing.compute_seconds < best.compute_seconds {
+                timing
+            } else {
+                best
+            }
+        })?;
+        let mut seconds: Vec<f64> = timings.iter().map(|t| t.compute_seconds).collect();
+        seconds.sort_by(f64::total_cmp);
+        let count = seconds.len();
+        let median = if count % 2 == 1 {
+            seconds[count / 2]
+        } else {
+            f64::midpoint(seconds[count / 2 - 1], seconds[count / 2])
+        };
+        Some((
+            Self {
+                count,
+                min: seconds[0],
+                median,
+                max: seconds[count - 1],
+            },
+            fastest,
+        ))
+    }
+
+    /// How far the slowest pass is above the fastest, as a fraction of the
+    /// fastest: `(max - min) / min`.
+    #[must_use]
+    pub fn spread(&self) -> f64 {
+        (self.max - self.min) / self.min
+    }
+}
+
 /// Accumulates the blocks of a render.
 #[derive(Debug)]
 pub struct BlockTimer {
@@ -219,6 +274,30 @@ mod tests {
         // and an empty render changes nothing
         total.absorb(&BlockTimer::new(1000.0).finish());
         assert!((total.worst.unwrap().seconds - 9e-4).abs() < 1e-12);
+    }
+
+    #[test]
+    fn passes_keep_the_fastest_and_say_the_spread() {
+        let pass = |frame: usize, us: u64| {
+            let mut timer = BlockTimer::new(1000.0);
+            timer.record(frame, 100, micros(us));
+            timer.finish()
+        };
+        // odd count: the middle time; the fastest is the second pass
+        let timings = [pass(0, 600), pass(1, 400), pass(2, 900)];
+        let (passes, fastest) = Passes::fastest(&timings).expect("three passes");
+        assert_eq!(fastest.worst.unwrap().frame, 1);
+        assert_eq!(passes.count, 3);
+        assert!((passes.min - 4e-4).abs() < 1e-12);
+        assert!((passes.median - 6e-4).abs() < 1e-12);
+        assert!((passes.max - 9e-4).abs() < 1e-12);
+        assert!((passes.spread() - 1.25).abs() < 1e-9);
+        // even count: the mean of the two middle times; a tie keeps the first
+        let timings = [pass(0, 500), pass(1, 300), pass(2, 300), pass(3, 700)];
+        let (passes, fastest) = Passes::fastest(&timings).expect("four passes");
+        assert_eq!(fastest.worst.unwrap().frame, 1);
+        assert!((passes.median - 4e-4).abs() < 1e-12);
+        assert!(Passes::fastest(&[]).is_none());
     }
 
     #[test]

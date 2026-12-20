@@ -1,0 +1,12 @@
+$ faustprobe --repeat 3 tests/output/dsp/gain.dsp
+exit=2
+--- stdout
+
+--- stderr
+error: the following required arguments were not provided:
+  --time
+
+Usage: faustprobe --time --repeat <N> <FILE>
+
+For more information, try '--help'.
+

@@ -1,0 +1,60 @@
+$ faustprobe --nvoices 4 --list-params --format json tests/output/dsp/synth.dsp
+exit=0
+--- stdout
+{
+  "controls": [
+    {
+      "init": 0.5,
+      "kind": "slider",
+      "max": 1.0,
+      "min": 0.0,
+      "path": "/synth/bright",
+      "step": 0.01
+    },
+    {
+      "init": 440.0,
+      "kind": "slider",
+      "max": 20000.0,
+      "min": 20.0,
+      "path": "/synth/freq",
+      "step": 1.0
+    },
+    {
+      "init": 0.5,
+      "kind": "slider",
+      "max": 1.0,
+      "min": 0.0,
+      "path": "/synth/gain",
+      "step": 0.01
+    },
+    {
+      "init": 0.0,
+      "kind": "button",
+      "max": 1.0,
+      "min": 0.0,
+      "path": "/synth/gate",
+      "step": 1.0
+    }
+  ],
+  "dsp": "tests/output/dsp/synth.dsp",
+  "effect": {
+    "inputs": 1,
+    "outputs": 1
+  },
+  "nvoices": 4,
+  "outputs": 1,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "schema_version": 1,
+  "sr": 44100,
+  "voice_inputs": 0
+}
+
+--- stderr
+

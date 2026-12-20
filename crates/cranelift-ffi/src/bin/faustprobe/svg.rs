@@ -12,7 +12,7 @@ use cranelift_ffi::probe::diagram::{Diagram, DiagramOptions, draw_program};
 use cranelift_ffi::probe::eval::EvalProgram;
 
 use crate::cli::{Args, Format};
-use crate::report::print_json;
+use crate::report::{print_json, provenance};
 use crate::setup::compiler_args;
 
 /// Draws, writes, and prints the index.
@@ -84,6 +84,7 @@ fn index_json(
 ) -> serde_json::Map<String, serde_json::Value> {
     let mut document = serde_json::Map::new();
     document.insert("schema_version".to_owned(), serde_json::json!(1));
+    document.insert("provenance".to_owned(), provenance(args.engine));
     document.insert("dsp".to_owned(), serde_json::json!(args.file));
     if let Some(eval) = eval {
         document.insert("eval".to_owned(), serde_json::json!(eval.exprs()));

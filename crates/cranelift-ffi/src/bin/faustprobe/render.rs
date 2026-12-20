@@ -21,13 +21,15 @@ use cranelift_ffi::probe::protocol;
 use cranelift_ffi::probe::render::RenderStats;
 use cranelift_ffi::probe::schedule::Schedule;
 use cranelift_ffi::probe::sweep::{Axis, Point};
+use cranelift_ffi::probe::timing::{Passes, Timing};
 
-use crate::cli::{Args, Format, refuse};
-use crate::failure::{failure_context, render_failure};
+use crate::cli::{Args, Format, NonFinite, refuse};
+use crate::failure::{NonFiniteRender, failure_context, render_failure, written_by};
 use crate::measure::{Measured, Measures};
 use crate::report::{
-    Sink, TotalTiming, channel_lines, channels_json, describe_program, document, json_number,
-    print_controls, print_json, render_time_lines, silence_notes, timing_json, window_json,
+    Sink, TotalTiming, channel_lines, channels_json, controls_json, describe_program, document,
+    json_number, passes_json, passes_line, print_controls, print_json, render_time_lines,
+    silence_notes, timing_json, window_json,
 };
 use crate::setup::{
     Compiled, assignments, build_schedule, compile_timed, number_format, output_labels,
@@ -43,6 +45,16 @@ pub(crate) fn run_render(args: &Args, impulse_test: bool) -> Result<(), String> 
     let probe = Probe::instantiate(&compiled.factory, args.sr)?;
     let fmt = number_format(args)?;
     if args.list_params {
+        if args.format == Format::Json {
+            let mut document = document(args);
+            document.insert("inputs".to_owned(), serde_json::json!(probe.inputs()));
+            document.insert("outputs".to_owned(), serde_json::json!(probe.outputs()));
+            document.insert(
+                "controls".to_owned(),
+                controls_json(probe.controls(), args.compile.double),
+            );
+            return print_json(document);
+        }
         print_controls("path", probe.controls(), &fmt);
         return Ok(());
     }
@@ -227,6 +239,11 @@ struct Rendered<'r> {
     measured: Measured,
     /// Whether the frames were dumped on stdout.
     dumping: bool,
+    /// Where the render turned non-finite, under `--non-finite report`.
+    non_finite: Option<NonFiniteRender>,
+    /// The `compute` times of the passes of `--repeat`; `stats.timing` is
+    /// then the fastest pass's.
+    passes: Option<Passes>,
 }
 
 /// A validated run, and what it renders with.
@@ -241,6 +258,7 @@ struct Run<'a> {
 impl Run<'_> {
     fn run(&self) -> Result<(), String> {
         let (args, plan) = (self.args, &self.plan);
+        let report = args.non_finite == NonFinite::Report;
         let rows_alone = plan.sweep_csv || args.format == Format::Ir;
         if plan.sweep_csv && !args.quiet {
             println!("{}", self.sweep_header().join(","));
@@ -270,9 +288,14 @@ impl Run<'_> {
         // a comparison or a check that failed: reported after the output,
         // which carries its details
         let mut verification_failure: Option<String> = None;
+        // the renders that turned non-finite, under `--non-finite report`
+        let mut non_finite_renders = 0usize;
 
-        for point in &plan.points {
+        for (row, point) in plan.points.iter().enumerate() {
             let rendered = self.render_point(point)?;
+            if rendered.non_finite.is_some() {
+                non_finite_renders += 1;
+            }
             if !rendered.notes.is_empty() {
                 silent_points += 1;
             }
@@ -283,12 +306,16 @@ impl Run<'_> {
                 verification_failure.clone_from(&verdict.failure);
             }
             total_timing.add(rendered.stats.timing.as_ref());
+            total_timing.add_passes(rendered.passes);
             match args.format {
                 Format::Json => runs.push(self.json_run(point, &rendered, verdict)),
                 // The .ir text is compared byte for byte; emit nothing else.
                 Format::Ir => {}
                 Format::Csv if plan.sweep_csv => {
                     println!("{}", self.sweep_row(point, &rendered).join(","));
+                    if let Some(non_finite) = &rendered.non_finite {
+                        annotate.say_all(non_finite.lines(&format!("row {}: ", row + 1)));
+                    }
                 }
                 Format::Csv => self.statistics(&rendered, &verdict),
             }
@@ -325,6 +352,18 @@ impl Run<'_> {
             describe_program(&mut document, args, labels, self.compiled.seconds);
             print_json(document)?;
         }
+        // Every render has its row, those that turned non-finite included:
+        // the exit status says there were some.
+        if report && non_finite_renders > 0 {
+            return Err(if plan.points.len() == 1 {
+                "render produced non-finite samples".to_owned()
+            } else {
+                format!(
+                    "{non_finite_renders} of {} renders produced non-finite samples",
+                    plan.points.len()
+                )
+            });
+        }
         // The output above carries the details of a comparison or a check
         // that failed; the verdict is the exit status.
         verification_failure.map_or(Ok(()), Err)
@@ -339,6 +378,9 @@ impl Run<'_> {
         header.extend(plan.measures.header(self.probe.outputs()));
         if self.args.bargraphs {
             header.extend(plan.bargraph_paths.iter().cloned());
+        }
+        if self.args.non_finite == NonFinite::Report {
+            header.extend(["non_finite_frame".to_owned(), "non_finite_out".to_owned()]);
         }
         header
     }
@@ -395,6 +437,13 @@ impl Run<'_> {
     /// fails if the render does.
     fn render_point<'r>(&'r self, point: &Point) -> Result<Rendered<'r>, String> {
         let (args, plan, probe) = (self.args, &self.plan, self.probe);
+        // `--repeat N`: N - 1 passes timed only, before the render that is
+        // reported, each from the same state
+        let mut timings: Vec<Timing> = Vec::new();
+        for _ in 1..args.repeat.unwrap_or(1) {
+            prime(probe, &plan.fixed, point)?;
+            timings.extend(probe.render(&plan.spec, |_, _| {}).timing);
+        }
         prime(probe, &plan.fixed, point)?;
 
         let mut writer = match &args.out {
@@ -422,7 +471,7 @@ impl Run<'_> {
             Vec::new()
         };
         let every = args.every.max(1);
-        let stats = probe.render(&plan.spec, |frame, samples| {
+        let mut stats = probe.render(&plan.spec, |frame, samples| {
             if want_samples {
                 for (ch, value) in samples.iter().enumerate() {
                     collected[ch].push(*value);
@@ -449,16 +498,50 @@ impl Run<'_> {
         let non_finite = (args.format != Format::Ir)
             .then(|| stats.first_non_finite())
             .flatten();
-        if let Some(failure) = render_failure(
-            &stats,
-            non_finite,
-            args.fail_above,
-            args.render,
-            &self.fmt,
-            |frame| self.context(point, frame),
-        ) {
+        // Under `--non-finite report` a non-finite render is a result, unless
+        // a runaway that `--fail-above` sees comes first.
+        let runaway_first = stats.first_above().is_some_and(|(_, above)| {
+            non_finite.is_none_or(|(_, first)| above.frame <= first.frame)
+        });
+        let reported = match non_finite {
+            Some((channel, first)) if args.non_finite == NonFinite::Report && !runaway_first => {
+                Some(NonFiniteRender {
+                    channel,
+                    first,
+                    frames: stats.non_finite_frames,
+                    of: args.render,
+                    by: written_by(
+                        first.frame,
+                        &written(probe.controls(), &plan.fixed, point),
+                        &plan.schedule,
+                        probe.controls(),
+                    ),
+                })
+            }
+            _ => None,
+        };
+        if reported.is_none()
+            && let Some(failure) = render_failure(
+                &stats,
+                non_finite,
+                args.fail_above,
+                args.render,
+                &self.fmt,
+                |frame| self.context(point, frame),
+            )
+        {
             return Err(failure);
         }
+        // the cost reported is the fastest pass's
+        let passes = if timings.is_empty() {
+            None
+        } else {
+            timings.extend(stats.timing.take());
+            Passes::fastest(&timings).map(|(passes, fastest)| {
+                stats.timing = Some(fastest.clone());
+                passes
+            })
+        };
         // Exact silence is nearly always a gate never pressed or an input
         // never fed: the facts the tool has go with the numbers.
         let notes = if stats.is_silent() {
@@ -475,6 +558,8 @@ impl Run<'_> {
             bargraphs: probe.bargraphs(),
             measured,
             dumping,
+            non_finite: reported,
+            passes,
         })
     }
 
@@ -535,6 +620,15 @@ impl Run<'_> {
             entry.insert("notes".to_owned(), serde_json::json!(rendered.notes));
         }
         entry.extend(verdict.json);
+        if self.args.non_finite == NonFinite::Report {
+            entry.insert(
+                "non_finite".to_owned(),
+                rendered
+                    .non_finite
+                    .as_ref()
+                    .map_or(serde_json::Value::Null, NonFiniteRender::json),
+            );
+        }
         entry.insert("window".to_owned(), window_json(stats));
         let measures = &self.plan.measures;
         if let Some((name, values)) = measures.reduced_json(&rendered.measured) {
@@ -555,7 +649,11 @@ impl Run<'_> {
             entry.insert("bargraphs".to_owned(), serde_json::Value::Object(shown));
         }
         if let Some(timing) = &stats.timing {
-            entry.insert("timing".to_owned(), timing_json(timing));
+            let mut timing = timing_json(timing);
+            if let (Some(passes), Some(object)) = (&rendered.passes, timing.as_object_mut()) {
+                object.insert("passes".to_owned(), passes_json(passes));
+            }
+            entry.insert("timing".to_owned(), timing);
         }
         serde_json::Value::Object(entry)
     }
@@ -572,6 +670,15 @@ impl Run<'_> {
         row.extend(self.plan.measures.row(&rendered.measured, stats, fmt));
         if self.args.bargraphs {
             row.extend(rendered.bargraphs.iter().map(|(_, v)| fmt.sample(*v)));
+        }
+        if self.args.non_finite == NonFinite::Report {
+            match &rendered.non_finite {
+                Some(non_finite) => row.extend([
+                    non_finite.first.frame.to_string(),
+                    non_finite.channel.to_string(),
+                ]),
+                None => row.extend([String::new(), String::new()]),
+            }
         }
         row
     }
@@ -593,6 +700,9 @@ impl Run<'_> {
         ));
         sink.say_all(&self.plan.legend);
         sink.say_all(channel_lines(stats, fmt));
+        if let Some(non_finite) = &rendered.non_finite {
+            sink.say_all(non_finite.lines(""));
+        }
         sink.say_all(self.plan.measures.lines(&rendered.measured, fmt));
         for (path, value) in &rendered.bargraphs {
             sink.say(format!("# bargraph {path}={}", fmt.sample(*value)));
@@ -603,5 +713,6 @@ impl Run<'_> {
         if let Some(timing) = &stats.timing {
             sink.say_all(render_time_lines(self.compiled.seconds, timing));
         }
+        sink.say_all(rendered.passes.as_ref().map(passes_line));
     }
 }

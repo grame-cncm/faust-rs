@@ -16,6 +16,17 @@ pub(crate) enum EngineArg {
     Llvm,
 }
 
+impl EngineArg {
+    /// The engine's name, as `--engine` spells it and the provenance of a
+    /// JSON document says it.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Cranelift => "cranelift",
+            Self::Llvm => "llvm",
+        }
+    }
+}
+
 impl From<EngineArg> for cranelift_ffi::probe::engine::Engine {
     fn from(engine: EngineArg) -> Self {
         match engine {
@@ -35,6 +46,16 @@ pub(crate) enum Format {
     Ir,
     /// One versioned JSON object; the only format that carries a sweep.
     Json,
+}
+
+/// What a render with a non-finite sample is (`--non-finite`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum NonFinite {
+    /// An error that stops the command at that render.
+    Fail,
+    /// A result like any other, its row kept; the exit status says at the
+    /// end whether there was one.
+    Report,
 }
 
 /// Which rendering protocol to follow.
@@ -249,6 +270,28 @@ pub(crate) struct Args {
     /// makes "stays bounded under these control changes" an exit status.
     #[arg(long = "fail-above", value_name = "LEVEL")]
     pub(crate) fail_above: Option<f64>,
+
+    /// What a render with a non-finite sample (NaN, +inf, -inf) is: `fail`,
+    /// an error that stops the command at that render (the default), or
+    /// `report`, a result like any other.
+    ///
+    /// With `report`, every render of a sweep or of `--points` keeps its row,
+    /// and one that turned non-finite says where: its first non-finite frame
+    /// and output, how many frames are affected, the controls written by
+    /// then and the last scheduled write before it. They are `# non-finite:`
+    /// lines with the statistics, the `non_finite_frame` and `non_finite_out`
+    /// columns of a sweep's rows (empty for a finite render) with the lines on
+    /// stderr, and a `non_finite` object per JSON run (`null` for a finite
+    /// render). The exit status is 1 at the end when a render was non-finite.
+    /// A runaway that `--fail-above` sees first still stops the command. A
+    /// plain render, `--sweep` and `--points` only.
+    #[arg(
+        long = "non-finite",
+        value_enum,
+        value_name = "fail|report",
+        default_value_t = NonFinite::Fail
+    )]
+    pub(crate) non_finite: NonFinite,
 
     /// Output format for rendered frames.
     #[arg(long, value_enum, default_value_t = Format::Csv)]
@@ -505,6 +548,18 @@ pub(crate) struct Args {
     #[arg(long = "time")]
     pub(crate) time: bool,
 
+    /// Under `--time`, render N times, each pass from the same cleared
+    /// instance and the same writes, and report the fastest pass, with the
+    /// least, the median and the largest `compute` time of the N and their
+    /// spread, `(max - min) / min`.
+    ///
+    /// The samples, the statistics and the measures are those of the last
+    /// pass, the same as without the flag; the first N - 1 are timed only.
+    /// One render: not with a sweep or `--points`, `--nvoices`,
+    /// `--freqresp` or `--train`.
+    #[arg(long = "repeat", value_name = "N", requires = "time")]
+    pub(crate) repeat: Option<usize>,
+
     /// The frequency response of a linear program, from its impulse
     /// response: `N` log-spaced frequencies from 20 Hz to half the sample
     /// rate, or `N:FMIN:FMAX`. Rows `hz,mag_db_out0,phase_out0,...`, the
@@ -583,7 +638,7 @@ pub(crate) struct Args {
             "notes", "chords", "nvoices", "effect", "voice_stop_level", "train",
             "loss_lane", "grad_lane", "optimizer", "lr", "blocks", "reset_per_block",
             "fd_check", "fd_step", "fd_tolerance", "train_verbose", "time", "freqresp",
-            "settle", "linearity_tolerance",
+            "settle", "linearity_tolerance", "non_finite", "repeat",
         ]
     )]
     pub(crate) svg: Option<String>,
@@ -735,6 +790,8 @@ pub(crate) fn reject_protocol_conflicts(args: &Args) -> Result<(), String> {
         ("--compare/--ref/--check", verification_requested(args)),
         ("--freqresp", args.freqresp.is_some()),
         ("--svg", args.svg.is_some()),
+        ("--non-finite", args.non_finite != NonFinite::Fail),
+        ("--repeat", args.repeat.is_some()),
     ]
     .into_iter()
     .filter_map(|(flag, given)| given.then_some(flag))
@@ -747,6 +804,85 @@ pub(crate) fn reject_protocol_conflicts(args: &Args) -> Result<(), String> {
             offenders.join(", ")
         ))
     }
+}
+
+/// Refuses `--non-finite report` and `--repeat` where they do not apply,
+/// and a `--repeat` of no pass.
+pub(crate) fn reject_report_and_repeat_conflicts(args: &Args) -> Result<(), String> {
+    let other_modes = [
+        ("--nvoices", args.nvoices > 0),
+        ("--freqresp", args.freqresp.is_some()),
+        ("--train", !args.train.is_empty()),
+        ("--fd-check", args.fd_check.is_some()),
+    ];
+    if args.non_finite == NonFinite::Report {
+        let conflicts: Vec<(&str, bool)> = other_modes
+            .into_iter()
+            .chain([
+                ("--compare", args.compare.is_some()),
+                ("--ref", args.reference.is_some()),
+                ("--check", !args.checks.is_empty()),
+                ("--format ir", args.format == Format::Ir),
+            ])
+            .collect();
+        refuse(&conflicts, |other| {
+            format!(
+                "--non-finite report cannot be combined with {other}: it reports a plain \
+                 render, a sweep or --points"
+            )
+        })?;
+    }
+    if let Some(passes) = args.repeat {
+        if passes == 0 {
+            return Err("--repeat takes a number of passes, at least 1".to_owned());
+        }
+        let conflicts: Vec<(&str, bool)> = [
+            ("--sweep", !args.sweeps.is_empty()),
+            ("--points", args.points.is_some()),
+        ]
+        .into_iter()
+        .chain(other_modes)
+        .collect();
+        refuse(&conflicts, |other| {
+            format!("--repeat cannot be combined with {other}: it times the passes of one render")
+        })?;
+    }
+    Ok(())
+}
+
+/// The engine of a `-v --format json` command line, or `None` when it asks
+/// for something else.
+///
+/// `-v` prints the version and exits whatever else the command line holds,
+/// before anything else is checked (Clap's version flag): with `--format json`
+/// it prints the provenance document instead, and only `--engine`, which that
+/// document names, is read besides. An `--engine` that is not one leaves the
+/// command line to Clap, which says so.
+pub(crate) fn json_version_request(argv: &[String]) -> Option<EngineArg> {
+    let (mut version, mut json, mut engine) = (false, false, EngineArg::Cranelift);
+    let mut words = argv.iter().skip(1);
+    while let Some(word) = words.next() {
+        let (flag, inline) = match word.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
+            _ => (word.as_str(), None),
+        };
+        match flag {
+            "--" => break,
+            "-v" | "--version" => version = true,
+            "--format" | "--engine" => {
+                let Some(value) = inline.or_else(|| words.next().map(String::as_str)) else {
+                    break;
+                };
+                if flag == "--format" {
+                    json = value == "json";
+                } else {
+                    engine = EngineArg::from_str(value, false).ok()?;
+                }
+            }
+            _ => {}
+        }
+    }
+    (version && json).then_some(engine)
 }
 
 /// Whether `--compare`, `--ref` or `--check` was given.
@@ -767,7 +903,7 @@ impl Args {
 mod tests {
     use clap::Parser;
 
-    use super::{Args, EngineArg};
+    use super::{Args, EngineArg, json_version_request};
 
     #[test]
     fn the_engine_and_its_default_optimization_level_are_read() {
@@ -785,5 +921,41 @@ mod tests {
                 .expect("parse");
         assert_eq!(args.opt_level(), 1);
         assert!(Args::try_parse_from(["faustprobe", "--engine", "wasm", "x.dsp"]).is_err());
+    }
+
+    #[test]
+    fn a_json_version_request_is_read_before_clap() {
+        let argv = |words: &[&str]| -> Vec<String> {
+            std::iter::once("faustprobe")
+                .chain(words.iter().copied())
+                .map(str::to_owned)
+                .collect()
+        };
+        assert_eq!(
+            json_version_request(&argv(&["-v", "--format", "json"])),
+            Some(EngineArg::Cranelift)
+        );
+        assert_eq!(
+            json_version_request(&argv(&["--format=json", "--engine=llvm", "--version"])),
+            Some(EngineArg::Llvm)
+        );
+        assert_eq!(json_version_request(&argv(&["-v"])), None);
+        assert_eq!(
+            json_version_request(&argv(&["-v", "--format", "csv"])),
+            None
+        );
+        assert_eq!(
+            json_version_request(&argv(&["--format", "json", "x.dsp"])),
+            None
+        );
+        assert_eq!(
+            json_version_request(&argv(&["-v", "--format", "json", "--engine", "wasm"])),
+            None,
+            "an unknown engine is left to Clap"
+        );
+        assert_eq!(
+            json_version_request(&argv(&["--", "-v", "--format", "json"])),
+            None
+        );
     }
 }

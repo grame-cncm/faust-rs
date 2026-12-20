@@ -1,0 +1,13 @@
+$ faustprobe --double -n 64 --in dc --sweep g=0,1,0.25 --reduce peak --non-finite report tests/output/dsp/nan_sqrt.dsp
+exit=1
+--- stdout
+g,peak_out0,peak_out1,non_finite_frame,non_finite_out
+0,1.0,1.7071067811865475,,
+1,1.0,0.0,0,1
+0.25,1.0,1.5,,
+
+--- stderr
+# non-finite: row 2: frame 0, out1 (NaN); 64 of 64 frames affected
+# non-finite: row 2: controls written by then: /nan_sqrt/g=1
+faustprobe: 1 of 3 renders produced non-finite samples
+

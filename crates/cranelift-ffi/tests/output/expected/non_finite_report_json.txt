@@ -1,0 +1,89 @@
+$ faustprobe --double -n 32 --in dc --sweep g=0,1 --at 3 h=0.2 --format json --non-finite report tests/output/dsp/nan_sqrt.dsp
+exit=1
+--- stdout
+{
+  "dsp": "tests/output/dsp/nan_sqrt.dsp",
+  "frames": 32,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "reduce": null,
+  "runs": [
+    {
+      "channels": [
+        {
+          "dc": 0.275,
+          "peak": 1.0,
+          "peak_at": 0,
+          "rms": 0.36055512754639896,
+          "subnormal": 0,
+          "subnormal_at": null
+        },
+        {
+          "dc": 1.7071067811865466,
+          "peak": 1.7071067811865475,
+          "peak_at": 0,
+          "rms": 1.707106781186547,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "non_finite": null,
+      "set": {
+        "g": 0.0
+      },
+      "window": {
+        "frames": 32,
+        "start": 0
+      }
+    },
+    {
+      "channels": [
+        {
+          "dc": 0.275,
+          "peak": 1.0,
+          "peak_at": 0,
+          "rms": 0.36055512754639896,
+          "subnormal": 0,
+          "subnormal_at": null
+        },
+        {
+          "dc": 0.0,
+          "peak": 0.0,
+          "peak_at": null,
+          "rms": 0.0,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "non_finite": {
+        "controls": {
+          "/nan_sqrt/g": 1.0
+        },
+        "frame": 0,
+        "frames": 32,
+        "last_scheduled_write": null,
+        "output": 1,
+        "value": "NaN"
+      },
+      "set": {
+        "g": 1.0
+      },
+      "window": {
+        "frames": 32,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 44100
+}
+
+--- stderr
+faustprobe: 1 of 2 renders produced non-finite samples
+

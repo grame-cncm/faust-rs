@@ -13,7 +13,7 @@ use cranelift_ffi::probe::params::ControlMap;
 use cranelift_ffi::probe::render::{Located, RenderStats};
 use cranelift_ffi::probe::schedule::Schedule;
 
-use crate::report::non_finite_name;
+use crate::report::{json_number, non_finite_name};
 
 /// The failure of a render, if it has one.
 ///
@@ -57,10 +57,60 @@ pub(crate) fn render_failure(
     ))
 }
 
+/// A render that turned non-finite, under `--non-finite report`: a result,
+/// with what a failure would have said.
+#[derive(Debug)]
+pub(crate) struct NonFiniteRender {
+    /// The output and the first non-finite sample of the render.
+    pub(crate) channel: usize,
+    pub(crate) first: Located,
+    /// Frames with a non-finite sample on any output, and frames rendered.
+    pub(crate) frames: usize,
+    pub(crate) of: usize,
+    /// The controls written by its frame.
+    pub(crate) by: WrittenBy,
+}
+
+impl NonFiniteRender {
+    /// Its `# non-finite:` lines, each prefixed with `tag` (`row 2: ` in a
+    /// sweep), as the failure says them.
+    pub(crate) fn lines(&self, tag: &str) -> Vec<String> {
+        std::iter::once(format!(
+            "frame {}, out{} ({}); {} of {} frames affected",
+            self.first.frame,
+            self.channel,
+            non_finite_name(self.first.value),
+            self.frames,
+            self.of
+        ))
+        .chain(self.by.lines())
+        .map(|line| format!("# non-finite: {tag}{line}"))
+        .collect()
+    }
+
+    /// Its `non_finite` object in a JSON run.
+    pub(crate) fn json(&self) -> serde_json::Value {
+        let mut controls = serde_json::Map::new();
+        for (path, value) in &self.by.then {
+            controls.insert(path.clone(), json_number(*value));
+        }
+        serde_json::json!({
+            "frame": self.first.frame,
+            "output": self.channel,
+            "value": non_finite_name(self.first.value),
+            "frames": self.frames,
+            "controls": controls,
+            "last_scheduled_write": self.by.last_event.as_ref().map(|(at, path, value)| {
+                serde_json::json!({ "frame": at, "path": path, "value": json_number(*value) })
+            }),
+        })
+    }
+}
+
 /// The value of each written control at a frame, and the last scheduled write
 /// before it.
 #[derive(Debug, Default)]
-struct WrittenBy {
+pub(crate) struct WrittenBy {
     then: Vec<(String, f64)>,
     last_event: Option<(usize, String, f64)>,
 }
@@ -80,23 +130,29 @@ impl WrittenBy {
         self.last_event = Some((at, path.to_owned(), applied));
     }
 
-    fn text(&self) -> String {
-        let mut text = String::new();
+    /// What it says, one line per fact, unindented.
+    fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
         if self.then.is_empty() {
-            text.push_str("\n  controls then: all at their initial values");
+            lines.push("controls then: all at their initial values".to_owned());
         } else {
             let listed: Vec<String> = self.then.iter().map(|(p, v)| format!("{p}={v}")).collect();
-            text.push_str(&format!(
-                "\n  controls written by then: {}",
-                listed.join(" ")
-            ));
+            lines.push(format!("controls written by then: {}", listed.join(" ")));
         }
         if let Some((at, path, value)) = &self.last_event {
-            text.push_str(&format!(
-                "\n  last scheduled write before it: frame {at}, {path}={value}"
+            lines.push(format!(
+                "last scheduled write before it: frame {at}, {path}={value}"
             ));
         }
-        text
+        lines
+    }
+
+    /// [`Self::lines`] as the end of a failure's message.
+    fn text(&self) -> String {
+        self.lines()
+            .iter()
+            .map(|line| format!("\n  {line}"))
+            .collect()
     }
 }
 
@@ -108,6 +164,16 @@ pub(crate) fn failure_context(
     schedule: &Schedule,
     controls: &ControlMap,
 ) -> String {
+    written_by(frame, written, schedule, controls).text()
+}
+
+/// The controls of [`failure_context`].
+pub(crate) fn written_by(
+    frame: usize,
+    written: &[(String, f64)],
+    schedule: &Schedule,
+    controls: &ControlMap,
+) -> WrittenBy {
     // the value of each written control at `frame`: its `--set` or sweep
     // value (the last one, for a control given twice), then every scheduled
     // write up to that frame
@@ -124,7 +190,7 @@ pub(crate) fn failure_context(
         };
         by.scheduled(at, &write.control.path, write.applied);
     }
-    by.text()
+    by
 }
 
 /// [`failure_context`] for a polyphonic render: the controls written by the

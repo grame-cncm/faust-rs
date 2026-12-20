@@ -16,6 +16,14 @@ exit=0
   "dsp": "tests/output/dsp/synth.dsp",
   "frames": 4000,
   "nvoices": 4,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
   "schema_version": 1,
   "sr": 44100,
   "window": {

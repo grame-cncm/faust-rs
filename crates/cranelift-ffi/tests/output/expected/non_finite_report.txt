@@ -1,0 +1,13 @@
+$ faustprobe --double --quiet -n 64 --in dc --at 5 h=0.5 --at 10 g=1 --non-finite report tests/output/dsp/nan_sqrt.dsp
+exit=1
+--- stdout
+# frames=64 sr=44100 window=0..64 (64 frames)
+# out0: peak=1.0 rms=0.5555121510822243 dc=0.5390625 finite=yes peak_at=0
+# out1: peak=1.0 rms=0.39528470752104744 dc=0.15625 finite=no peak_at=0
+# non-finite: frame 10, out1 (NaN); 54 of 64 frames affected
+# non-finite: controls written by then: /nan_sqrt/h=0.5 /nan_sqrt/g=1
+# non-finite: last scheduled write before it: frame 10, /nan_sqrt/g=1
+
+--- stderr
+faustprobe: render produced non-finite samples
+

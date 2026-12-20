@@ -1,0 +1,75 @@
+$ faustprobe --double --format json --time --repeat 3 -n 4096 tests/output/dsp/filt.dsp
+exit=0
+--- stdout
+{
+  "dsp": "tests/output/dsp/filt.dsp",
+  "frames": 4096,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "reduce": null,
+  "runs": [
+    {
+      "bargraphs": {
+        "/filt/level": 9.878645850493293e-11
+      },
+      "channels": [
+        {
+          "dc": 0.0002441406250000007,
+          "peak": 0.07755137265696685,
+          "peak_at": 9,
+          "rms": 0.004164029506213475,
+          "subnormal": 0,
+          "subnormal_at": null
+        },
+        {
+          "dc": 1.6085007677530293e-20,
+          "peak": 0.9333942197498176,
+          "peak_at": 0,
+          "rms": 0.015095676473119966,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "set": {},
+      "timing": {
+        "audio_s": N,
+        "blocks": N,
+        "compute_s": N,
+        "frames": N,
+        "passes": {
+          "count": N,
+          "max_s": N,
+          "median_s": N,
+          "min_s": N,
+          "spread": N
+        },
+        "realtime_factor": N,
+        "worst_block": {
+          "budget_fraction": N,
+          "budget_s": N,
+          "frame": N,
+          "frames": N,
+          "seconds": N
+        }
+      },
+      "window": {
+        "frames": 4096,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 44100,
+  "timing": {
+    "compile_s": N
+  }
+}
+
+--- stderr
+

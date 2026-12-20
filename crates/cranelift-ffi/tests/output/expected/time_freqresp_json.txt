@@ -81,6 +81,14 @@ exit=0
     ],
     "settle": 0
   },
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
   "schema_version": 1,
   "sr": 44100,
   "timing": {

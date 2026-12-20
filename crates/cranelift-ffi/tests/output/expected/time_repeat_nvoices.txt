@@ -1,0 +1,7 @@
+$ faustprobe --time --repeat 3 --nvoices 2 tests/output/dsp/synth.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --repeat cannot be combined with --nvoices: it times the passes of one render
+

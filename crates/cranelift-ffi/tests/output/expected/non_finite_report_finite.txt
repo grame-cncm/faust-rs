@@ -1,0 +1,9 @@
+$ faustprobe --double --quiet -n 8 --in dc --non-finite report tests/output/dsp/nan_sqrt.dsp
+exit=0
+--- stdout
+# frames=8 sr=44100 window=0..8 (8 frames)
+# out0: peak=1.0 rms=1.0 dc=1.0 finite=yes peak_at=0
+# out1: peak=1.0 rms=1.0 dc=1.0 finite=yes peak_at=0
+
+--- stderr
+

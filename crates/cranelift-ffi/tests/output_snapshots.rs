@@ -84,6 +84,10 @@ const TARGET: &str = "<TARGET>";
 /// carries: they change with every commit of the binary under test.
 const COMMIT: &str = "<COMMIT>";
 const COMMIT_DATE: &str = "<COMMIT_DATE>";
+/// Stand for the version and the modified state the provenance of a JSON
+/// document carries: a release changes the one, an uncommitted edit the other.
+const VERSION: &str = "<VERSION>";
+const MODIFIED: &str = "<MODIFIED>";
 /// The file naming the platform the recordings were made on. There the
 /// comparison is byte for byte; elsewhere the text must be the same and the
 /// numbers within [`RELATIVE_TOLERANCE`], since the last digit of a sine or
@@ -233,6 +237,11 @@ fn hand_written() -> Vec<Case> {
         case("cli_help", &["--help"]),
         case("cli_help_short", &["-h"]),
         case("cli_version", &["-v"]),
+        case("cli_version_json", &["-v", "--format", "json"]),
+        case(
+            "cli_version_json_llvm_engine",
+            &["--format=json", "--engine", "llvm", "--version"],
+        ),
         case("cli_no_file", &[]),
         case("cli_unknown_flag", &["--nope", "tests/output/dsp/gain.dsp"]),
         case(
@@ -440,6 +449,36 @@ fn hand_written() -> Vec<Case> {
         case(
             "list_params_single",
             &["--list-params", "tests/output/dsp/filt.dsp"],
+        ),
+        case(
+            "list_params_json",
+            &[
+                "--double",
+                "--list-params",
+                "--format",
+                "json",
+                "tests/output/dsp/filt.dsp",
+            ],
+        ),
+        case(
+            "list_params_json_single",
+            &[
+                "--list-params",
+                "--format",
+                "json",
+                "tests/output/dsp/filt.dsp",
+            ],
+        ),
+        case(
+            "list_params_json_poly",
+            &[
+                "--nvoices",
+                "4",
+                "--list-params",
+                "--format",
+                "json",
+                "tests/output/dsp/synth.dsp",
+            ],
         ),
         case(
             "silent_button",
@@ -853,6 +892,173 @@ fn hand_written() -> Vec<Case> {
                 "8",
                 "tests/output/dsp/divzero.dsp",
             ],
+        ),
+        case(
+            "non_finite_report",
+            &[
+                "--double",
+                "--quiet",
+                "-n",
+                "64",
+                "--in",
+                "dc",
+                "--at",
+                "5",
+                "h=0.5",
+                "--at",
+                "10",
+                "g=1",
+                "--non-finite",
+                "report",
+                "tests/output/dsp/nan_sqrt.dsp",
+            ],
+        ),
+        case(
+            "non_finite_report_runaway",
+            &[
+                "--double",
+                "--quiet",
+                "-n",
+                "4000",
+                "--in",
+                "dc",
+                "--set",
+                "fb=4",
+                "--non-finite",
+                "report",
+                "tests/output/dsp/runaway.dsp",
+            ],
+        ),
+        case(
+            "non_finite_report_finite",
+            &[
+                "--double",
+                "--quiet",
+                "-n",
+                "8",
+                "--in",
+                "dc",
+                "--non-finite",
+                "report",
+                "tests/output/dsp/nan_sqrt.dsp",
+            ],
+        ),
+        case(
+            "non_finite_report_sweep",
+            &[
+                "--double",
+                "-n",
+                "64",
+                "--in",
+                "dc",
+                "--sweep",
+                "g=0,1,0.25",
+                "--reduce",
+                "peak",
+                "--non-finite",
+                "report",
+                "tests/output/dsp/nan_sqrt.dsp",
+            ],
+        ),
+        case(
+            "non_finite_report_points",
+            &[
+                "--double",
+                "-n",
+                "64",
+                "--in",
+                "dc",
+                "--points",
+                "tests/output/dsp/nan_points.csv",
+                "--at",
+                "20",
+                "h=2",
+                "--non-finite",
+                "report",
+                "tests/output/dsp/nan_sqrt.dsp",
+            ],
+        ),
+        case(
+            "non_finite_report_json",
+            &[
+                "--double",
+                "-n",
+                "32",
+                "--in",
+                "dc",
+                "--sweep",
+                "g=0,1",
+                "--at",
+                "3",
+                "h=0.2",
+                "--format",
+                "json",
+                "--non-finite",
+                "report",
+                "tests/output/dsp/nan_sqrt.dsp",
+            ],
+        ),
+        case(
+            "non_finite_report_fail_above_first",
+            &[
+                "--double",
+                "--quiet",
+                "-n",
+                "16",
+                "--in",
+                "dc",
+                "--set",
+                "g=1",
+                "--fail-above",
+                "0.1",
+                "--non-finite",
+                "report",
+                "tests/output/dsp/nan_sqrt.dsp",
+            ],
+        ),
+        case(
+            "non_finite_report_with_nvoices",
+            &[
+                "--nvoices",
+                "2",
+                "--non-finite",
+                "report",
+                "tests/output/dsp/nan_sqrt.dsp",
+            ],
+        ),
+        case(
+            "non_finite_report_with_check",
+            &[
+                "--check",
+                "reset",
+                "--non-finite",
+                "report",
+                "tests/output/dsp/nan_sqrt.dsp",
+            ],
+        ),
+        case(
+            "non_finite_report_with_ir",
+            &[
+                "--format",
+                "ir",
+                "--non-finite",
+                "report",
+                "tests/output/dsp/nan_sqrt.dsp",
+            ],
+        ),
+        case(
+            "non_finite_report_with_protocol",
+            &[
+                "--protocol",
+                "impulse-test",
+                "--non-finite",
+                "report",
+                "tests/output/dsp/nan_sqrt.dsp",
+            ],
+        ),
+        case(
+            "non_finite_unknown_mode",
+            &["--non-finite", "skip", "tests/output/dsp/nan_sqrt.dsp"],
         ),
         case(
             "subnormal_single",
@@ -4291,6 +4497,77 @@ fn hand_written() -> Vec<Case> {
             ],
         ),
         case(
+            "time_repeat",
+            &[
+                "--double",
+                "--quiet",
+                "--time",
+                "--repeat",
+                "3",
+                "-n",
+                "4096",
+                "tests/output/dsp/filt.dsp",
+            ],
+        ),
+        case(
+            "time_repeat_json",
+            &[
+                "--double",
+                "--format",
+                "json",
+                "--time",
+                "--repeat",
+                "3",
+                "-n",
+                "4096",
+                "tests/output/dsp/filt.dsp",
+            ],
+        ),
+        case(
+            "time_repeat_ir",
+            &[
+                "--double",
+                "--time",
+                "--repeat",
+                "2",
+                "--format",
+                "ir",
+                "-n",
+                "8",
+                "tests/output/dsp/gain.dsp",
+            ],
+        ),
+        case(
+            "time_repeat_without_time",
+            &["--repeat", "3", "tests/output/dsp/gain.dsp"],
+        ),
+        case(
+            "time_repeat_zero",
+            &["--time", "--repeat", "0", "tests/output/dsp/gain.dsp"],
+        ),
+        case(
+            "time_repeat_sweep",
+            &[
+                "--time",
+                "--repeat",
+                "3",
+                "--sweep",
+                "gain=0.1,0.2",
+                "tests/output/dsp/gain.dsp",
+            ],
+        ),
+        case(
+            "time_repeat_nvoices",
+            &[
+                "--time",
+                "--repeat",
+                "3",
+                "--nvoices",
+                "2",
+                "tests/output/dsp/synth.dsp",
+            ],
+        ),
+        case(
             "time_poly",
             &[
                 "--double",
@@ -4674,7 +4951,11 @@ fn mask_machine(text: &str, tmp: &str) -> String {
     // `"commit"` and `"commit_date"`
     let masked = mask_json_string(&masked, "target", TARGET);
     let masked = mask_json_string(&masked, "commit", COMMIT);
-    mask_json_string(&masked, "commit_date", COMMIT_DATE)
+    let masked = mask_json_string(&masked, "commit_date", COMMIT_DATE);
+    // the provenance of a JSON document: the version, which a release
+    // changes, and whether the sources differ from the commit
+    let masked = mask_json_string(&masked, "version", VERSION);
+    mask_json_value(&masked, "modified", MODIFIED)
 }
 
 /// Replaces the value of every `"key": "value"` in `text` by `placeholder`.
@@ -4688,6 +4969,27 @@ fn mask_json_string(text: &str, key: &str, placeholder: &str) -> String {
         out.push_str(&rest[..value_at]);
         out.push_str(placeholder);
         rest = &rest[value_at + value_len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Replaces the value of every `"key": value` in `text` whose value is not a
+/// string (`true`, `false`, `null`, a number) by `placeholder`.
+fn mask_json_value(text: &str, key: &str, placeholder: &str) -> String {
+    let pattern = format!("\"{key}\": ");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(&pattern) {
+        let value_at = at + pattern.len();
+        out.push_str(&rest[..value_at]);
+        rest = &rest[value_at..];
+        if rest.starts_with('"') {
+            continue;
+        }
+        let value_len = rest.find([',', '\n', '}']).unwrap_or(rest.len());
+        out.push_str(placeholder);
+        rest = &rest[value_len..];
     }
     out.push_str(rest);
     out

@@ -1,0 +1,17 @@
+$ faustprobe --format=json --engine llvm --version
+exit=0
+--- stdout
+{
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "llvm",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "schema_version": 1
+}
+
+--- stderr
+

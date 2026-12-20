@@ -1,0 +1,7 @@
+$ faustprobe --time --repeat 0 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --repeat takes a number of passes, at least 1
+

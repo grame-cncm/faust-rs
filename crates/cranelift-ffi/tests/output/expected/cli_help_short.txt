@@ -63,6 +63,8 @@ Options:
           Check an invariant of the render (repeatable): `block[=N1,N2,...]`, the same samples at other block sizes (default 1, 7 and 512); `reset`, the same samples again after a reset of the instance, which sweeps and `--reset-per-block` rely on; `determinism`, the same samples from a second compilation; `width`, the distance between the single and the double precision render; `all`
       --fail-above <LEVEL>
           Fail when a sample of the window exceeds LEVEL in magnitude, and say at which frame and output first
+      --non-finite <fail|report>
+          What a render with a non-finite sample (NaN, +inf, -inf) is: `fail`, an error that stops the command at that render (the default), or `report`, a result like any other [default: fail] [possible values: fail, report]
       --format <FORMAT>
           Output format for rendered frames [default: csv] [possible values: csv, ir, json]
       --sweep <PATH=V1,V2,...>
@@ -119,6 +121,8 @@ Options:
           Add the block's mean gradient, one `grad_CONTROL` column per trained control, to each row of `--train`
       --time
           Report what the run cost: the compilation, the `compute` calls against real time, and the worst block against its own deadline
+      --repeat <N>
+          Under `--time`, render N times, each pass from the same cleared instance and the same writes, and report the fastest pass, with the least, the median and the largest `compute` time of the N and their spread, `(max - min) / min`
       --freqresp <N[:FMIN:FMAX]>
           The frequency response of a linear program, from its impulse response: `N` log-spaced frequencies from 20 Hz to half the sample rate, or `N:FMIN:FMAX`. Rows `hz,mag_db_out0,phase_out0,...`, the phase in radians
       --settle <N>

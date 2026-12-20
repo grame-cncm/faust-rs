@@ -1,0 +1,10 @@
+$ faustprobe --non-finite skip tests/output/dsp/nan_sqrt.dsp
+exit=2
+--- stdout
+
+--- stderr
+error: invalid value 'skip' for '--non-finite <fail|report>'
+  [possible values: fail, report]
+
+For more information, try '--help'.
+
