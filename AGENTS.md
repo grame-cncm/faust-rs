@@ -346,3 +346,32 @@ From `porting/faust-rust-recursion-model-note-en.md`:
   - unsupported-feature/error-policy decisions.
 - When stopping to ask, state the concrete decision point and the impact on
   parity/compatibility so the user can answer quickly.
+
+## 13. faustprobe: Three Implementations Change Together
+
+`faustprobe` (`crates/cranelift-ffi`) has two ports that promise the same
+flags, output and exit statuses: the C++ port in the Faust repository
+([grame-cncm/faust](https://github.com/grame-cncm/faust), `tools/faustprobe`,
+libfaust and the LLVM JIT) and the TypeScript port
+[`@grame/faustprobe`](https://github.com/grame-cncm/faustprobe), on faustwasm.
+So that the three tools do not drift apart, they change together:
+
+- Any change to what faustprobe does (an option, a mode, a message, the text
+  or JSON output, an exit status, a default) is made in the three
+  implementations in the same batch of work. A command must give the same
+  result whichever implementation runs it, and a script written against one
+  must work against the others.
+- Write it here first: faust-rs is the reference, and its snapshots
+  (`crates/cranelift-ffi/tests/output_snapshots.rs`) fix the expected output.
+  Then port it to C++ and to TypeScript, each checked against this one: the
+  TypeScript port's `test/rust.test.mjs`, the C++ port's `make test` and the
+  snapshot commands, as its README's "How it was checked" says.
+- The batch is done when the three have the change. Numbers agree up to what
+  two compilers leave in the last digits; any other difference is explained.
+- A fix of a behaviour the three share is checked in the other two, and made
+  there too if they have the same fault.
+- What a port really cannot do (for example `--train` on faustwasm) is listed
+  in the differences of its README: a documented exception, not a backlog.
+- A change internal to one implementation that leaves its output unchanged
+  (a refactoring, its own engine, a workaround for its compiler) needs no
+  port.
