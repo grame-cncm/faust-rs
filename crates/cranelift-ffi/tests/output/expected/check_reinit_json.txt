@@ -1,0 +1,57 @@
+$ faustprobe --double --format json -n 256 --sr 48000 --set gate=1 --check reinit=44100 tests/output/dsp/osc.dsp
+exit=0
+--- stdout
+{
+  "dsp": "tests/output/dsp/osc.dsp",
+  "frames": 256,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "reduce": null,
+  "runs": [
+    {
+      "channels": [
+        {
+          "dc": 0.054051417350136514,
+          "peak": 0.49999314612371343,
+          "peak_at": 190,
+          "rms": 0.359580103990361,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "checks": [
+        {
+          "agrees": true,
+          "channels": [
+            {
+              "first_beyond": null,
+              "identical": true,
+              "max_abs": 0.0,
+              "max_abs_at": null,
+              "max_rel": 0.0,
+              "output": 0
+            }
+          ],
+          "check": "reinit=44100",
+          "gate": true
+        }
+      ],
+      "set": {},
+      "window": {
+        "frames": 256,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 48000
+}
+
+--- stderr
+

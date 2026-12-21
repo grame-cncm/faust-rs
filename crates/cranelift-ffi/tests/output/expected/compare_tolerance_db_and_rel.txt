@@ -1,0 +1,7 @@
+$ faustprobe --double --quiet --compare tests/output/dsp/gain.dsp --tolerance-db -60 --rel-tolerance 1e-3 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --rel-tolerance and --tolerance-db both give the relative tolerance: give one
+

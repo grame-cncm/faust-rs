@@ -1,0 +1,10 @@
+$ faustprobe --quiet -n 600 --sr 1000 --segment 0.25 --in zero --at 300 g=1 tests/output/dsp/nan_sqrt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: render produced non-finite samples
+  first: frame 300, out1 (NaN); 300 of 600 frames affected
+  controls written by then: /nan_sqrt/g=1
+  last scheduled write before it: frame 300, /nan_sqrt/g=1
+

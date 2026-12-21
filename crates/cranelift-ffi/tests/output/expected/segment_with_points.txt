@@ -1,0 +1,7 @@
+$ faustprobe --quiet --segment 1 --points tests/output/dsp/points.csv tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --segment cannot be combined with --points: it measures one render
+

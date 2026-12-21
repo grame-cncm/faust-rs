@@ -116,18 +116,28 @@ Options:
       --rel-tolerance <REL>
           Tolerance relative to the reference's peak on each output, added to `--tolerance`
 
+      --tolerance-db <DB>
+          `--rel-tolerance` in decibels: `-60` accepts a difference of 1e-3 times the reference's peak on each output. Every comparison then reports its largest difference in dB of that peak, `max_db`, rounded to 0.01 dB.
+          
+          The "largest error in dB of the reference's peak" of a port compared with its original, written in each project's scripts until now.
+
       --compare-outputs <N,...>
           Outputs a comparison or a check looks at (default: all), e.g. `0` for the loss lane of a `rad` program, whose gradient lanes are defined per block and do move with the block size
 
       --check <CHECK>
-          Check an invariant of the render (repeatable): `block[=N1,N2,...]`, the same samples at other block sizes (default 1, 7 and 512); `reset`, the same samples again after a reset of the instance, which sweeps and `--reset-per-block` rely on; `determinism`, the same samples from a second compilation; `width`, the distance between the single and the double precision render; `all`.
+          Check an invariant of the render (repeatable): `block[=N1,N2,...]`, the same samples at other block sizes (default 1, 7 and 512); `reset`, the same samples again after a reset of the instance, which sweeps and `--reset-per-block` rely on; `reinit=SR0[,SR1,...]`, the same samples from an instance first initialized at SR0 and run the same frames, then initialized again at `--sr`, as a host does when the rate changes; `determinism`, the same samples from a second compilation; `width`, the distance between the single and the double precision render; `all`, every check but `reinit`, which needs its rates.
           
-          The first three must hold to the tolerance (bit equality by default) and fail the command otherwise, naming the first differing frame. `width` is a report, and a gate only when a tolerance is given.
+          All but `width` must hold to the tolerance (bit equality by default) and fail the command otherwise, naming the first differing frame. `width` is a report, and a gate only when a tolerance is given.
 
       --fail-above <LEVEL>
           Fail when a sample of the window exceeds LEVEL in magnitude, and say at which frame and output first.
           
           A feedback loop that leaves its stable region runs away for thousands of frames before it turns non-finite; this catches it at the start, and makes "stays bounded under these control changes" an exit status.
+
+      --segment <SECONDS>
+          Also measure the window in segments of SECONDS (the last one shorter): per segment and output, the statistics of the window (peak, RMS, DC, where the peak is, subnormals) and the first non-finite sample.
+          
+          Whether a long render grows, drifts or ends in subnormals, and when: a figure over the whole window does not say. `# segment K A..B outN:` lines with the statistics, a `segments` array per JSON run. With `--non-finite report` a render that turns non-finite keeps its segments, and says in which one it did. A plain render only: not with a sweep or `--points`, `--format ir`, `--nvoices`, `--freqresp` or `--train`.
 
       --non-finite <fail|report>
           What a render with a non-finite sample (NaN, +inf, -inf) is: `fail`, an error that stops the command at that render (the default), or `report`, a result like any other.

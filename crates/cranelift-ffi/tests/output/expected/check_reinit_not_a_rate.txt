@@ -1,0 +1,7 @@
+$ faustprobe --double --quiet --check reinit=44100,fast tests/output/dsp/osc.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `--check reinit=44100,fast`: `fast` is not a sample rate
+

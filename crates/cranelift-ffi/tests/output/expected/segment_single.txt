@@ -1,0 +1,12 @@
+$ faustprobe --quiet -n 3000 --segment 0.02 --set fb=0.9 tests/output/dsp/runaway.dsp
+exit=0
+--- stdout
+# frames=3000 sr=44100 window=0..3000 (3000 frames)
+# out0: peak=1.0 rms=0.041885385742687506 dc=0.0033333325044899815 finite=yes peak_at=0 subnormal=2171 subnormal_at=829
+# segment 0 0..882 out0: peak=1.0 rms=0.07724828639566775 dc=0.01133786566153055 finite=yes peak_at=0 subnormal=53 subnormal_at=829
+# segment 1 882..1764 out0: peak=4.3841e-41 rms=3.386488026749194e-42 dc=5.019540070542563e-43 finite=yes peak_at=882 subnormal=882 subnormal_at=882
+# segment 2 1764..2646 out0: peak=6e-45 rms=5.605193857299268e-45 dc=5.605193857299268e-45 finite=yes peak_at=1764 subnormal=882 subnormal_at=1764
+# segment 3 2646..3000 out0: peak=6e-45 rms=5.605193857299268e-45 dc=5.605193857299268e-45 finite=yes peak_at=2646 subnormal=354 subnormal_at=2646
+
+--- stderr
+

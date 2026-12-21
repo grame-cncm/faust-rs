@@ -1,0 +1,7 @@
+$ faustprobe --freqresp 8 --segment 1 tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --segment cannot be combined with --freqresp: it measures one render
+

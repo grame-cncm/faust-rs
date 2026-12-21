@@ -147,6 +147,51 @@ pub(crate) fn channels_json(stats: &RenderStats) -> serde_json::Value {
     )
 }
 
+/// The statistics of `--segment`: per segment and output, the line of
+/// [`channel_lines`] after the segment's number and frames, with the first
+/// non-finite sample when there is one.
+pub(crate) fn segment_lines(segments: &[RenderStats], fmt: &NumberFormat) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (k, segment) in segments.iter().enumerate() {
+        let (start, end) = (
+            segment.window_start,
+            segment.window_start + segment.window_len,
+        );
+        for (ch, line) in channel_lines(segment, fmt).into_iter().enumerate() {
+            let non_finite = segment.channels[ch]
+                .first_non_finite
+                .map_or_else(String::new, |at| format!(" non_finite_at={}", at.frame));
+            let line = line.strip_prefix("# ").unwrap_or(&line);
+            lines.push(format!("# segment {k} {start}..{end} {line}{non_finite}"));
+        }
+    }
+    lines
+}
+
+/// [`segment_lines`] for the JSON documents.
+pub(crate) fn segments_json(segments: &[RenderStats]) -> serde_json::Value {
+    serde_json::Value::Array(
+        segments
+            .iter()
+            .map(|segment| {
+                let mut channels = channels_json(segment);
+                if let Some(array) = channels.as_array_mut() {
+                    for (json, channel) in array.iter_mut().zip(&segment.channels) {
+                        json["first_non_finite"] =
+                            serde_json::json!(channel.first_non_finite.map(|at| at.frame));
+                    }
+                }
+                serde_json::json!({
+                    "start": segment.window_start,
+                    "frames": segment.window_len,
+                    "non_finite_frames": segment.non_finite_frames,
+                    "channels": channels,
+                })
+            })
+            .collect(),
+    )
+}
+
 /// The window the statistics are over, for the JSON documents.
 pub(crate) fn window_json(stats: &RenderStats) -> serde_json::Value {
     serde_json::json!({ "start": stats.window_start, "frames": stats.window_len })

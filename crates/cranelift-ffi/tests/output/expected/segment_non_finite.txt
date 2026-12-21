@@ -1,0 +1,19 @@
+$ faustprobe --quiet -n 600 --sr 1000 --segment 0.25 --non-finite report --in zero --at 300 g=1 tests/output/dsp/nan_sqrt.dsp
+exit=1
+--- stdout
+# frames=600 sr=1000 window=0..600 (600 frames)
+# out0: peak=0.0 rms=0.0 dc=0.0 finite=yes peak_at=none
+# out1: peak=0.0 rms=0.0 dc=0.0 finite=no peak_at=none
+# non-finite: frame 300, out1 (NaN); 300 of 600 frames affected
+# non-finite: controls written by then: /nan_sqrt/g=1
+# non-finite: last scheduled write before it: frame 300, /nan_sqrt/g=1
+# segment 0 0..250 out0: peak=0.0 rms=0.0 dc=0.0 finite=yes peak_at=none
+# segment 0 0..250 out1: peak=0.0 rms=0.0 dc=0.0 finite=yes peak_at=none
+# segment 1 250..500 out0: peak=0.0 rms=0.0 dc=0.0 finite=yes peak_at=none
+# segment 1 250..500 out1: peak=0.0 rms=0.0 dc=0.0 finite=no peak_at=none non_finite_at=300
+# segment 2 500..600 out0: peak=0.0 rms=0.0 dc=0.0 finite=yes peak_at=none
+# segment 2 500..600 out1: peak=0.0 rms=0.0 dc=0.0 finite=no peak_at=none non_finite_at=500
+
+--- stderr
+faustprobe: render produced non-finite samples
+

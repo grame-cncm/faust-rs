@@ -241,6 +241,21 @@ impl Probe {
         unsafe { self.dsp.reset() };
     }
 
+    /// Initialize the instance again, at `sample_rate`, as a host does when
+    /// the sample rate changes: `init` (`classInit`, `instanceConstants`,
+    /// `instanceResetUserInterface`, `instanceClear`) on this instance, its
+    /// controls kept where they are in memory.
+    ///
+    /// What `--check reinit=SR0` compares with a fresh instance: a table
+    /// filled at the first rate and not at the second, a constant computed
+    /// from the first rate, a state that `instanceClear` misses, show only
+    /// here.
+    pub fn init(&mut self, sample_rate: i32) {
+        // SAFETY: `self.dsp` is a live instance owned by this `Probe`.
+        unsafe { self.dsp.init(sample_rate) };
+        self.sample_rate = sample_rate;
+    }
+
     /// Apply a value to a control by path, clamped to its declared range.
     ///
     /// The value written is the one [`ControlMap::check_write`] reports as

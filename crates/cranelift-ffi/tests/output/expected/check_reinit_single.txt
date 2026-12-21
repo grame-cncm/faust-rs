@@ -1,0 +1,10 @@
+$ faustprobe --quiet -n 512 --sr 48000 --set gate=1 --check reinit=96000 tests/output/dsp/osc.dsp
+exit=0
+--- stdout
+# frames=512 sr=48000 window=0..512 (512 frames)
+# out0: peak=0.5 rms=0.3518963725057105 dc=0.022401833408366656 finite=yes peak_at=299
+# check reinit=96000: 512 frames at 96000 Hz, then init(48000) on the same instance
+# check reinit=96000 out0: identical
+
+--- stderr
+

@@ -1,0 +1,7 @@
+$ faustprobe --double --quiet --check reinit=0 tests/output/dsp/osc.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `--check reinit=0`: `0` is not a sample rate
+

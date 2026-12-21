@@ -1,0 +1,7 @@
+$ faustprobe --nvoices 2 --note 60@0 --segment 1 tests/output/dsp/synth.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --segment cannot be combined with --nvoices: it measures one render
+

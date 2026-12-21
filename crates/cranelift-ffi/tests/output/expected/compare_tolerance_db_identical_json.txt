@@ -1,0 +1,55 @@
+$ faustprobe --double --format json -n 8 --compare tests/output/dsp/gain.dsp --tolerance-db -120 tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+{
+  "dsp": "tests/output/dsp/gain.dsp",
+  "frames": 8,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "reduce": null,
+  "runs": [
+    {
+      "channels": [
+        {
+          "dc": 0.0625,
+          "peak": 0.5,
+          "peak_at": 0,
+          "rms": 0.1767766952966369,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "compare": {
+        "agrees": true,
+        "channels": [
+          {
+            "first_beyond": null,
+            "identical": true,
+            "max_abs": 0.0,
+            "max_abs_at": null,
+            "max_db": null,
+            "max_rel": 0.0,
+            "output": 0
+          }
+        ],
+        "reference": "tests/output/dsp/gain.dsp"
+      },
+      "set": {},
+      "window": {
+        "frames": 8,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 44100
+}
+
+--- stderr
+

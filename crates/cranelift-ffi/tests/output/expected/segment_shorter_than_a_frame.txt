@@ -1,0 +1,7 @@
+$ faustprobe --quiet --segment 0.00001 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --segment 0.00001: shorter than a frame at 44100 Hz
+

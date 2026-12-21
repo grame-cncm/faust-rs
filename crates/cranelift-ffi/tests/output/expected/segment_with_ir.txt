@@ -1,0 +1,7 @@
+$ faustprobe --format ir --segment 1 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --segment cannot be combined with --format ir: it measures one render
+

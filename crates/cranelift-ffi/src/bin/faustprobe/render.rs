@@ -18,7 +18,7 @@ use cranelift_ffi::probe::engine::{Probe, RenderSpec};
 use cranelift_ffi::probe::eval::csv_field;
 use cranelift_ffi::probe::number::NumberFormat;
 use cranelift_ffi::probe::protocol;
-use cranelift_ffi::probe::render::RenderStats;
+use cranelift_ffi::probe::render::{RenderStats, Segmenter};
 use cranelift_ffi::probe::schedule::Schedule;
 use cranelift_ffi::probe::sweep::{Axis, Point};
 use cranelift_ffi::probe::timing::{Passes, Timing};
@@ -29,7 +29,7 @@ use crate::measure::{Measured, Measures};
 use crate::report::{
     Sink, TotalTiming, channel_lines, channels_json, controls_json, describe_program, document,
     json_number, passes_json, passes_line, print_controls, print_json, render_time_lines,
-    silence_notes, timing_json, window_json,
+    segment_lines, segments_json, silence_notes, timing_json, window_json,
 };
 use crate::setup::{
     Compiled, assignments, build_schedule, compile_timed, number_format, output_labels,
@@ -93,6 +93,8 @@ struct Plan<'a> {
     /// the swept values and what each render reduced to, so the per-frame
     /// dump is suppressed.
     sweep_csv: bool,
+    /// `--segment`, in frames.
+    segment: Option<usize>,
 }
 
 impl<'a> Plan<'a> {
@@ -207,6 +209,22 @@ impl<'a> Plan<'a> {
         if args.describe.is_some() && args.format == Format::Ir {
             return Err("--describe cannot be combined with --format ir".to_owned());
         }
+        let segment = match args.segment {
+            None => None,
+            Some(seconds) if !(seconds > 0.0 && seconds.is_finite()) => {
+                return Err("--segment takes a positive number of seconds".to_owned());
+            }
+            Some(seconds) => {
+                let frames = (seconds * f64::from(args.sr)).round();
+                if frames < 1.0 {
+                    return Err(format!(
+                        "--segment {seconds}: shorter than a frame at {} Hz",
+                        args.sr
+                    ));
+                }
+                Some(frames as usize)
+            }
+        };
         Ok(Self {
             sweep_csv: sweeping && args.format == Format::Csv,
             axes,
@@ -220,6 +238,7 @@ impl<'a> Plan<'a> {
             verification,
             spec,
             points,
+            segment,
         })
     }
 }
@@ -244,6 +263,8 @@ struct Rendered<'r> {
     /// The `compute` times of the passes of `--repeat`; `stats.timing` is
     /// then the fastest pass's.
     passes: Option<Passes>,
+    /// The statistics of each segment of `--segment`.
+    segments: Vec<RenderStats>,
 }
 
 /// A validated run, and what it renders with.
@@ -471,7 +492,13 @@ impl Run<'_> {
             Vec::new()
         };
         let every = args.every.max(1);
+        let mut segmenter = plan
+            .segment
+            .map(|len| Segmenter::new(len, probe.outputs(), args.compile.double));
         let mut stats = probe.render(&plan.spec, |frame, samples| {
+            if let Some(segmenter) = segmenter.as_mut() {
+                segmenter.push(frame, samples);
+            }
             if want_samples {
                 for (ch, value) in samples.iter().enumerate() {
                     collected[ch].push(*value);
@@ -560,6 +587,7 @@ impl Run<'_> {
             dumping,
             non_finite: reported,
             passes,
+            segments: segmenter.map(Segmenter::finish).unwrap_or_default(),
         })
     }
 
@@ -638,6 +666,9 @@ impl Run<'_> {
             // rather than nothing: a sweep with no numbers is useless.
             entry.insert("channels".to_owned(), channels_json(stats));
         }
+        if self.plan.segment.is_some() {
+            entry.insert("segments".to_owned(), segments_json(&rendered.segments));
+        }
         if let Some(described) = measures.described_json(&rendered.measured) {
             entry.insert("describe".to_owned(), described);
         }
@@ -703,6 +734,7 @@ impl Run<'_> {
         if let Some(non_finite) = &rendered.non_finite {
             sink.say_all(non_finite.lines(""));
         }
+        sink.say_all(segment_lines(&rendered.segments, fmt));
         sink.say_all(self.plan.measures.lines(&rendered.measured, fmt));
         for (path, value) in &rendered.bargraphs {
             sink.say(format!("# bargraph {path}={}", fmt.sample(*value)));

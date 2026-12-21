@@ -3,5 +3,5 @@ exit=1
 --- stdout
 
 --- stderr
-faustprobe: unknown check `phase` (expected block[=N1,N2,...], reset, determinism, width or all)
+faustprobe: unknown check `phase` (expected block[=N1,N2,...], reset, reinit=SR0[,SR1,...], determinism, width or all)
 

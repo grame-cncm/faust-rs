@@ -1,0 +1,140 @@
+$ faustprobe --format json -n 60 --sr 100 --segment 0.25 --non-finite report --in zero --at 30 g=1 tests/output/dsp/nan_sqrt.dsp
+exit=1
+--- stdout
+{
+  "dsp": "tests/output/dsp/nan_sqrt.dsp",
+  "frames": 60,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "reduce": null,
+  "runs": [
+    {
+      "channels": [
+        {
+          "dc": 0.0,
+          "peak": 0.0,
+          "peak_at": null,
+          "rms": 0.0,
+          "subnormal": 0,
+          "subnormal_at": null
+        },
+        {
+          "dc": 0.0,
+          "peak": 0.0,
+          "peak_at": null,
+          "rms": 0.0,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "non_finite": {
+        "controls": {
+          "/nan_sqrt/g": 1.0
+        },
+        "frame": 30,
+        "frames": 30,
+        "last_scheduled_write": {
+          "frame": 30,
+          "path": "/nan_sqrt/g",
+          "value": 1.0
+        },
+        "output": 1,
+        "value": "NaN"
+      },
+      "segments": [
+        {
+          "channels": [
+            {
+              "dc": 0.0,
+              "first_non_finite": null,
+              "peak": 0.0,
+              "peak_at": null,
+              "rms": 0.0,
+              "subnormal": 0,
+              "subnormal_at": null
+            },
+            {
+              "dc": 0.0,
+              "first_non_finite": null,
+              "peak": 0.0,
+              "peak_at": null,
+              "rms": 0.0,
+              "subnormal": 0,
+              "subnormal_at": null
+            }
+          ],
+          "frames": 25,
+          "non_finite_frames": 0,
+          "start": 0
+        },
+        {
+          "channels": [
+            {
+              "dc": 0.0,
+              "first_non_finite": null,
+              "peak": 0.0,
+              "peak_at": null,
+              "rms": 0.0,
+              "subnormal": 0,
+              "subnormal_at": null
+            },
+            {
+              "dc": 0.0,
+              "first_non_finite": 30,
+              "peak": 0.0,
+              "peak_at": null,
+              "rms": 0.0,
+              "subnormal": 0,
+              "subnormal_at": null
+            }
+          ],
+          "frames": 25,
+          "non_finite_frames": 20,
+          "start": 25
+        },
+        {
+          "channels": [
+            {
+              "dc": 0.0,
+              "first_non_finite": null,
+              "peak": 0.0,
+              "peak_at": null,
+              "rms": 0.0,
+              "subnormal": 0,
+              "subnormal_at": null
+            },
+            {
+              "dc": 0.0,
+              "first_non_finite": 50,
+              "peak": 0.0,
+              "peak_at": null,
+              "rms": 0.0,
+              "subnormal": 0,
+              "subnormal_at": null
+            }
+          ],
+          "frames": 10,
+          "non_finite_frames": 10,
+          "start": 50
+        }
+      ],
+      "set": {},
+      "window": {
+        "frames": 60,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 100
+}
+
+--- stderr
+faustprobe: render produced non-finite samples
+

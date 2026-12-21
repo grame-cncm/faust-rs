@@ -1,0 +1,10 @@
+$ faustprobe --double --quiet -n 10 --skip 3 --sr 1000 --in white:3 --segment 0.004 tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+# frames=10 sr=1000 window=3..10 (7 frames)
+# out0: peak=0.460001168849281 rms=0.2981524026821159 dc=0.0657812263344193 finite=yes peak_at=7
+# segment 0 3..7 out0: peak=0.45170716543593337 rms=0.2423366977037372 dc=-0.144082473981081 finite=yes peak_at=4
+# segment 1 7..10 out0: peak=0.460001168849281 rms=0.35933071413393913 dc=0.34559949342175306 finite=yes peak_at=7
+
+--- stderr
+

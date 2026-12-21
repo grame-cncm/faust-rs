@@ -1,0 +1,13 @@
+$ faustprobe --double --quiet -n 64 --compare tests/output/dsp/gain.dsp --set-a gain=0.5 --set-b gain=0.5006 --tolerance-db -60 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+# frames=64 sr=44100 window=0..64 (64 frames)
+# out0: peak=0.5 rms=0.0625 dc=0.0078125 finite=yes peak_at=0
+# compare: against tests/output/dsp/gain.dsp, tolerance abs=0 db=-60
+# compare out0: max_abs=0.0006000000000000449 at frame 0, max_rel=0.001198561725928975, max_db=-58.43, first beyond tolerance: frame 0 (0.5 vs 0.5006)
+
+--- stderr
+faustprobe: the render differs from `tests/output/dsp/gain.dsp` beyond the tolerance
+  first: frame 0, out0: 0.5 vs 0.5006
+  controls written by then: /gain/gain=0.5
+

@@ -57,12 +57,16 @@ Options:
           Largest accepted `|a - b|` in a comparison. Default 0, and with no `--rel-tolerance` either, agreement is bit equality
       --rel-tolerance <REL>
           Tolerance relative to the reference's peak on each output, added to `--tolerance`
+      --tolerance-db <DB>
+          `--rel-tolerance` in decibels: `-60` accepts a difference of 1e-3 times the reference's peak on each output. Every comparison then reports its largest difference in dB of that peak, `max_db`, rounded to 0.01 dB
       --compare-outputs <N,...>
           Outputs a comparison or a check looks at (default: all), e.g. `0` for the loss lane of a `rad` program, whose gradient lanes are defined per block and do move with the block size
       --check <CHECK>
-          Check an invariant of the render (repeatable): `block[=N1,N2,...]`, the same samples at other block sizes (default 1, 7 and 512); `reset`, the same samples again after a reset of the instance, which sweeps and `--reset-per-block` rely on; `determinism`, the same samples from a second compilation; `width`, the distance between the single and the double precision render; `all`
+          Check an invariant of the render (repeatable): `block[=N1,N2,...]`, the same samples at other block sizes (default 1, 7 and 512); `reset`, the same samples again after a reset of the instance, which sweeps and `--reset-per-block` rely on; `reinit=SR0[,SR1,...]`, the same samples from an instance first initialized at SR0 and run the same frames, then initialized again at `--sr`, as a host does when the rate changes; `determinism`, the same samples from a second compilation; `width`, the distance between the single and the double precision render; `all`, every check but `reinit`, which needs its rates
       --fail-above <LEVEL>
           Fail when a sample of the window exceeds LEVEL in magnitude, and say at which frame and output first
+      --segment <SECONDS>
+          Also measure the window in segments of SECONDS (the last one shorter): per segment and output, the statistics of the window (peak, RMS, DC, where the peak is, subnormals) and the first non-finite sample
       --non-finite <fail|report>
           What a render with a non-finite sample (NaN, +inf, -inf) is: `fail`, an error that stops the command at that render (the default), or `report`, a result like any other [default: fail] [possible values: fail, report]
       --format <FORMAT>

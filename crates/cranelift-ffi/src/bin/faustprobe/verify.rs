@@ -27,6 +27,9 @@ pub(crate) enum Check {
     Block(usize),
     /// The same samples again after a reset of the instance.
     Reset,
+    /// The same samples from an instance first initialized at this rate and
+    /// run, then initialized again at the render's rate.
+    Reinit(i32),
     /// The same samples from a second compilation.
     Determinism,
     /// The distance between the two sample widths.
@@ -38,6 +41,7 @@ impl Check {
         match self {
             Self::Block(size) => format!("block={size}"),
             Self::Reset => "reset".to_owned(),
+            Self::Reinit(rate) => format!("reinit={rate}"),
             Self::Determinism => "determinism".to_owned(),
             Self::Width => "width".to_owned(),
         }
@@ -73,10 +77,22 @@ pub(crate) fn parse_checks(specs: &[String], own_block: usize) -> Result<Vec<Che
                 push(Check::Determinism);
                 push(Check::Width);
             }
+            other if other.starts_with("reinit=") => {
+                for rate in other["reinit=".len()..].split(',') {
+                    match rate.trim().parse::<i32>() {
+                        Ok(sr) if sr > 0 => push(Check::Reinit(sr)),
+                        _ => {
+                            return Err(format!(
+                                "`--check {other}`: `{rate}` is not a sample rate"
+                            ));
+                        }
+                    }
+                }
+            }
             other => {
                 let sizes = other.strip_prefix("block=").ok_or_else(|| {
                     format!(
-                        "unknown check `{other}` (expected block[=N1,N2,...], reset, determinism, width or all)"
+                        "unknown check `{other}` (expected block[=N1,N2,...], reset, reinit=SR0[,SR1,...], determinism, width or all)"
                     )
                 })?;
                 for size in sizes.split(',') {
@@ -102,6 +118,16 @@ pub(crate) fn render_for_comparison(
     what: &str,
 ) -> Result<Samples, String> {
     probe.reset();
+    render_as_it_is(probe, spec, sets, what)
+}
+
+/// [`render_for_comparison`] on the instance as it is, not reset first.
+fn render_as_it_is(
+    probe: &Probe,
+    spec: &RenderSpec,
+    sets: &[(&str, f64)],
+    what: &str,
+) -> Result<Samples, String> {
     for (path, value) in sets {
         probe.set(path, *value)?;
     }
@@ -123,6 +149,7 @@ pub(crate) fn comparison_lines(
     tag: &str,
     comparison: &Comparison,
     gate: bool,
+    in_db: bool,
     fmt: &NumberFormat,
 ) -> Vec<String> {
     comparison
@@ -146,8 +173,13 @@ pub(crate) fn comparison_lines(
                 Some(d) => format!("first difference: frame {}", d.frame),
                 None => "within tolerance".to_owned(),
             };
+            let db = if in_db {
+                format!(", max_db={}", fmt.computed(max_db(diff.max_rel)))
+            } else {
+                String::new()
+            };
             format!(
-                "# {tag} out{ch}: max_abs={} at {at}, max_rel={}, {verdict}",
+                "# {tag} out{ch}: max_abs={} at {at}, max_rel={}{db}, {verdict}",
                 fmt.computed(diff.max_abs),
                 fmt.computed(diff.max_rel)
             )
@@ -155,13 +187,26 @@ pub(crate) fn comparison_lines(
         .collect()
 }
 
-/// One comparison, for the JSON document.
-pub(crate) fn comparison_json(comparison: &Comparison) -> serde_json::Value {
+/// `max_rel` in decibels, rounded to 0.01 dB (half away from zero): the
+/// three faustprobes compute a logarithm with three math libraries, which
+/// may part in the last bit, never in the second decimal. Minus infinity
+/// for identical renders, plus infinity against a silent reference.
+pub(crate) fn max_db(max_rel: f64) -> f64 {
+    if max_rel == 0.0 {
+        f64::NEG_INFINITY
+    } else {
+        (20.0 * max_rel.log10() * 100.0).round() / 100.0
+    }
+}
+
+/// One comparison, for the JSON document; `max_db` with each output when
+/// the tolerance was given in decibels (`null` when infinite).
+pub(crate) fn comparison_json(comparison: &Comparison, in_db: bool) -> serde_json::Value {
     let channels: Vec<serde_json::Value> = comparison
         .channels
         .iter()
         .map(|(ch, diff)| {
-            serde_json::json!({
+            let mut json = serde_json::json!({
                 "output": ch,
                 "identical": diff.identical,
                 "max_abs": json_number(diff.max_abs),
@@ -172,7 +217,11 @@ pub(crate) fn comparison_json(comparison: &Comparison) -> serde_json::Value {
                     "value": json_number(d.value),
                     "reference": json_number(d.reference),
                 })),
-            })
+            });
+            if in_db {
+                json["max_db"] = json_number(max_db(diff.max_rel));
+            }
+            json
         })
         .collect();
     serde_json::json!({ "agrees": comparison.agrees(), "channels": channels })
@@ -183,9 +232,11 @@ pub(crate) struct Verification<'a> {
     /// Whether any of the three was given.
     pub(crate) requested: bool,
     tolerance: Tolerance,
-    /// Whether `--tolerance` or `--rel-tolerance` was given: `--check width`
-    /// is a gate with one, a report without.
+    /// Whether `--tolerance`, `--rel-tolerance` or `--tolerance-db` was
+    /// given: `--check width` is a gate with one, a report without.
     explicit_tolerance: bool,
+    /// `--tolerance-db`: the relative tolerance, as given in decibels.
+    tolerance_db: Option<f64>,
     compared_outputs: Option<&'a [usize]>,
     checks: Vec<Check>,
     /// `--compare`: the second program, and the values it alone is given.
@@ -256,6 +307,15 @@ impl<'a> Verification<'a> {
                 return Err(format!("{flag} must be a non-negative number"));
             }
         }
+        if args.tolerance_db.is_some_and(|db| !db.is_finite()) {
+            return Err("--tolerance-db must be a number of decibels".to_owned());
+        }
+        if args.tolerance_db.is_some() && args.rel_tolerance.is_some() {
+            return Err(
+                "--rel-tolerance and --tolerance-db both give the relative tolerance: give one"
+                    .to_owned(),
+            );
+        }
         if let Some(&beyond) = args
             .compare_outputs
             .iter()
@@ -293,9 +353,15 @@ impl<'a> Verification<'a> {
             requested,
             tolerance: Tolerance {
                 abs: args.tolerance.unwrap_or(0.0),
-                rel: args.rel_tolerance.unwrap_or(0.0),
+                rel: args
+                    .rel_tolerance
+                    .or_else(|| args.tolerance_db.map(|db| 10f64.powf(db / 20.0)))
+                    .unwrap_or(0.0),
             },
-            explicit_tolerance: args.tolerance.is_some() || args.rel_tolerance.is_some(),
+            explicit_tolerance: args.tolerance.is_some()
+                || args.rel_tolerance.is_some()
+                || args.tolerance_db.is_some(),
+            tolerance_db: args.tolerance_db,
             compared_outputs: (!args.compare_outputs.is_empty())
                 .then_some(args.compare_outputs.as_slice()),
             checks,
@@ -342,14 +408,21 @@ impl<'a> Verification<'a> {
         if let Some((name, reference)) = reference {
             let comparison = compare(render, &reference, self.tolerance, self.compared_outputs)
                 .map_err(|error| format!("cannot compare with `{name}`: {error}"))?;
-            verdict.lines.push(format!(
-                "# compare: against {name}, tolerance abs={} rel={}",
-                self.tolerance.abs, self.tolerance.rel
-            ));
+            verdict.lines.push(match self.tolerance_db {
+                Some(db) => format!(
+                    "# compare: against {name}, tolerance abs={} db={db}",
+                    self.tolerance.abs
+                ),
+                None => format!(
+                    "# compare: against {name}, tolerance abs={} rel={}",
+                    self.tolerance.abs, self.tolerance.rel
+                ),
+            });
+            let in_db = self.tolerance_db.is_some();
             verdict
                 .lines
-                .extend(comparison_lines("compare", &comparison, true, fmt));
-            let mut json = comparison_json(&comparison);
+                .extend(comparison_lines("compare", &comparison, true, in_db, fmt));
+            let mut json = comparison_json(&comparison, in_db);
             json["reference"] = serde_json::json!(name);
             verdict.json.insert("compare".to_owned(), json);
             if !comparison.agrees() {
@@ -366,10 +439,11 @@ impl<'a> Verification<'a> {
                 self.render_again(*check, &tag, subject, &mut verdict.lines)?;
             let comparison = compare(render, &samples, limit, self.compared_outputs)
                 .map_err(|error| format!("{tag}: {error}"))?;
+            let in_db = self.tolerance_db.is_some();
             verdict
                 .lines
-                .extend(comparison_lines(&tag, &comparison, gate, fmt));
-            let mut json = comparison_json(&comparison);
+                .extend(comparison_lines(&tag, &comparison, gate, in_db, fmt));
+            let mut json = comparison_json(&comparison, in_db);
             json["check"] = serde_json::json!(check.name());
             json["gate"] = serde_json::json!(gate);
             checks_json.push(json);
@@ -421,6 +495,26 @@ impl<'a> Verification<'a> {
                 true,
                 self.tolerance,
             ),
+            Check::Reinit(first_rate) => {
+                // a first life at the first rate, under the same writes and
+                // schedule, whatever it gives; then `init` at the render's
+                // rate, and the writes again, as a host does
+                let mut again = Probe::instantiate(factory, first_rate)?;
+                for (path, value) in *fixed {
+                    again.set(path, *value)?;
+                }
+                let _ = again.render(spec, |_, _| {});
+                again.init(args.sr);
+                lines.push(format!(
+                    "# {tag}: {} frames at {first_rate} Hz, then init({}) on the same instance",
+                    spec.frames, args.sr
+                ));
+                (
+                    render_as_it_is(&again, spec, fixed, tag)?,
+                    true,
+                    self.tolerance,
+                )
+            }
             Check::Determinism => {
                 let (key, samples) = determinism::render(args)?;
                 let same_key = key == factory.sha_key();

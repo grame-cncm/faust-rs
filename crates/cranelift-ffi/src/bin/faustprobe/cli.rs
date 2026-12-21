@@ -243,6 +243,20 @@ pub(crate) struct Args {
     #[arg(long = "rel-tolerance", value_name = "REL")]
     pub(crate) rel_tolerance: Option<f64>,
 
+    /// `--rel-tolerance` in decibels: `-60` accepts a difference of 1e-3
+    /// times the reference's peak on each output. Every comparison then
+    /// reports its largest difference in dB of that peak, `max_db`, rounded
+    /// to 0.01 dB.
+    ///
+    /// The "largest error in dB of the reference's peak" of a port compared
+    /// with its original, written in each project's scripts until now.
+    #[arg(
+        long = "tolerance-db",
+        value_name = "DB",
+        allow_negative_numbers = true
+    )]
+    pub(crate) tolerance_db: Option<f64>,
+
     /// Outputs a comparison or a check looks at (default: all), e.g. `0` for
     /// the loss lane of a `rad` program, whose gradient lanes are defined per
     /// block and do move with the block size.
@@ -252,11 +266,14 @@ pub(crate) struct Args {
     /// Check an invariant of the render (repeatable): `block[=N1,N2,...]`, the
     /// same samples at other block sizes (default 1, 7 and 512); `reset`, the
     /// same samples again after a reset of the instance, which sweeps and
-    /// `--reset-per-block` rely on; `determinism`, the same samples from a
-    /// second compilation; `width`, the distance between the single and the
-    /// double precision render; `all`.
+    /// `--reset-per-block` rely on; `reinit=SR0[,SR1,...]`, the same samples
+    /// from an instance first initialized at SR0 and run the same frames,
+    /// then initialized again at `--sr`, as a host does when the rate
+    /// changes; `determinism`, the same samples from a second compilation;
+    /// `width`, the distance between the single and the double precision
+    /// render; `all`, every check but `reinit`, which needs its rates.
     ///
-    /// The first three must hold to the tolerance (bit equality by default)
+    /// All but `width` must hold to the tolerance (bit equality by default)
     /// and fail the command otherwise, naming the first differing frame.
     /// `width` is a report, and a gate only when a tolerance is given.
     #[arg(long = "check", value_name = "CHECK")]
@@ -270,6 +287,21 @@ pub(crate) struct Args {
     /// makes "stays bounded under these control changes" an exit status.
     #[arg(long = "fail-above", value_name = "LEVEL")]
     pub(crate) fail_above: Option<f64>,
+
+    /// Also measure the window in segments of SECONDS (the last one
+    /// shorter): per segment and output, the statistics of the window
+    /// (peak, RMS, DC, where the peak is, subnormals) and the first
+    /// non-finite sample.
+    ///
+    /// Whether a long render grows, drifts or ends in subnormals, and when:
+    /// a figure over the whole window does not say. `# segment K A..B outN:`
+    /// lines with the statistics, a `segments` array per JSON run. With
+    /// `--non-finite report` a render that turns non-finite keeps its
+    /// segments, and says in which one it did. A plain render only: not with
+    /// a sweep or `--points`, `--format ir`, `--nvoices`, `--freqresp` or
+    /// `--train`.
+    #[arg(long = "segment", value_name = "SECONDS")]
+    pub(crate) segment: Option<f64>,
 
     /// What a render with a non-finite sample (NaN, +inf, -inf) is: `fail`,
     /// an error that stops the command at that render (the default), or
@@ -638,7 +670,8 @@ pub(crate) struct Args {
             "notes", "chords", "nvoices", "effect", "voice_stop_level", "train",
             "loss_lane", "grad_lane", "optimizer", "lr", "blocks", "reset_per_block",
             "fd_check", "fd_step", "fd_tolerance", "train_verbose", "time", "freqresp",
-            "settle", "linearity_tolerance", "non_finite", "repeat",
+            "settle", "linearity_tolerance", "non_finite", "repeat", "segment",
+            "tolerance_db",
         ]
     )]
     pub(crate) svg: Option<String>,
@@ -792,6 +825,7 @@ pub(crate) fn reject_protocol_conflicts(args: &Args) -> Result<(), String> {
         ("--svg", args.svg.is_some()),
         ("--non-finite", args.non_finite != NonFinite::Fail),
         ("--repeat", args.repeat.is_some()),
+        ("--segment", args.segment.is_some()),
     ]
     .into_iter()
     .filter_map(|(flag, given)| given.then_some(flag))
@@ -806,8 +840,8 @@ pub(crate) fn reject_protocol_conflicts(args: &Args) -> Result<(), String> {
     }
 }
 
-/// Refuses `--non-finite report` and `--repeat` where they do not apply,
-/// and a `--repeat` of no pass.
+/// Refuses `--non-finite report`, `--repeat` and `--segment` where they do
+/// not apply, and a `--repeat` of no pass.
 pub(crate) fn reject_report_and_repeat_conflicts(args: &Args) -> Result<(), String> {
     let other_modes = [
         ("--nvoices", args.nvoices > 0),
@@ -845,6 +879,19 @@ pub(crate) fn reject_report_and_repeat_conflicts(args: &Args) -> Result<(), Stri
         .collect();
         refuse(&conflicts, |other| {
             format!("--repeat cannot be combined with {other}: it times the passes of one render")
+        })?;
+    }
+    if args.segment.is_some() {
+        let conflicts: Vec<(&str, bool)> = [
+            ("--sweep", !args.sweeps.is_empty()),
+            ("--points", args.points.is_some()),
+            ("--format ir", args.format == Format::Ir),
+        ]
+        .into_iter()
+        .chain(other_modes)
+        .collect();
+        refuse(&conflicts, |other| {
+            format!("--segment cannot be combined with {other}: it measures one render")
         })?;
     }
     Ok(())

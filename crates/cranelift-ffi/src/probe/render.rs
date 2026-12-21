@@ -359,9 +359,118 @@ impl StatsAccumulator {
     }
 }
 
+/// Statistics of the window cut into segments of `len` frames (`--segment`):
+/// one [`RenderStats`] per segment, the last one shorter when `len` does not
+/// divide the window.
+///
+/// A peak or an RMS over a whole render does not say whether it grows: a
+/// slow instability, a float phase that loses its precision after minutes,
+/// a sum that accumulates its rounding, show as a level that moves from one
+/// segment to the next. Each segment is measured as a render's window is,
+/// its first non-finite sample and its subnormals included, so a long render
+/// says where it went wrong and when its tail ended in subnormals.
+#[derive(Debug)]
+pub struct Segmenter {
+    len: usize,
+    channels: usize,
+    double: bool,
+    /// The segment being measured, and its first frame.
+    current: Option<(usize, StatsAccumulator)>,
+    done: Vec<RenderStats>,
+}
+
+impl Segmenter {
+    /// Segments of `len` frames (at least one) over `channels` outputs of a
+    /// program computing in double precision or not (what a subnormal is).
+    #[must_use]
+    pub fn new(len: usize, channels: usize, double: bool) -> Self {
+        Self {
+            len: len.max(1),
+            channels,
+            double,
+            current: None,
+            done: Vec::new(),
+        }
+    }
+
+    /// One frame of the window, frames coming in order: the first starts the
+    /// first segment.
+    pub fn push(&mut self, frame: usize, samples: &[f64]) {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|(start, _)| frame >= start + self.len)
+        {
+            self.close();
+        }
+        let (channels, double) = (self.channels, self.double);
+        let (_, acc) = self.current.get_or_insert_with(|| {
+            (
+                frame,
+                StatsAccumulator::with_limit(channels, frame, None).at_width(double),
+            )
+        });
+        acc.push(frame, samples);
+    }
+
+    fn close(&mut self) {
+        if let Some((_, acc)) = self.current.take() {
+            self.done.push(acc.finish());
+        }
+    }
+
+    /// The statistics of every segment, in order.
+    #[must_use]
+    pub fn finish(mut self) -> Vec<RenderStats> {
+        self.close();
+        self.done
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn segments_cut_the_window_and_measure_each_part() {
+        // a window from frame 2, in segments of 3 frames: 2..5, 5..8, 8..9
+        let mut segments = Segmenter::new(3, 2, true);
+        let frames: [[f64; 2]; 7] = [
+            [1.0, 0.0],
+            [-2.0, 0.0],
+            [0.5, 0.0],
+            [0.0, f64::NAN],
+            [4.0, 0.0],
+            [0.0, 1e-310],
+            [3.0, 0.0],
+        ];
+        for (k, samples) in frames.iter().enumerate() {
+            segments.push(k + 2, samples);
+        }
+        let segments = segments.finish();
+        assert_eq!(segments.len(), 3);
+        assert_eq!(
+            segments
+                .iter()
+                .map(|s| (s.window_start, s.window_len))
+                .collect::<Vec<_>>(),
+            [(2, 3), (5, 3), (8, 1)]
+        );
+        assert!((segments[0].channels[0].peak - 2.0).abs() < f64::EPSILON);
+        assert_eq!(segments[0].channels[0].peak_at, Some(3));
+        assert!(segments[0].all_finite());
+        // the NaN at frame 5 belongs to the second segment alone
+        assert_eq!(
+            segments[1].first_non_finite().map(|(ch, l)| (ch, l.frame)),
+            Some((1, 5))
+        );
+        assert_eq!(segments[1].non_finite_frames, 1);
+        assert_eq!(segments[1].channels[1].subnormal_at, Some(7));
+        assert!((segments[1].channels[0].peak - 4.0).abs() < f64::EPSILON);
+        assert!((segments[2].channels[0].rms - 3.0).abs() < f64::EPSILON);
+        // an empty window has no segment
+        assert!(Segmenter::new(4, 1, false).finish().is_empty());
+    }
 
     #[test]
     fn impulse_excites_frame_zero_on_every_channel() {

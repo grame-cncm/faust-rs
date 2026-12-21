@@ -1,0 +1,12 @@
+$ faustprobe --double --quiet -n 1000 --sr 1000 --segment 0.3 --set gate=1 tests/output/dsp/osc.dsp
+exit=0
+--- stdout
+# frames=1000 sr=1000 window=0..1000 (1000 frames)
+# out0: peak=0.49901336421414433 rms=0.35355339059327373 dc=-6.809586936258994e-17 finite=yes peak_at=978
+# segment 0 0..300 out0: peak=0.4990133642141382 rms=0.35355339059327356 dc=-6.683655990645432e-17 finite=yes peak_at=278
+# segment 1 300..600 out0: peak=0.49901336421414083 rms=0.3535533905932736 dc=-7.025974756571521e-17 finite=yes peak_at=578
+# segment 2 600..900 out0: peak=0.49901336421414344 rms=0.3535533905932736 dc=-6.64664855649126e-17 finite=yes peak_at=878
+# segment 3 900..1000 out0: peak=0.49901336421414433 rms=0.3535533905932737 dc=-7.033603008206335e-17 finite=yes peak_at=978
+
+--- stderr
+

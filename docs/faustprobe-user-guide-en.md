@@ -566,6 +566,36 @@ runaway that `--fail-above` sees first stops the command as before. A plain
 render, `--sweep` and `--points` only: `--nvoices`, `--freqresp`, `--train`,
 `--fd-check`, `--compare`, `--ref`, `--check` and `--format ir` refuse it.
 
+### A long render, part by part: `--segment SECONDS`
+
+The statistics of a whole window hide when things happen: a level that grows
+slowly, a tail that never reaches zero, a NaN after a minute. `--segment
+SECONDS` measures the window in segments of that length too, from its first
+frame (after `--skip`), the last one shorter. Each segment gets the line of an
+output's statistics, with its frames, and the first non-finite sample in it:
+
+```
+$ faustprobe --quiet -n 3000 --segment 0.02 --set fb=0.9 runaway.dsp   # process = _ : + ~ *(fb);
+# frames=3000 sr=44100 window=0..3000 (3000 frames)
+# out0: peak=1.0 rms=0.041885385742687506 dc=0.0033333325044899815 finite=yes peak_at=0 subnormal=2171 subnormal_at=829
+# segment 0 0..882 out0: peak=1.0 rms=0.07724828639566775 dc=0.01133786566153055 finite=yes peak_at=0 subnormal=53 subnormal_at=829
+# segment 1 882..1764 out0: peak=4.3841e-41 rms=3.386488026749194e-42 dc=5.019540070542563e-43 finite=yes peak_at=882 subnormal=882 subnormal_at=882
+# segment 2 1764..2646 out0: peak=6e-45 rms=5.605193857299268e-45 dc=5.605193857299268e-45 finite=yes peak_at=1764 subnormal=882 subnormal_at=1764
+# segment 3 2646..3000 out0: peak=6e-45 rms=5.605193857299268e-45 dc=5.605193857299268e-45 finite=yes peak_at=2646 subnormal=354 subnormal_at=2646
+```
+
+The decay of a one-pole in single precision stops at `6e-45`, where `0.9`
+times the smallest subnormals rounds back to them: every sample after frame 829
+is subnormal, for ever. With `--non-finite report`, the segment where an output
+turns non-finite says so, `non_finite_at=FRAME` at the end of its line. In JSON,
+each run gets a `segments` array: `start`, `frames`, `non_finite_frames`, and
+per output the fields of `channels` with `first_non_finite` (a frame or
+`null`).
+
+One plain render: `--sweep`, `--points`, `--format ir`, `--nvoices`,
+`--freqresp`, `--train`, `--fd-check` and `--protocol impulse-test` refuse it.
+A length shorter than a frame is refused.
+
 ### Silence
 
 When every output is **exactly** zero over the window, the statistics come with
@@ -1343,6 +1373,16 @@ first too, with a `compare` object in the run (`agrees`, and per output
 `--rel-tolerance REL`. Both default to 0, and then agreement is **bit
 equality**, which is what a refactoring, another block size or a second
 compilation owe. A non-finite sample agrees only with the very same bits.
+`--tolerance-db DB` gives the relative tolerance in decibels instead
+(`-60` is `1e-3` of the peak; not with `--rel-tolerance`), and every
+comparison line then gives the largest gap in decibels too, `max_db`, rounded
+to 0.01 dB (`max_db` in JSON, `null` for an identical output):
+
+```
+$ faustprobe --double --quiet -n 64 --compare gain.dsp --set-a gain=0.5 --set-b gain=0.5006 --tolerance-db -60 gain.dsp
+# compare: against gain.dsp, tolerance abs=0 db=-60
+# compare out0: max_abs=0.0006000000000000449 at frame 0, max_rel=0.001198561725928975, max_db=-58.43, first beyond tolerance: frame 0 (0.5 vs 0.5006)
+```
 `--compare-outputs 0,2` restricts a comparison, and the checks below, to some
 outputs.
 
@@ -1373,9 +1413,10 @@ makes. The flag repeats.
 |---|---|---|
 | `block[=N1,N2,...]` | a fresh instance at another block size (default 1, 7 and 512; the render's own `--block` is what they are compared with) | the same samples: a DSP that moves with the block size has a defect, or is a `rad` program, see below |
 | `reset` | the same instance again, after a reset | the same samples. Every sweep point and every `--reset-per-block` pass relies on it: a reset that left state behind would contaminate them in silence |
+| `reinit=SR0[,SR1,...]` | a fresh instance initialized at `SR0`, given the same `--set` and run over the same frames and schedule, then initialized again at `--sr` (`init`, as a host does when its rate changes), the `--set` applied again | the same samples: a constant of the rate that `init` does not recompute, a table filled once for all, a state not cleared, would show here. Not part of `all` |
 | `determinism` | a second compilation and render in an independent process, with its own factory cache | the very bits, whatever the tolerance; the line says whether the two compilations gave the same program key |
 | `width` | the other sample width (`--double` or not) | a **report** of the distance: `max_abs`, where, the first differing frame. A gate only when a tolerance is given |
-| `all` | all of the above | |
+| `all` | all of the above but `reinit` | |
 
 ```
 $ faustprobe --double -n 8192 --quiet --check all jot_reverb.dsp
@@ -1386,6 +1427,14 @@ $ faustprobe --double -n 8192 --quiet --check all jot_reverb.dsp
 # check determinism out0: identical
 # check width: this render in double precision against the single one (a report: no tolerance given)
 # check width out0: max_abs=4.7656649737604084e-9 at frame 1708, max_rel=4.7656649737604084e-9, first difference: frame 502
+```
+
+```
+$ faustprobe --double --quiet -n 512 --sr 48000 --check reinit=44100,192000 osc.dsp
+# check reinit=44100: 512 frames at 44100 Hz, then init(48000) on the same instance
+# check reinit=44100 out0: identical
+# check reinit=192000: 512 frames at 192000 Hz, then init(48000) on the same instance
+# check reinit=192000 out0: identical
 ```
 
 A large `width` distance marks a numerically fragile program: a long

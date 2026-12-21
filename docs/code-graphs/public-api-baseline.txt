@@ -971,6 +971,7 @@ fn Probe::compile
 fn Probe::compile_with_args
 fn Probe::compute_raw
 fn Probe::control_values
+fn Probe::init
 fn Probe::instantiate
 fn Probe::is_double
 fn Probe::render
@@ -999,6 +1000,9 @@ fn Schedule::notes_held_at
 fn Schedule::param_paths
 fn Schedule::param_writes
 fn Schedule::push
+fn Segmenter::finish
+fn Segmenter::new
+fn Segmenter::push
 fn Timing::absorb
 fn Timing::audio_seconds
 fn Timing::budget_seconds
@@ -1108,6 +1112,7 @@ struct RenderStats
 struct SampleWriter
 struct Samples
 struct Schedule
+struct Segmenter
 struct Timing
 struct Tolerance
 struct TrainSpec

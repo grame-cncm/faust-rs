@@ -1,0 +1,90 @@
+$ faustprobe --double --format json -n 500 --sr 1000 --segment 0.2 --set gate=1 tests/output/dsp/osc.dsp
+exit=0
+--- stdout
+{
+  "dsp": "tests/output/dsp/osc.dsp",
+  "frames": 500,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "reduce": null,
+  "runs": [
+    {
+      "channels": [
+        {
+          "dc": -6.885671228166414e-17,
+          "peak": 0.49901336421413994,
+          "peak_at": 478,
+          "rms": 0.3535533905932736,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "segments": [
+        {
+          "channels": [
+            {
+              "dc": -6.500525882783275e-17,
+              "first_non_finite": null,
+              "peak": 0.49901336421413733,
+              "peak_at": 178,
+              "rms": 0.3535533905932736,
+              "subnormal": 0,
+              "subnormal_at": null
+            }
+          ],
+          "frames": 200,
+          "non_finite_frames": 0,
+          "start": 0
+        },
+        {
+          "channels": [
+            {
+              "dc": -7.069515182903668e-17,
+              "first_non_finite": null,
+              "peak": 0.49901336421413905,
+              "peak_at": 378,
+              "rms": 0.3535533905932736,
+              "subnormal": 0,
+              "subnormal_at": null
+            }
+          ],
+          "frames": 200,
+          "non_finite_frames": 0,
+          "start": 200
+        },
+        {
+          "channels": [
+            {
+              "dc": -7.338914339978253e-17,
+              "first_non_finite": null,
+              "peak": 0.49901336421413994,
+              "peak_at": 478,
+              "rms": 0.35355339059327373,
+              "subnormal": 0,
+              "subnormal_at": null
+            }
+          ],
+          "frames": 100,
+          "non_finite_frames": 0,
+          "start": 400
+        }
+      ],
+      "set": {},
+      "window": {
+        "frames": 500,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 1000
+}
+
+--- stderr
+

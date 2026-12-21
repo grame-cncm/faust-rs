@@ -1,0 +1,62 @@
+$ faustprobe --double --format json -n 16 --compare tests/output/dsp/gain.dsp --set-a gain=0.5 --set-b gain=0.5006 --tolerance-db=-60 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+{
+  "dsp": "tests/output/dsp/gain.dsp",
+  "frames": 16,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "reduce": null,
+  "runs": [
+    {
+      "channels": [
+        {
+          "dc": 0.03125,
+          "peak": 0.5,
+          "peak_at": 0,
+          "rms": 0.125,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "compare": {
+        "agrees": false,
+        "channels": [
+          {
+            "first_beyond": {
+              "frame": 0,
+              "reference": 0.5006,
+              "value": 0.5
+            },
+            "identical": false,
+            "max_abs": 0.0006000000000000449,
+            "max_abs_at": 0,
+            "max_db": -58.43,
+            "max_rel": 0.001198561725928975,
+            "output": 0
+          }
+        ],
+        "reference": "tests/output/dsp/gain.dsp"
+      },
+      "set": {},
+      "window": {
+        "frames": 16,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 44100
+}
+
+--- stderr
+faustprobe: the render differs from `tests/output/dsp/gain.dsp` beyond the tolerance
+  first: frame 0, out0: 0.5 vs 0.5006
+  controls written by then: /gain/gain=0.5
+

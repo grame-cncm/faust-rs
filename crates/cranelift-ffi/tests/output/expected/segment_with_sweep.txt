@@ -1,0 +1,7 @@
+$ faustprobe --quiet --segment 1 --sweep gain=0.1,0.2 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --segment cannot be combined with --sweep: it measures one render
+
