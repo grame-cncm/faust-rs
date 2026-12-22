@@ -13,6 +13,7 @@ use tlib::{TreeArena, list_to_vec, match_sym_rec, match_sym_ref};
 use super::options::DelayOptions;
 use super::sizing::delay_size_for_amount;
 use super::{SignalFirError, SignalFirErrorCode};
+use crate::clk_env::{ClkEnvMap, is_ancestor_clk_env};
 
 // ─── DelayAnalysisEntry ───────────────────────────────────────────────────────
 
@@ -70,6 +71,14 @@ pub(crate) struct DelayPlan {
     pub(crate) rec_outputs: BTreeMap<(u32, usize, Option<u32>), DelayAnalysisEntry>,
 }
 
+/// Clock-domain facts of a clocked program: the domain tree and the domain
+/// inferred for each signal.
+#[derive(Clone, Copy)]
+pub(crate) struct PlanClocks<'a> {
+    pub(crate) domains: &'a propagate::ClockDomainTable,
+    pub(crate) envs: &'a ClkEnvMap,
+}
+
 // ─── plan_delays ──────────────────────────────────────────────────────────────
 
 /// Unified single-pass delay planner: one traversal of the prepared signal DAG
@@ -95,9 +104,9 @@ pub(crate) fn plan_delays(
     sig_types: &HashMap<SigId, SigType>,
     signals: &[SigId],
     options: &DelayOptions,
-    clock_domains: Option<&propagate::ClockDomainTable>,
+    clocks: Option<PlanClocks<'_>>,
 ) -> Result<DelayPlan, SignalFirError> {
-    DelayPlanner::new(arena, sig_types, options, clock_domains).run(signals)
+    DelayPlanner::new(arena, sig_types, options, clocks).run(signals)
 }
 
 /// Returns whether `value` is a `Delay1` / `Clocked` chain over a projection
@@ -118,14 +127,14 @@ fn is_recursion_delay_chain_static(arena: &TreeArena, value: SigId) -> bool {
 /// Single-pass visitor that builds a [`DelayPlan`] without threading 8
 /// arguments through every recursive call.
 ///
-/// The shared state (`arena`, `sig_types`, `options`, `clock_domains`, `plan`,
+/// The shared state (`arena`, `sig_types`, `options`, `clocks`, `plan`,
 /// `best_seen_delay`, `scanned`) is held on the struct, so recursive calls only
 /// need the signal, accumulated delay, and occurrence clock context.
 struct DelayPlanner<'a> {
     arena: &'a TreeArena,
     sig_types: &'a HashMap<SigId, SigType>,
     options: &'a DelayOptions,
-    clock_domains: Option<&'a propagate::ClockDomainTable>,
+    clocks: Option<PlanClocks<'a>>,
     plan: DelayPlan,
     best_seen_delay: BTreeMap<(SigId, Option<u32>), i32>,
     scanned: BTreeSet<(SigId, Option<u32>)>,
@@ -136,13 +145,13 @@ impl<'a> DelayPlanner<'a> {
         arena: &'a TreeArena,
         sig_types: &'a HashMap<SigId, SigType>,
         options: &'a DelayOptions,
-        clock_domains: Option<&'a propagate::ClockDomainTable>,
+        clocks: Option<PlanClocks<'a>>,
     ) -> Self {
         Self {
             arena,
             sig_types,
             options,
-            clock_domains,
+            clocks,
             plan: DelayPlan::default(),
             best_seen_delay: BTreeMap::new(),
             scanned: BTreeSet::new(),
@@ -224,15 +233,9 @@ impl<'a> DelayPlanner<'a> {
             }
             SigMatch::TempVar(inner) => {
                 // A TempVar is evaluated outside the guarded region that
-                // consumes it. Follow the domain parent just like scalar
-                // lowering's ancestor redirection, so its state is planned in
-                // the same occurrence context where it will be emitted.
-                let outer_context = clock_context.and_then(|domain| {
-                    self.clock_domains
-                        .and_then(|domains| domains.get(propagate::ClockDomainId::from_u32(domain)))
-                        .and_then(|entry| entry.parent)
-                        .map(propagate::ClockDomainId::as_u32)
-                });
+                // consumes it, so its state is planned in the occurrence
+                // context where it will be emitted.
+                let outer_context = self.source_context(inner, clock_context);
                 self.node(inner, accumulated_delay, outer_context)?;
                 return Ok(());
             }
@@ -288,6 +291,24 @@ impl<'a> DelayPlanner<'a> {
             self.child(child, clock_context)?;
         }
         Ok(())
+    }
+
+    /// Occurrence context of a `TempVar` source read from `reader`: the domain
+    /// inferred for the source when it encloses the reader's, the reader's own
+    /// otherwise. This is the rule of the lowering (`clocked_redirect_target`).
+    ///
+    /// The parent of `reader` would be wrong for a nested block: its inputs are
+    /// `Clocked(inner, Clocked(outer, TempVar(x)))`, where the annotation has
+    /// already moved the context to the source's domain.
+    fn source_context(&self, source: SigId, reader: Option<u32>) -> Option<u32> {
+        let clocks = self.clocks?;
+        let reader_env = reader.map(propagate::ClockDomainId::from_u32);
+        match clocks.envs.env(source) {
+            Some(env) if is_ancestor_clk_env(clocks.domains, env, reader_env) => {
+                env.map(propagate::ClockDomainId::as_u32)
+            }
+            _ => reader,
+        }
     }
 
     /// Walks a child node, expanding list children element by element.

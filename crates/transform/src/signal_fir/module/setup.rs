@@ -39,9 +39,9 @@ use crate::signal_fir::module::Variability;
 use crate::signal_fir::module::match_sig;
 use crate::signal_fir::module::match_sym_rec;
 use crate::signal_fir::module::match_sym_ref;
-use crate::signal_fir::module::plan_delays;
 use crate::signal_fir::module::rad_binary_contributions;
 use crate::signal_fir::module::rad_unary_contribution;
+use crate::signal_fir::module::{PlanClocks, plan_delays};
 use crate::signal_fir::placement::Bucket;
 use crate::signal_fir::recursion::RecursionState;
 use crate::signal_fir::{ControlRateMode, ProcessingApi};
@@ -254,13 +254,16 @@ impl<'a> SignalToFirLower<'a> {
     /// This pre-pass ensures all resource-sizing decisions are registered
     /// before reads are emitted during lowering.
     pub(super) fn prepare_delay_lines(&mut self, outputs: &[SigId]) -> Result<(), SignalFirError> {
-        let clock_domains = self.clocked.as_ref().map(|clocked| clocked.domains);
+        let clocks = self.clocked.as_ref().map(|clocked| PlanClocks {
+            domains: clocked.domains,
+            envs: &clocked.envs,
+        });
         let plan = plan_delays(
             self.arena,
             self.sig_types,
             outputs,
             &self.delay.options(),
-            clock_domains,
+            clocks,
         )?;
         self.delay.set_rec_output_analysis(plan.rec_outputs);
         for ((carried, clock_context), delay) in plan.lines {

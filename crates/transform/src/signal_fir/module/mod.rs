@@ -132,8 +132,8 @@ use super::block_reverse_ad::{
 };
 use super::delay::{
     DelayFirCtx, DelayLineInfo, DelayLoweringCtx, DelayManager, DelayOptions, DomainCounters,
-    GlobalCircularCursor, cursor_current_index, cursor_delayed_index, delay_size_for_amount,
-    emit_delay1_for_line, emit_fixed_delay_for_line, plan_delays,
+    GlobalCircularCursor, PlanClocks, cursor_current_index, cursor_delayed_index,
+    delay_size_for_amount, emit_delay1_for_line, emit_fixed_delay_for_line, plan_delays,
 };
 use super::error::{SignalFirError, SignalFirErrorCode};
 use super::recursion::RecursionState;

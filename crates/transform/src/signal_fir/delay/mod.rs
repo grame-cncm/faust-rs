@@ -153,7 +153,7 @@ pub(super) use domain_counters::DomainCounters;
 pub(crate) use if_wrapping::emit_if_wrapping_advance;
 pub(super) use manager::DelayManager;
 pub(super) use options::DelayOptions;
-pub(super) use plan::plan_delays;
+pub(super) use plan::{PlanClocks, plan_delays};
 pub(super) use sizing::{delay_size_for_amount, pow2limit_for_delay};
 
 // ─── DelayLineInfo ────────────────────────────────────────────────────────────

@@ -4,7 +4,7 @@
 use super::fixtures::*;
 use crate::signal_fir::{
     SignalFirErrorCode, SignalFirOptions, SignalFirRequest, compile_signals_to_fir_fastlane,
-    delay::{DelayOptions, plan_delays},
+    delay::{DelayOptions, PlanClocks, plan_delays},
 };
 use fir::{FirBinOp, FirMatch, FirType, match_fir};
 use signals::{BinOp, SigBuilder};
@@ -66,6 +66,60 @@ fn delay_plan_keeps_wrapper_clock_state_in_the_parent_context() {
     assert_eq!(plan.lines.get(&(clock_carried, None)), Some(&1));
     assert_eq!(plan.lines.get(&(payload_carried, Some(0))), Some(&1));
     assert_eq!(plan.lines.len(), 2);
+}
+#[test]
+fn delay_plan_places_a_boundary_input_in_the_domain_of_its_source() {
+    use propagate::{ClockDomain, ClockDomainKind};
+
+    // `outer` holds `nested`, whose input is a delay of the body of `outer`.
+    let mut arena = TreeArena::new();
+    let clock = SigBuilder::new(&mut arena).int(1);
+    let mut domains = propagate::ClockDomainTable::new();
+    let mut alloc = |parent| {
+        domains.alloc(ClockDomain {
+            parent,
+            kind: ClockDomainKind::OnDemand,
+            clock,
+            wrapper_box: clock,
+            inputs: Vec::new(),
+        })
+    };
+    let outer = alloc(None);
+    let nested = alloc(Some(outer));
+    // The two shapes propagation builds: a block input is annotated with the
+    // domains of its reader and of its source, a slot read with its reader's.
+    for block_input in [true, false] {
+        let mut b = SigBuilder::new(&mut arena);
+        let outer_env = b.clock_env_token(outer.as_u32());
+        let nested_env = b.clock_env_token(nested.as_u32());
+        let raw = b.input(0);
+        let carried = b.clocked(outer_env, raw);
+        let delayed = b.delay1(carried);
+        let boundary = b.temp_var(delayed);
+        let read = if block_input {
+            b.double_clocked(nested_env, outer_env, boundary)
+        } else {
+            b.clocked(nested_env, boundary)
+        };
+        let envs = crate::clk_env::annotate(&arena, &domains, &[read])
+            .expect("clock inference should succeed");
+        let plan = plan_delays(
+            &arena,
+            &std::collections::HashMap::new(),
+            &[read],
+            &DelayOptions::default(),
+            Some(PlanClocks {
+                domains: &domains,
+                envs: &envs,
+            }),
+        )
+        .expect("delay planning should succeed");
+        assert_eq!(
+            plan.lines.into_iter().collect::<Vec<_>>(),
+            [((carried, Some(outer.as_u32())), 1)],
+            "block_input={block_input}"
+        );
+    }
 }
 #[test]
 fn delay1_lowers_to_struct_state_declaration_and_update() {
