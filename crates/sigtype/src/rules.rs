@@ -2367,13 +2367,19 @@ fn infer_direct_waveform_read(waveform: SigType, idx: SigType) -> SigType {
 }
 
 /// Type of a table write: preserve table content and derive aggregate
-/// qualifiers from the write index and signal, matching C++
-/// `inferWriteTableType`.
+/// qualifiers from the write index and signal, as C++ `inferWriteTableType`
+/// does, except for the nature.
+///
+/// The nature is the content's. C++ takes the written signal's, but promotion
+/// casts that signal to the content's nature, so a read typed before the cast
+/// changed nature after it: an operand was left without its cast, and
+/// `int(rwtable(8, 0.7, ...))` with an integer written lost its truncation.
 fn infer_write_table_type(
     tbl: SigType,
     wi: SigType,
     ws: SigType,
 ) -> Result<SigType, InferenceError> {
+    let nature = tbl.nature();
     let table_interval = tbl.interval();
     let content = match tbl {
         SigType::Table(tt) => *tt.content,
@@ -2386,7 +2392,7 @@ fn infer_write_table_type(
     };
     Ok(make_table_type_with(
         content,
-        ws.nature(),
+        nature,
         wi.variability().join(ws.variability()),
         wi.computability().join(ws.computability()),
         wi.vectorability().join(ws.vectorability()),
@@ -2798,6 +2804,29 @@ mod tests {
         assert_eq!(types[&table].computability(), Computability::Exec);
         assert_eq!(types[&read].variability(), Variability::Samp);
         assert_eq!(types[&read].computability(), Computability::Exec);
+    }
+
+    #[test]
+    fn writable_table_reads_have_the_nature_of_the_content() {
+        // The written signal is cast to it by promotion.
+        let mut arena = TreeArena::new();
+        let mut b = SigBuilder::new(&mut arena);
+        let size = b.int(2);
+        let index = b.int(0);
+        let int_value = b.int(3);
+        let real_value = b.real(0.5);
+        for (content, written, nature) in [
+            (real_value, int_value, Nature::Real),
+            (int_value, real_value, Nature::Int),
+        ] {
+            let mut b = SigBuilder::new(&mut arena);
+            let generator = b.generate(content);
+            let table = b.wrtbl(size, generator, index, written);
+            let read = b.rdtbl(table, index);
+            let types = annotate(&arena, &[read]);
+            assert_eq!(types[&table].nature(), nature);
+            assert_eq!(types[&read].nature(), nature);
+        }
     }
 
     #[test]
