@@ -106,6 +106,9 @@
 //! programs only: the `Block` signals that the payload of a single clocked
 //! block reaches, and nothing else does.
 //!
+//! In clocked programs, `sig_shared` also holds for a foreign call that a
+//! shared input moved into a guarded block reads (`module/guard_sink.rs`).
+//!
 //! See also: `porting/fir-cse-runtime-optimizations-plan-2026-04-03-en.md`,
 //! section "Phase 1 — variability-driven statement placement".
 

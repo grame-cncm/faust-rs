@@ -62,6 +62,11 @@ impl<'a> SignalToFirLower<'a> {
             {
                 continue;
             }
+            // A stateless input of a guarded block is lowered at its first use
+            // in the block (`guard_sink.rs`).
+            if self.is_sunk_in_guard(sig) {
+                continue;
+            }
             if matches!(
                 key,
                 crate::hgraph::GraphKey::Control | crate::hgraph::GraphKey::Top
@@ -160,13 +165,7 @@ impl<'a> SignalToFirLower<'a> {
     ///   Hoisting would place `LoadVar("iWave*")` inside
     ///   `instanceConstants`, before `instanceClear` has initialized it.
     fn place_by_variability(&mut self, sig: SigId, lowered: FirId) -> FirId {
-        let sig_shared = self
-            .placement
-            .sig_ref_counts
-            .get(&sig)
-            .copied()
-            .unwrap_or(0)
-            >= 2;
+        let sig_shared = self.is_shared_signal(sig) || self.is_pinned_call(sig);
         let at_boundary = self.placement.sig_at_boundary.contains(&sig);
         // A trivial load of an init-local `fConst*` is not free to duplicate
         // outside `instanceConstants`: an escaping `Konst` signal lowered to

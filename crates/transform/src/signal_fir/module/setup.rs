@@ -183,6 +183,7 @@ impl<'a> SignalToFirLower<'a> {
             emission_seen: HashSet::new(),
             scalar_schedule: None,
             clocked_payload_signals: HashSet::new(),
+            guard_sinks: super::guard_sink::GuardSinks::default(),
             fixed_ad_internal_signals: HashSet::new(),
             scheduled_previsit: true,
             bra_tape_block_size,
@@ -379,6 +380,19 @@ impl<'a> SignalToFirLower<'a> {
     /// - [`Variability::Samp`]  → sample-loop immediate phase
     pub(super) fn variability_of(&self, sig: SigId) -> Option<Variability> {
         self.sig_types.get(&sig).map(|t| t.variability())
+    }
+
+    /// Whether the prepared type of `sig` is integer.
+    pub(super) fn is_int_signal(&self, sig: SigId) -> bool {
+        matches!(self.types.get(&sig), Some(SimpleSigType::Int))
+    }
+
+    /// Whether two or more parent nodes reference `sig`.
+    pub(super) fn is_shared_signal(&self, sig: SigId) -> bool {
+        self.placement
+            .sig_ref_counts
+            .get(&sig)
+            .is_some_and(|&count| count >= 2)
     }
 
     /// Returns `true` when a hoisted `Konst` value must remain persistent

@@ -143,6 +143,7 @@ mod bra;
 mod build;
 mod clocked;
 mod core_lowering;
+mod guard_sink;
 mod rad_formula_builder;
 mod region;
 mod setup;
@@ -484,6 +485,9 @@ struct SignalToFirLower<'a> {
     /// payload even when clock inference assigns them an ancestor domain.
     /// `TempVar` sources are excluded because they are explicit outer reads.
     clocked_payload_signals: HashSet<SigId>,
+    /// Stateless inputs of guarded blocks, computed in the block that reads
+    /// them (see `guard_sink.rs`).
+    guard_sinks: guard_sink::GuardSinks,
     /// Signals expanded only inside their owning reverse-AD carrier context.
     fixed_ad_internal_signals: HashSet<SigId>,
     /// Whether the hierarchical-schedule previsit lowers this program's

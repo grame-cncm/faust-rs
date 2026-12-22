@@ -1210,13 +1210,17 @@ pub(crate) fn build_module<'a>(
     lower.scalar_schedule = scalar_schedule.cloned();
     lower.fixed_ad_internal_signals = fixed_ad_internal_signals(lower.arena, signals);
     lower.register_symbolic_recursion_groups(signals)?;
+    let reverse_time_outputs = classify_reverse_time_outputs(lower.arena, signals);
     if lower.clocked.is_some() && lower.scalar_schedule.is_some() {
         lower.prepare_clocked_payload_schedule(signals);
+        // Reverse-time outputs have no schedule previsit (`lower_sample_slices`).
+        if !reverse_time_outputs.contains(&true) {
+            lower.prepare_guard_sinks(signals);
+        }
     }
     lower.ensure_sample_rate_var();
     lower.prepare_delay_lines(signals)?;
     lower.assign_clocked_delay_cursors()?;
-    let reverse_time_outputs = classify_reverse_time_outputs(lower.arena, signals);
     lower.rad_reverse.forward_output_by_sig = signals
         .iter()
         .enumerate()

@@ -44,6 +44,11 @@
 //! read-index update to the top rate made the scale advance every sample
 //! instead of once per fire.
 //!
+//! **Redirection exception — stateless inputs.** A pure sample-rate source that
+//! only one guarded block reads is lowered in that block, not in the region of
+//! its own domain, so that a shared input is not computed at every outer tick
+//! (`guard_sink.rs`; C++ keeps it in the enclosing loop; registry DIFF-BEH-039).
+//!
 //! # Node generators (plan provenance: ondemand port §3.8)
 //! - `Seq(od, y)` → `CS(od); return CS(y)`;
 //! - `Clocked(env, y)` → passthrough (annotation only);
@@ -98,7 +103,6 @@ use crate::signal_fir::module::HashSet;
 use crate::signal_fir::module::SigMatch;
 use crate::signal_fir::module::SignalToFirLower;
 use crate::signal_fir::module::match_sig;
-use crate::signal_prepare::SimpleSigType;
 
 /// Per-compilation clocked-lowering state (present only when the program
 /// actually contains clocked wrappers).
@@ -182,7 +186,7 @@ pub(super) struct LoopCtx {
 
 /// Guard statement shape selected from the wrapper kind and clock type
 /// (boolean OD `if`, integer OD / US counted loop, DS modulo).
-enum GuardShape {
+pub(super) enum GuardShape {
     /// `if (clock != 0) { body }`
     BoolIf,
     /// `for (l = 0; l < clock; l++) { body }`
@@ -261,6 +265,12 @@ impl<'a> SignalToFirLower<'a> {
     /// own arms).
     pub(super) fn clocked_redirect_target(&self, sig: SigId) -> Option<usize> {
         let clocked = self.clocked.as_ref()?;
+
+        // A stateless input moved into the block that reads it belongs to
+        // that block's region, not to its own domain's (`guard_sink.rs`).
+        if let Some(depth) = self.sunk_guard_depth(sig) {
+            return (depth != self.regions.effective_depth()).then_some(depth);
+        }
 
         let sig_env = self.clocked_env_of(sig)?;
 
@@ -558,7 +568,7 @@ impl<'a> SignalToFirLower<'a> {
     /// consumers read the hold fields through `Seq`.
     /// Decodes one OD/US/DS wrapper: its domain kind, the hold outputs, the
     /// clock signal, and the wrapper's clock-domain identity.
-    fn decode_clocked_wrapper(
+    pub(super) fn decode_clocked_wrapper(
         &self,
         wrapper: SigId,
     ) -> Result<
@@ -608,7 +618,7 @@ impl<'a> SignalToFirLower<'a> {
 
     /// Selects the guard shape from the domain kind and the clock's type:
     /// boolean OD `if`, integer OD / US counted loop, DS modulo.
-    fn select_guard_shape(
+    pub(super) fn select_guard_shape(
         &self,
         kind: propagate::ClockDomainKind,
         clock: SigId,
@@ -1096,7 +1106,7 @@ impl<'a> SignalToFirLower<'a> {
         kind: propagate::ClockDomainKind,
         parent_depth: usize,
     ) -> Result<(), SignalFirError> {
-        let clock_is_int = matches!(self.types.get(&clock), Some(SimpleSigType::Int));
+        let clock_is_int = self.is_int_signal(clock);
         let shape = self.select_guard_shape(kind, clock, clock_is_int)?;
         let (clock_fir, guard_cond, loop_ctx) =
             self.emit_guard_precondition(&shape, clock, clock_is_int, domain)?;
