@@ -223,8 +223,10 @@ pub(super) fn analyze_signal_sharing(
 /// The owner of a signal is the `Clocked(clock, y)` annotation whose payload
 /// `y` reaches it, identified by `clock`, the same for every held value of one
 /// block. A signal reached from two owners, or from outside every payload (the
-/// roots, a block's clock), has none. Worklist: a signal's owner changes at
-/// most twice (unset, one owner, none), so each edge is walked at most twice.
+/// roots, a block's clock), has none. Neither do the operands of a block-rate
+/// table write, which is made before the sample loop. Worklist: a signal's
+/// owner changes at most three times (unset, one owner, none, table write), so
+/// each edge is walked at most three times.
 pub(super) fn guard_exclusive_block_signals(
     arena: &TreeArena,
     roots: &[SigId],
@@ -234,13 +236,18 @@ pub(super) fn guard_exclusive_block_signals(
     enum Owner {
         Payload(SigId),
         Shared,
+        /// Read by a block-rate table write: no `Clocked` below it gives the
+        /// signal back to a payload.
+        TableWrite,
     }
     let mut owners: HashMap<SigId, Owner> = HashMap::new();
     let mut pending: Vec<(SigId, Owner)> = roots.iter().map(|&r| (r, Owner::Shared)).collect();
     while let Some((sig, reached)) = pending.pop() {
         let owner = match owners.get(&sig) {
             None => reached,
-            Some(&known) if known == reached || known == Owner::Shared => continue,
+            Some(&known) if known == reached || known == Owner::TableWrite => continue,
+            Some(_) if reached == Owner::TableWrite => reached,
+            Some(Owner::Shared) => continue,
             Some(_) => Owner::Shared,
         };
         owners.insert(sig, owner);
@@ -248,9 +255,12 @@ pub(super) fn guard_exclusive_block_signals(
             SigMatch::Clocked(clock, y) => Some((clock, y)),
             _ => None,
         };
+        let block_write = matches!(match_sig(arena, sig), SigMatch::WrTbl(..))
+            && sig_types.get(&sig).map(SigType::variability) == Some(Variability::Block);
         if let Some(node) = arena.node(sig) {
             for &child in node.children.as_slice() {
                 let child_owner = match payload {
+                    _ if block_write || owner == Owner::TableWrite => Owner::TableWrite,
                     Some((clock, y)) if child == y => Owner::Payload(clock),
                     _ => owner,
                 };

@@ -24,6 +24,7 @@ use crate::signal_fir::module::SigMatch;
 use crate::signal_fir::module::SignalToFirLower;
 use crate::signal_fir::module::match_sig;
 use crate::signal_fir::siggen::interpret_generator;
+use sigtype::Variability;
 
 impl<'a> SignalToFirLower<'a> {
     /// Lowers a `SIGWAVEFORM` node used as a direct signal output.
@@ -105,6 +106,9 @@ impl<'a> SignalToFirLower<'a> {
     ///
     /// Current scope supports deterministic constant-size tables with generator
     /// expansion handled by [`Self::expand_generator_values`].
+    ///
+    /// The write goes to `instanceConstants`, to the control statements or to
+    /// the sample loop, after the variability of the table.
     pub(super) fn lower_wrtbl(
         &mut self,
         node: SigId,
@@ -129,11 +133,16 @@ impl<'a> SignalToFirLower<'a> {
         let wsig_value = self.lower_signal(wsig)?;
         self.debug_assert_index_checked(widx, table_len);
         let index = self.lower_signal(widx)?;
-        let mut b = FirBuilder::new(&mut self.store);
-        self.regions
-            .current_phases_mut()
-            .immediate
-            .push(b.store_table(table_name, access, index, wsig_value));
+        let store =
+            FirBuilder::new(&mut self.store).store_table(table_name, access, index, wsig_value);
+        // C++ `generateWRTbl`: the write runs at the table's own rate. A read
+        // of a constant or block-rate table is hoisted, so a write left in the
+        // sample loop would come after it.
+        match self.variability_of(node) {
+            Some(Variability::Konst) => self.sections.constants_statements.push(store),
+            Some(Variability::Block) => self.sections.push_externalizable_control(store),
+            _ => self.regions.current_phases_mut().immediate.push(store),
+        }
         Ok(wsig_value)
     }
 
