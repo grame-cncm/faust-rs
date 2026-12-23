@@ -65,9 +65,30 @@ pub(crate) struct PitchFrame {
     pub(crate) clarity: f64,
 }
 
+impl PitchFrame {
+    /// Whether it has a clear pitch around the one asked, no harmonic of it.
+    pub(crate) fn is_near(&self) -> bool {
+        self.clarity >= CLEAR && self.cents.abs() <= SPAN
+    }
+}
+
 /// `cents` as a ratio of frequencies.
-fn ratio(cents: f64) -> f64 {
+pub(crate) fn ratio(cents: f64) -> f64 {
     (cents / 1200.0).exp2()
+}
+
+/// Whether a pitch asked is followed.
+pub(crate) fn is_followed(hz: f64) -> bool {
+    RANGE.contains(&hz)
+}
+
+/// Whether the pitches `asked` stay within 50 cents of the first.
+pub(crate) fn is_steady(asked: &[f64]) -> bool {
+    let steady = ratio(STEADY);
+    let first = asked.first().copied().unwrap_or(f64::NAN);
+    asked
+        .iter()
+        .all(|hz| hz / first <= steady && first / hz <= steady)
 }
 
 /// What a window at the pitch `asked` compares.
@@ -100,6 +121,31 @@ pub(crate) fn shortest(asked: &[f64], sr: f64) -> Option<usize> {
         .filter(|hz| RANGE.contains(hz))
         .map(|hz| Shape::of(*hz, sr).reach)
         .max()
+}
+
+/// The seconds a window at the pitch `asked` lasts, and those between the two
+/// sounds it compares.
+pub(crate) fn spans(asked: f64, sr: f64) -> (f64, f64) {
+    let shape = Shape::of(asked, sr);
+    (shape.width as f64 / sr, shape.periods / asked)
+}
+
+/// The pitch played in the middle of `signal`, Hz: that of the window there, or
+/// the one asked when it has no clear one around it.
+pub(crate) fn at_the_middle(signal: &[f64], asked: &[f64], sr: f64) -> f64 {
+    let half = signal.len() / 2;
+    let Shape {
+        periods,
+        width,
+        reach,
+    } = Shape::of(asked[half], sr);
+    let start = signal.len().saturating_sub(reach) / 2;
+    // what `window` counts its cents from
+    let first = asked[start];
+    let want = start + (width + (periods * sr / first) as usize) / 2;
+    window(&signal[start..], &asked[start..], sr, start)
+        .filter(PitchFrame::is_near)
+        .map_or(asked[half], |frame| asked[want] * ratio(frame.cents))
 }
 
 /// The normalised difference of `x[..width]` and `x[lag..lag + width]`.
@@ -154,11 +200,7 @@ fn window(x: &[f64], asked: &[f64], sr: f64, start: usize) -> Option<PitchFrame>
         return None;
     }
     let compared = width + (periods * sr / first) as usize;
-    let steady = ratio(STEADY);
-    if asked[..compared]
-        .iter()
-        .any(|hz| !(hz / first <= steady && first / hz <= steady))
-    {
+    if !is_steady(&asked[..compared]) {
         return None;
     }
     if variance(&x[..width]) < SILENT {

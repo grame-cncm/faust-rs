@@ -3,5 +3,5 @@ exit=1
 --- stdout
 
 --- stderr
-faustprobe: --describe-every follows loudness, centroid, width, roughness, sharpness, pitch, clarity, lufs-momentary, lufs-short and sample-peak; none is asked
+faustprobe: --describe-every follows every descriptor but attack, decay, t60, sustain, lufs, lra and true-peak; no other is asked
 

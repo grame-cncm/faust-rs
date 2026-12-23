@@ -695,6 +695,13 @@ render with a few descriptors, separated by commas:
 | `sharpness[:A..B]` | how much of its loudness lies high, acum; see [below](#roughness-and-sharpness) |
 | `pitch[:A..B]` | how far it plays from the pitch asked, cents; see [below](#the-pitch-played-against-the-pitch-asked) |
 | `clarity[:A..B]` | how clear that pitch is, 0 to 1; see [below](#the-pitch-played-against-the-pitch-asked) |
+| `band:HZ[:A..B]` | level in a third-octave band, dB; see [below](#third-octave-bands-where-the-sound-is-and-how-long-it-rings) |
+| `t60[:HZ][:A..B]` | time to fall by 60 dB, of the whole or of a band, s; see [below](#third-octave-bands-where-the-sound-is-and-how-long-it-rings) |
+| `click[:A..B]`, `click-at[:A..B]` | the largest jump against those around it, dB, and when, s; see [below](#clicks) |
+| `noise[:A..B]`, `noise-band:HZ[:A..B]` | what is beside the partials of the pitch asked: against the whole, and its level in a band, dB; see [below](#noise-beside-the-partials) |
+| `vibrato[:A..B]`, `vibrato-rate[:A..B]` | depth (cents) and rate (Hz) of the modulation of the pitch; see [below](#vibrato-and-tremolo) |
+| `tremolo[:A..B]`, `tremolo-rate[:A..B]` | depth (dB) and rate (Hz) of that of the level; see [below](#vibrato-and-tremolo) |
+| `bands`, `t60-bands`, `noise-bands` `[:A..B]` | the 21 descriptors of the bands from 100 Hz to 10 kHz |
 
 Each is one number for the window; `--describe-every` gives them
 [in time](#in-time---describe-every).
@@ -867,6 +874,99 @@ A stretch shorter than one comparison of the lowest pitch asked in it is refused
 (93 ms at 41 Hz, 24 ms at 440 Hz), and so are `pitch` without `--describe-pitch` and
 the reverse.
 
+### Third-octave bands: where the sound is, and how long it rings
+
+`centroid` says that a sound is brighter than another; `band:HZ` says where. The
+bands are those of IEC 61260-1, by their nominal frequency from 20 to 20000
+Hz (20, 25, 31.5, 40, 50, 63, 80, 100, ...); `bands` stands for the 21 from 100 Hz to
+10 kHz, one column each.
+
+- **`band:HZ`** is the mean square of the mid in the band, dB: a full-scale sine
+  reads -3.01 in its band, and the powers of the bands add up to that of the sound.
+  It is read by power spectra under a Hann window, of the shortest power of two
+  with 4 bins in the band: 43 ms at 1 kHz, 0.34 s at 100 Hz, 1.4 s at 25 Hz at 48
+  kHz. A shorter stretch is refused.
+- **`t60`** is the reverberation time of ISO 3382 (T30): from the loudest frame of
+  `--describe-hop` on, the energy still to come (Schroeder's backward integral), a
+  line fitted to its level from -5 to -35 dB, and the time that line takes to
+  fall by 60 dB. `t60:HZ` is that of the band, through the third-order band-pass of
+  the standard. `NaN` when the last tenth of the stretch is not 50 dB below the
+  loudest frame: render longer. `decay` is another thing: the first time the
+  envelope is down, bumps and beats included.
+
+```
+$ faustprobe --double --sr 48000 -n 192000 --quiet --describe t60,t60:125,t60:1000,t60:8000 hall.dsp
+# describe t60=1.8636326805683021 t60:125=2.7441465422759883 t60:1000=1.9672128668821005 t60:8000=0.9557756373338006
+```
+
+(`hall.dsp` is `re.zita_rev1_stereo` set to 3 s in the low, 2 s in the middle.) A
+band-pass rings too: a time under about `16 / (0.23 HZ)` s, 70 ms at 1 kHz and 0.7 s at
+100 Hz, is the filter's as much as the sound's. A tone that is not in the band
+leaks into it, and the leak falls with the tone: read `t60:HZ` with `band:HZ`.
+
+### Clicks
+
+A control that is not smoothed, a note cut short, a table read past its end:
+a jump of a few samples, that no level shows. **`click`** compares the second
+difference of each output with the largest one from 2 to 50 ms on each side, or
+with 1e-5 where it is quieter, and gives the largest ratio, dB; **`click-at`** is when,
+in seconds from the window's start.
+
+```
+$ faustprobe --double --sr 48000 --in zero -n 96000 --at 48010 gain=0.1 --sweep smooth=0,1 --describe click,click-at step.dsp
+smooth,click,click-at
+0,42.39563963222583,1.0001875
+1,2.9122689489908785e-13,NaN
+```
+
+- What repeats at 20 Hz or more reads about 0 dB however sharp its edges, noise 1
+  to 4 dB, a cut in a smooth sound tens of dB. Under 6 dB there is no click, and
+  `click-at` is `NaN`. The same step reads more at a higher sample rate.
+- It is a ratio: a step of the level of a sawtooth, no sharper than its own edges, is
+  not seen. Test the control on a sine, or on a low-passed sound.
+- Jumps closer than 50 ms hide one another: zipper noise is a buzz for `noise`, not a
+  click. The onset of a struck note is a corner and reads as one: `--skip` it,
+  or give the stretch after it.
+- With `--describe-every`, `click-at` lists the clicks, one per stretch at most.
+
+### Noise beside the partials
+
+**`noise`** is what a pitched sound holds beside its harmonics, dB against the whole:
+-20 for a breath 20 dB under the tone. **`noise-band:HZ`** is the level of it in a band,
+counted as `band:HZ` is, so that the difference of the two is what the partials
+rise above it there. Both need `--describe-pitch`; they follow the pitch the sound
+plays, within 120 cents of the one asked.
+
+It is read on power spectra of 16 periods or more (Blackman-Harris, 43 ms at 440 Hz,
+0.68 s at 41 Hz at 48 kHz). Around each harmonic, the strongest bin is a partial when it
+is more than 7 dB above the others; under it, the noise is taken to be what it
+is beside it. A pure tone reads under -75 dB; the noise under a tone is right
+within 0.6 dB from 10 to 60 dB below; white noise alone reads 0 within 0.5.
+
+Whatever is not at a harmonic counts: breath, bow, hiss, and also **aliasing** (1318.5
+Hz at 48 kHz: -14 dB for a naive sawtooth, -30 for `os.sawN(3)`), a second note, the
+partials of a bell. So does what moves within a spectrum: a vibrato spreads the
+high partials, an attack all of them. Compare like with like, and set the
+vibrato to 0 to measure the breath.
+
+### Vibrato and tremolo
+
+**`vibrato`** is the depth of the regular modulation of the pitch, in cents, half of
+what it moves from end to end, and `vibrato-rate` its rate, Hz; **`tremolo`** (dB) and
+`tremolo-rate` are those of the level. The pitch is that of `pitch`, every 5 ms, and
+needs `--describe-pitch`; the level is that of the mid over 20 ms. The line that fits
+it best is removed (a glide, a decay), then the sinusoid from 0.5 to 20 Hz that
+explains the most of the rest is the modulation, corrected for what the windows
+smooth: the rate within 0.05 Hz, the depth within 3 % up to 8 Hz and 5 % up to 19.
+Under 110 Hz the windows of the pitch are long, and a fast vibrato reads up to 12 %
+too deep; over 14 Hz at 41 Hz, it is smoothed away and not looked for.
+
+A gain of `1 + m sin` moves the level by `17.37 (1 - sqrt(1 - m²)) / m` dB: 0.87 for
+`m` = 0.1, 4.65 for 0.5. Give a stretch where the note is held: half a second at
+least (and one comparison of the pitch), two cycles of the slowest rate. The depth is
+that of one sinusoid: a sound that wanders has one too, small and with a rate that means
+nothing. Under 1 cent or 0.1 dB there is no rate.
+
 ### In time: `--describe-every`
 
 A median over a note does not see its first 80 ms, nor a string that loses its
@@ -895,11 +995,12 @@ $ faustprobe --double --sr 48000 -n 14400 --in zero --quiet --describe pitch,cla
   and moved within the window at its ends: `--describe-fft` samples for
   `centroid`, 200 ms for `roughness` and `sharpness`, 400 ms and 3 s for
   `lufs-momentary` and `lufs-short`, one comparison of the lowest pitch asked for
-  `pitch` and `clarity`. A change then shows a little before and after it is.
-- `loudness`, `centroid`, `width`, `roughness`, `sharpness`, `pitch`, `clarity`,
-  `lufs-momentary`, `lufs-short` and `sample-peak` are followed. `attack`,
-  `decay`, `sustain`, `lufs` and `lra` describe a whole note or programme, and
-  `true-peak` reads across stretches: they keep their one value, and
+  `pitch` and `clarity`, one spectrum for `band`, `noise` and `noise-band`, half a second
+  for `vibrato` and `tremolo`. A change then shows a little before and after it is.
+  A click is compared with what is around it, in the stretch or not.
+- `attack`, `decay`, `t60`, `sustain`, `lufs` and `lra` describe a whole note or
+  programme, and `true-peak` reads across stretches: they are not followed, they
+  keep their one value, and
   `--describe-every` with nothing else is refused.
 - A descriptor given its own stretch (`pitch:0.1..1`, past the attack) is followed
   on the stretches that lie within it, and has no value elsewhere.

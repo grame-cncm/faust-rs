@@ -1,0 +1,7 @@
+$ faustprobe --double -n 4096 --describe bands tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `band:100` covers 4096 samples; it needs 8192 at 44100 Hz
+

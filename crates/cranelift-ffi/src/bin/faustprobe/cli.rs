@@ -368,8 +368,12 @@ pub(crate) struct Args {
     /// Describe each render: `loudness`, `attack`, `decay[:DB]`,
     /// `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`,
     /// `roughness[:A..B]`, `sharpness[:A..B]`, `pitch[:A..B]`,
-    /// `clarity[:A..B]`, `lufs`, `lufs-momentary`, `lufs-short`, `lra`,
-    /// `sample-peak`, `true-peak`, separated by commas.
+    /// `clarity[:A..B]`, `band:HZ[:A..B]`, `bands[:A..B]`, `t60[:HZ][:A..B]`,
+    /// `t60-bands[:A..B]`, `click[:A..B]`, `click-at[:A..B]`, `noise[:A..B]`,
+    /// `noise-band:HZ[:A..B]`, `noise-bands[:A..B]`, `vibrato[:A..B]`,
+    /// `vibrato-rate[:A..B]`, `tremolo[:A..B]`, `tremolo-rate[:A..B]`, `lufs`,
+    /// `lufs-momentary`, `lufs-short`, `lra`, `sample-peak`, `true-peak`,
+    /// separated by commas.
     ///
     /// Computed on the window (after `--skip`), times in seconds from its
     /// first frame, on the mid (the mean of the outputs), in envelope frames
@@ -395,6 +399,25 @@ pub(crate) struct Args {
     /// one asked, every 5 ms, and the median of those that are clear. An octave
     /// above reads +1200. `clarity` is how well it repeats there, 1 for a
     /// periodic sound and 0 for one without that pitch, the mean.
+    ///
+    /// `band:HZ` is the level (dB) in a third-octave band of IEC 61260, by its
+    /// nominal frequency (`band:1000`, 20 to 20000), `t60` the time to fall by 60
+    /// dB (s, the T30 of ISO 3382) of the mid, `t60:HZ` of a band of it; `NaN` when it
+    /// still rings at the end. `bands` and `t60-bands` stand for the 21 bands from
+    /// 100 Hz to 10 kHz.
+    ///
+    /// `click` is the largest jump of an output against those from 2 to 50 ms
+    /// around it (dB): about 0 for a sound that repeats, tens of dB for a cut or
+    /// a step; `click-at` when it is (s), `NaN` under 6 dB.
+    ///
+    /// `noise` is what the mid holds beside the harmonics of the pitch it plays,
+    /// near the one `--describe-pitch` asks, against the whole (dB): breath, hiss,
+    /// aliasing; `noise-band:HZ` its level in a band, to compare with `band:HZ`,
+    /// `noise-bands` in the 21 bands.
+    ///
+    /// `vibrato` is the depth (cents, half of what it moves from end to end) of the
+    /// regular modulation of the pitch, from 0.5 to 20 Hz, `vibrato-rate` its rate
+    /// (Hz); `tremolo` (dB) and `tremolo-rate` those of the level.
     ///
     /// `loudness` is not BS.1770 loudness. The ITU-R BS.1770 / EBU R 128
     /// measures read every output, K-weighted from the window's first frame,
@@ -453,9 +476,9 @@ pub(crate) struct Args {
     )]
     pub(crate) describe_spl: Option<f64>,
 
-    /// The pitch `--describe pitch` and `clarity` compare the render with: a
-    /// frequency in Hz, or the control that asks for it, followed through
-    /// `--set`, a sweep and `--at`.
+    /// The pitch `--describe pitch`, `clarity`, `noise`, `noise-band`, `vibrato`
+    /// and `vibrato-rate` compare the render with: a frequency in Hz, or the
+    /// control that asks for it, followed through `--set`, a sweep and `--at`.
     ///
     /// A control named `key`, `note` or `midi` holds a MIDI key (69 is 440 Hz),
     /// any other a frequency in Hz; `midi:PATH` or `hz:PATH` says otherwise.
@@ -469,8 +492,9 @@ pub(crate) struct Args {
     /// What a figure over a whole note hides: where a note loses its pitch, or
     /// when it is rough. Each value is the descriptor's on that stretch alone,
     /// or over the shortest it can be read on, centred there (200 ms for
-    /// `roughness` and `sharpness`, one transform for `centroid`, 400 ms and 3 s
-    /// for `lufs-momentary` and `lufs-short`). `attack`, `decay`, `sustain`, `lufs`,
+    /// `roughness` and `sharpness`, one transform for `centroid`, `band` and
+    /// `noise`, half a second for `vibrato` and `tremolo`, 400 ms and 3 s for
+    /// `lufs-momentary` and `lufs-short`). `attack`, `decay`, `t60`, `sustain`, `lufs`,
     /// `lra` and `true-peak` are not followed. A single render prints an
     /// `# every` line per stretch, then one per descriptor with its `min` and
     /// `max`; a sweep's rows get `_min`, `_min_at`, `_max`, `_max_at` and

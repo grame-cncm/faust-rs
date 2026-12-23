@@ -1,0 +1,11 @@
+$ faustprobe --double --in zero -n 66150 --sweep depth=10,40 --sweep rate=4,7.5 --describe vibrato,vibrato-rate,band:200 --describe-pitch freq tests/output/dsp/wobble.dsp
+exit=0
+--- stdout
+depth,rate,vibrato,vibrato-rate,band:200
+10,4,9.997292043260927,4.0000887457804986,-18.492920866462196
+10,7.5,10.000194465219646,7.500169041076973,-18.48392453573686
+40,4,39.98906331838939,4.000051434812507,-18.5878530406741
+40,7.5,40.00500809367766,7.500025344863673,-18.547975605276964
+
+--- stderr
+

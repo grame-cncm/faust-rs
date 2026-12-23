@@ -1,0 +1,7 @@
+$ faustprobe --double -n 44100 --describe t60,attack --describe-every 0.1 tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --describe-every follows every descriptor but attack, decay, t60, sustain, lufs, lra and true-peak; no other is asked
+

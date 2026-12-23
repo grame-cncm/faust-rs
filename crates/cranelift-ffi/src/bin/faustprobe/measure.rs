@@ -452,8 +452,8 @@ fn check_asked(descriptors: &[Descriptor], asked: bool) -> Result<(), String> {
              --describe-pitch, in Hz or as the control that asks for it"
         )),
         (None, true) => Err(
-            "--describe-pitch is the pitch `pitch` and `clarity` compare the render with; \
-             neither is asked"
+            "--describe-pitch is the pitch `pitch`, `clarity`, `noise`, `noise-band`, `vibrato` \
+             and `vibrato-rate` compare the render with; none is asked"
                 .to_owned(),
         ),
         _ => Ok(()),
@@ -539,10 +539,26 @@ fn why_no_value(descriptor: Descriptor, value: f64) -> Option<(&'static str, &'s
         Descriptor::Sharpness(_) => "its stretch has no loudness (see --describe-spl)",
         Descriptor::Pitch(_) => "no clear pitch within 120 cents of the one asked",
         Descriptor::Clarity(_) => "its stretch is silent, or asks no steady pitch",
+        Descriptor::T60(..) => {
+            "it does not fall by 50 dB, or still rings when its stretch ends (or is silent)"
+        }
+        Descriptor::ClickAt(_) => "no jump is 6 dB above those around it: there is no click",
+        Descriptor::Noise(_) | Descriptor::NoiseBand(..) => {
+            "its stretch is silent, or asks no steady pitch"
+        }
+        Descriptor::Vibrato(_) => {
+            "fewer than half of its windows have a clear pitch within 120 cents of the one \
+             asked, or nothing moves from 0.5 to 20 Hz"
+        }
+        Descriptor::VibratoRate(_) => "there is no vibrato of 1 cent or more to time",
+        Descriptor::Tremolo(_) => "its stretch is silent, or nothing moves from 0.5 to 20 Hz",
+        Descriptor::TremoloRate(_) => "there is no tremolo of 0.1 dB or more to time",
         Descriptor::Lra => "no 3 s block is above its gates (-70 LUFS, then -20 LU)",
         Descriptor::Loudness
         | Descriptor::Attack
         | Descriptor::Sustain(_)
+        | Descriptor::Band(..)
+        | Descriptor::Click(_)
         | Descriptor::Lufs
         | Descriptor::LufsMomentary
         | Descriptor::LufsShort

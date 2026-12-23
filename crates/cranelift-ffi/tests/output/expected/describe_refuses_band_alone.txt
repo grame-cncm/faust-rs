@@ -1,0 +1,7 @@
+$ faustprobe --double --describe noise-band tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `noise-band` needs the third-octave band it reads, in Hz: `noise-band:1000`, or `noise-bands` for those from 100 Hz to 10 kHz
+

@@ -1,0 +1,7 @@
+$ faustprobe --double --sr 32000 -n 32000 --describe band:16000 tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `band:16000`: the band ends at 17783 Hz, above half the sample rate (32000 Hz)
+

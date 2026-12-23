@@ -1,0 +1,9 @@
+$ faustprobe --double --nvoices 2 --note 69@0 -n 44100 --quiet --describe noise,band:400,noise-band:4000 --describe-pitch 440 tests/output/dsp/synth.dsp
+exit=0
+--- stdout
+# frames=44100 sr=44100 nvoices=2 active_voices=1 window=0..44100 (44100 frames)
+# out0: peak=0.3047730107640893 rms=0.1729620153399912 dc=0.00023772216564422764 finite=yes peak_at=2204
+# describe noise=-26.846783925254098 band:400=-18.837212843365496 noise-band:4000=-52.372295222231806
+
+--- stderr
+

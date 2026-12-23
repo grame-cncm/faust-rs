@@ -1,0 +1,46 @@
+$ faustprobe --double --in zero -n 66150 --format json --describe vibrato-rate,tremolo,t60:250,click-at --describe-pitch 220 tests/output/dsp/wobble.dsp
+exit=0
+--- stdout
+{
+  "dsp": "tests/output/dsp/wobble.dsp",
+  "frames": 66150,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "reduce": null,
+  "runs": [
+    {
+      "channels": [
+        {
+          "dc": 5.584551862517759e-6,
+          "peak": 0.4017875122025637,
+          "peak_at": 18395,
+          "rms": 0.1789488500187386,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "describe": {
+        "click-at": null,
+        "t60:250": null,
+        "tremolo": 1.7547626008890276,
+        "vibrato-rate": 5.999986596039827
+      },
+      "set": {},
+      "window": {
+        "frames": 66150,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 44100
+}
+
+--- stderr
+

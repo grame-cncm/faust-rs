@@ -1,0 +1,7 @@
+$ faustprobe --double -n 4096 --describe t60 tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `t60` covers 4096 samples; it needs 4410 at 44100 Hz
+

@@ -1,0 +1,10 @@
+$ faustprobe --double --in sine:440 -n 22050 --quiet --at 11000 gain=0.1 --describe click,click-at,click-at:0..0.2 tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+# frames=22050 sr=44100 window=0..22050 (22050 frames)
+# out0: peak=0.49999987312894345 rms=0.2546739332503752 dc=0.0002973177107605419 finite=yes peak_at=10148
+# describe click=46.21931002371567 click-at=0.24941043083900227 click-at:0..0.2=NaN
+# note: click-at:0..0.2 is NaN: no jump is 6 dB above those around it: there is no click
+
+--- stderr
+

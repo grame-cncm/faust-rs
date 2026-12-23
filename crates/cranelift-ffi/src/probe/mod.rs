@@ -50,7 +50,8 @@
 //! - [`pitch`] — the pitch played against the pitch asked (`--describe pitch,
 //!   clarity`); FFI-free.
 //! - [`describe`] — what a render sounds like: loudness, envelope times,
-//!   centroid, width, roughness, sharpness, pitch (`--describe`), over the
+//!   centroid, width, roughness, sharpness, pitch, third-octave bands, clicks,
+//!   noise beside the partials, vibrato and tremolo (`--describe`), over the
 //!   window or followed in time (`--describe-every`); FFI-free.
 //! - [`number`] — the text of a number: round-trip at the program's width.
 //! - [`eval`] — `--eval`: expressions evaluated in a file's scope.
@@ -67,13 +68,17 @@
 
 pub mod audio_file;
 pub mod audio_out;
+pub(crate) mod bands;
 pub(crate) mod bs1770;
+pub(crate) mod clicks;
 pub mod compare;
 pub mod describe;
 pub mod diagram;
 pub mod engine;
 pub mod eval;
 pub mod freqresp;
+pub(crate) mod modulation;
+pub(crate) mod noise;
 pub mod number;
 pub mod params;
 pub(crate) mod pitch;

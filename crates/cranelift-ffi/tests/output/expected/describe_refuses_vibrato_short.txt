@@ -1,0 +1,7 @@
+$ faustprobe --double -n 22050 --describe vibrato --describe-pitch 440 tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `vibrato` covers 22050 samples; the lowest pitch asked needs 23115
+

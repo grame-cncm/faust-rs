@@ -1,0 +1,7 @@
+$ faustprobe --double -n 4096 --describe click tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `click` compares a jump with 50 ms on each side: it needs a window of 4410 samples at 44100 Hz; it has 4096
+

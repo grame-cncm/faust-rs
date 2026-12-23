@@ -1,0 +1,9 @@
+$ faustprobe --double -n 44100 --quiet --set cutoff=1000 --set q=200 --describe t60,t60:1000,t60:1000:0.1..0.9,t60:100 tests/output/dsp/ring.dsp
+exit=0
+--- stdout
+# frames=44100 sr=44100 window=0..44100 (44100 frames)
+# out0: peak=0.14144047186994263 rms=0.0179438892722559 dc=2.2675733381922942e-5 finite=yes peak_at=11
+# describe t60=0.44125324050422915 t60:1000=0.4412526774470745 t60:1000:0.1..0.9=0.441252675754754 t60:100=0.15222752798136735
+
+--- stderr
+

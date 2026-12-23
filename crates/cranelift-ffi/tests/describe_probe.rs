@@ -95,7 +95,7 @@ fn a_one_pole_decay_takes_its_whole_frames() {
             "--format",
             "json",
             "--describe",
-            "attack,decay,decay:60,sustain:0.5..0.6",
+            "attack,decay,decay:60,sustain:0.5..0.6,t60",
         ],
     );
     assert!(ok, "{stderr}");
@@ -104,6 +104,9 @@ fn a_one_pole_decay_takes_its_whole_frames() {
     assert_eq!(number(&described["attack"]), 0.0);
     assert_eq!(number(&described["decay:30"]), 0.08);
     assert_eq!(number(&described["decay:60"]), 0.16);
+    // 60 dB at 20 log10(1/0.999) dB per sample
+    let t60 = 3.0 / -0.999f64.log10() / 44_100.0;
+    assert!((number(&described["t60"]) / t60 - 1.0).abs() < 1e-3);
     let q = 0.999f64.powi(882);
     let mean = (50..60).map(|k| q.powi(k)).sum::<f64>() / 10.0;
     let sustain = number(&described["sustain:0.5..0.6"]);
@@ -640,4 +643,50 @@ fn a_polyphonic_note_is_compared_with_a_frequency() {
     assert!(number(&every["max"]).abs() < 2.0, "{every}");
     let (ok, _, stderr) = probe_source("poly_pitch_path", VOICE, &args("freq"));
     assert!(!ok && stderr.contains("--nvoices"), "{stderr}");
+}
+
+/// A sine whose level a control sets, at once.
+const SWITCHED: &str = r#"
+SR = fconstant(int fSamplingFreq, <math.h>);
+n = (+(1) ~ _) - 1;
+process = sin(6.283185307179586 * 441 * n / SR) * hslider("gain", 0.5, 0, 1, 0.001);
+"#;
+
+#[test]
+fn a_control_that_is_not_smoothed_clicks_when_it_is_written() {
+    let clicks = |name: &str, at: &str| {
+        let (ok, stdout, stderr) = probe_source(
+            name,
+            SWITCHED,
+            &[
+                "--double",
+                "-n",
+                "44100",
+                "--in",
+                "zero",
+                "--format",
+                "json",
+                "--at",
+                at,
+                "gain=0.1",
+                "--describe",
+                "click,click-at,band:400,band:500,band:2000",
+            ],
+        );
+        assert!(ok, "{stderr}");
+        json(&stdout)["runs"][0]["describe"].clone()
+    };
+    // a quarter of a period after a zero of the sine: a jump of 0.4
+    let cut = clicks("switched", "22075");
+    assert!((number(&cut["click"]) - 20.0 * (0.4f64 / 0.001_974).log10()).abs() < 0.2);
+    let at = number(&cut["click-at"]);
+    assert!((at * 44_100.0 - 22_075.0).abs() < 1.5, "{at}");
+    // after the end, nothing jumps
+    let steady = clicks("steady", "50000");
+    assert!(steady["click-at"].is_null() && number(&steady["click"]) < 0.1);
+    // 441 Hz is near the edge of two bands, 447 Hz, which share its power
+    let power = |band: &str| 10f64.powf(number(&steady[band]) / 10.0);
+    let level = 10.0 * (power("band:400") + power("band:500")).log10();
+    assert!((level - 10.0 * 0.125f64.log10()).abs() < 0.05, "{level}");
+    assert!(number(&steady["band:2000"]) < level - 60.0);
 }

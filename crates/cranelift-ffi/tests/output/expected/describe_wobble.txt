@@ -1,0 +1,9 @@
+$ faustprobe --double --in zero -n 88200 --quiet --describe vibrato,vibrato-rate,tremolo,tremolo-rate,noise:0.5..1.5,noise-band:1000 --describe-pitch freq tests/output/dsp/wobble.dsp
+exit=0
+--- stdout
+# frames=88200 sr=44100 window=0..88200 (88200 frames)
+# out0: peak=0.4017875122025637 rms=0.17651888756971776 dc=6.9751979565319404e-6 finite=yes peak_at=18395
+# describe vibrato=24.991751024252515 vibrato-rate=6.000015308322087 tremolo=1.7545721348061056 tremolo-rate=3.000238295411487 noise:0.5..1.5=-69.52703766142103 noise-band:1000=-100.7861784379937
+
+--- stderr
+

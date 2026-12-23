@@ -3,5 +3,5 @@ exit=1
 --- stdout
 
 --- stderr
-faustprobe: --describe-pitch is the pitch `pitch` and `clarity` compare the render with; neither is asked
+faustprobe: --describe-pitch is the pitch `pitch`, `clarity`, `noise`, `noise-band`, `vibrato` and `vibrato-rate` compare the render with; none is asked
 

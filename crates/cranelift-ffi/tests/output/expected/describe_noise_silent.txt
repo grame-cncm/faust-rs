@@ -1,0 +1,17 @@
+$ faustprobe --double --in zero -n 44100 --quiet --describe noise,noise-band:1000,vibrato,vibrato-rate,tremolo,tremolo-rate,click,click-at --describe-pitch 440 tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+# frames=44100 sr=44100 window=0..44100 (44100 frames)
+# out0: peak=0.0 rms=0.0 dc=0.0 finite=yes peak_at=none
+# describe noise=NaN noise-band:1000=-inf vibrato=NaN vibrato-rate=NaN tremolo=NaN tremolo-rate=NaN click=-inf click-at=NaN
+# note: noise is NaN: its stretch is silent, or asks no steady pitch
+# note: vibrato is NaN: fewer than half of its windows have a clear pitch within 120 cents of the one asked, or nothing moves from 0.5 to 20 Hz
+# note: vibrato-rate is NaN: there is no vibrato of 1 cent or more to time
+# note: tremolo is NaN: its stretch is silent, or nothing moves from 0.5 to 20 Hz
+# note: tremolo-rate is NaN: there is no tremolo of 0.1 dB or more to time
+# note: click-at is NaN: no jump is 6 dB above those around it: there is no click
+# note: every output is exactly zero over the window
+# note: input is `zero` and the program has 1 input(s)
+
+--- stderr
+

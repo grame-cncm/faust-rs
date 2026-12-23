@@ -1,0 +1,11 @@
+$ faustprobe --double --in white:1 -n 44100 --quiet --describe t60,t60:500 tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+# frames=44100 sr=44100 window=0..44100 (44100 frames)
+# out0: peak=0.49998451280679523 rms=0.28887415325316274 dc=-0.0015037865253624532 finite=yes peak_at=1471
+# describe t60=NaN t60:500=NaN
+# note: t60 is NaN: it does not fall by 50 dB, or still rings when its stretch ends (or is silent)
+# note: t60:500 is NaN: it does not fall by 50 dB, or still rings when its stretch ends (or is silent)
+
+--- stderr
+
