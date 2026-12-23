@@ -181,11 +181,13 @@ Options:
           Pins what the estimator would otherwise guess. Worth setting whenever the fundamental is known: a signal whose loudest partial is not the fundamental — a bright pluck, a filtered saw — is misread without it.
 
       --describe <LIST>
-          Describe each render: `loudness`, `attack`, `decay[:DB]`, `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`, `roughness[:A..B]`, `sharpness[:A..B]`, `lufs`, `lufs-momentary`, `lufs-short`, `lra`, `sample-peak`, `true-peak`, separated by commas.
+          Describe each render: `loudness`, `attack`, `decay[:DB]`, `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`, `roughness[:A..B]`, `sharpness[:A..B]`, `pitch[:A..B]`, `clarity[:A..B]`, `lufs`, `lufs-momentary`, `lufs-short`, `lra`, `sample-peak`, `true-peak`, separated by commas.
           
           Computed on the window (after `--skip`), times in seconds from its first frame, on the mid (the mean of the outputs), in envelope frames of `--describe-hop`: `loudness` is the loudest frame (dBFS), `attack` the start of the first frame at 90 % of its amplitude, `decay:DB` (default 30) the time from it down DB dB (`NaN` when not reached), `sustain:A..B` the level of the frames within `[A, B)` s against it (dB), `centroid` the spectral centroid (Hz, Hann window, hop of half a transform), `width` side against mid energy of two outputs (dB). A sweep's rows get one column per descriptor, named as written here (`decay` is `decay:30`); a single render a `# describe` line; JSON a `describe` object.
           
           `roughness` (asper) is how much the mid beats too fast to be followed, 20 to 250 Hz within a critical band: the model of Daniel & Weber (1997), 1 for a 1 kHz tone at 60 dB SPL fully modulated at 70 Hz. `sharpness` (acum) is how much of its loudness lies high: DIN 45692 on the loudness of ISO 532-1, 1 for a critical band of noise at 1 kHz and 60 dB SPL. Both are means over frames of 200 ms, and depend on the level the render is heard at, `--describe-spl`.
+          
+          `pitch` is how far the mid plays from the pitch `--describe-pitch` asks, in cents: the period at which it repeats best within 120 cents of the one asked, every 5 ms, and the median of those that are clear. An octave above reads +1200. `clarity` is how well it repeats there, 1 for a periodic sound and 0 for one without that pitch, the mean.
           
           `loudness` is not BS.1770 loudness. The ITU-R BS.1770 / EBU R 128 measures read every output, K-weighted from the window's first frame, summed with `--lufs-weights`: `lufs` the integrated loudness (400 ms blocks every 100 ms, gates -70 LUFS and -10 LU), `lufs-momentary` and `lufs-short` the largest 400 ms and 3 s loudness at any frame (LUFS), `lra` the loudness range of EBU Tech 3342 (LU), `sample-peak` the largest sample of any output (dBFS), `true-peak` the same oversampled 4x below 96 kHz (dBTP).
 
@@ -206,6 +208,16 @@ Options:
 
       --describe-spl <DB>
           Sound pressure level at which `--describe roughness` and `sharpness` hear a signal of RMS 1 (0 dBFS as `loudness` counts it), dB; default 94, a sample read as a pressure in pascals
+
+      --describe-pitch <HZ|PATH>
+          The pitch `--describe pitch` and `clarity` compare the render with: a frequency in Hz, or the control that asks for it, followed through `--set`, a sweep and `--at`.
+          
+          A control named `key`, `note` or `midi` holds a MIDI key (69 is 440 Hz), any other a frequency in Hz; `midi:PATH` or `hz:PATH` says otherwise. With `--nvoices`, a frequency only.
+
+      --describe-every <SECONDS>
+          Also follow `--describe` in time: its values on consecutive stretches of SECONDS of the window, and when each is the lowest and the highest.
+          
+          What a figure over a whole note hides: where a note loses its pitch, or when it is rough. Each value is the descriptor's on that stretch alone, or over the shortest it can be read on, centred there (200 ms for `roughness` and `sharpness`, one transform for `centroid`, 400 ms and 3 s for `lufs-momentary` and `lufs-short`). `attack`, `decay`, `sustain`, `lufs`, `lra` and `true-peak` are not followed. A single render prints an `# every` line per stretch, then one per descriptor with its `min` and `max`; a sweep's rows get `_min`, `_min_at`, `_max`, `_max_at` and `_missing` columns, times in seconds from the window's start, `_missing` the number of stretches without a value; JSON a `describe_every` object.
 
       --at <FRAME> <PATH=VALUE>
           Set a control at an exact frame: `--at FRAME PATH=VALUE` (repeatable).

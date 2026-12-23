@@ -38,9 +38,27 @@
 //! - `sharpness[:A..B]`: its sharpness in acum, over the same: DIN 45692 on
 //!   the loudness of ISO 532-1, defined in [`super::sharpness`]. `NaN` when it
 //!   has no loudness.
+//! - `pitch[:A..B]`: how far the mid plays from the pitch asked, in cents,
+//!   over `[A, B)` (default the whole window): the median of the windows of
+//!   [`super::pitch`] that have a clear one. `NaN` when none has.
+//! - `clarity[:A..B]`: how clear that pitch is, the mean over those windows, 1
+//!   for a sound that repeats at the period asked and 0 for one that does not.
+//!   `NaN` when there is nothing to compare.
 //!
-//! These two depend on the level the sound is heard at: `--describe-spl` is
+//! The pitch asked is given with the samples, in Hz at each frame.
+//!
+//! `roughness` and `sharpness` depend on the level the sound is heard at: `--describe-spl` is
 //! the sound pressure level of an RMS of 1 (0 dBFS as `loudness` counts it).
+//!
+//! # In time
+//! [`follow`] gives the descriptors of a sound that changes, on consecutive
+//! stretches of the window: each value is the descriptor's own definition on
+//! the samples of that stretch alone. A descriptor that needs more (200 ms for
+//! `roughness`, one transform for `centroid`, 400 ms for `lufs-momentary`) is
+//! read over its shortest, centred on the stretch and moved within the
+//! window, or within its own `A..B`, at the ends. Those that describe a whole
+//! note or programme (`attack`, `decay`, `sustain`, `lufs`, `lra`) are not
+//! followed, nor is `true-peak`, whose interpolation reads across stretches.
 //!
 //! The others are `describe()` of `gen_atlas.mjs`, with the same hop, window and
 //! bands, except where a number would have hidden a fact there: a decay not
@@ -67,6 +85,7 @@
 use std::fmt;
 
 use super::bs1770;
+use super::pitch;
 use super::psychoacoustics::{DEFAULT_SPL, FRAME_SECONDS, frame_samples};
 use super::roughness::roughness;
 use super::sharpness::sharpness;
@@ -150,6 +169,10 @@ pub enum Descriptor {
     Roughness(Option<Range>),
     /// DIN 45692 sharpness, acum.
     Sharpness(Option<Range>),
+    /// Cents from the pitch asked to the pitch played.
+    Pitch(Option<Range>),
+    /// How clear that pitch is, 0 to 1.
+    Clarity(Option<Range>),
     /// BS.1770 integrated loudness, LUFS.
     Lufs,
     /// Largest momentary (400 ms) loudness, LUFS.
@@ -179,6 +202,54 @@ impl Descriptor {
     fn is_psychoacoustic(self) -> bool {
         matches!(self, Self::Roughness(_) | Self::Sharpness(_))
     }
+
+    /// Whether it compares the render with the pitch asked, which
+    /// `--describe-pitch` gives.
+    #[must_use]
+    pub fn needs_pitch(self) -> bool {
+        matches!(self, Self::Pitch(_) | Self::Clarity(_))
+    }
+
+    /// The stretch it is given, if it takes one and has it.
+    fn range(self) -> Option<Range> {
+        match self {
+            Self::Sustain(range) => Some(range),
+            Self::Centroid(range)
+            | Self::Width(range)
+            | Self::Roughness(range)
+            | Self::Sharpness(range)
+            | Self::Pitch(range)
+            | Self::Clarity(range) => range,
+            _ => None,
+        }
+    }
+
+    /// Whether [`follow`] gives it in time.
+    #[must_use]
+    pub fn is_followed(self) -> bool {
+        self.shortest(&DescribeSettings::default(), &[], 1.0)
+            .is_some()
+    }
+
+    /// The fewest samples it is read over; `None` for one that [`follow`]
+    /// does not follow.
+    fn shortest(self, settings: &DescribeSettings, asked: &[f64], sr: f64) -> Option<usize> {
+        match self {
+            Self::Loudness => Some(hop_samples(settings, sr)),
+            Self::Centroid(_) => Some(settings.fft),
+            Self::Width(_) | Self::SamplePeak => Some(1),
+            Self::Roughness(_) | Self::Sharpness(_) => Some(frame_samples(sr)),
+            Self::Pitch(_) | Self::Clarity(_) => Some(pitch::shortest(asked, sr).unwrap_or(1)),
+            Self::LufsMomentary => Some(bs1770::BLOCK_STEPS * bs1770::step_samples(sr)),
+            Self::LufsShort => Some(bs1770::SHORT_TERM_STEPS * bs1770::step_samples(sr)),
+            Self::Attack
+            | Self::Decay(_)
+            | Self::Sustain(_)
+            | Self::Lufs
+            | Self::Lra
+            | Self::TruePeak => None,
+        }
+    }
 }
 
 impl fmt::Display for Descriptor {
@@ -198,6 +269,10 @@ impl fmt::Display for Descriptor {
             Self::Roughness(Some(range)) => write!(f, "roughness:{range}"),
             Self::Sharpness(None) => f.write_str("sharpness"),
             Self::Sharpness(Some(range)) => write!(f, "sharpness:{range}"),
+            Self::Pitch(None) => f.write_str("pitch"),
+            Self::Pitch(Some(range)) => write!(f, "pitch:{range}"),
+            Self::Clarity(None) => f.write_str("clarity"),
+            Self::Clarity(Some(range)) => write!(f, "clarity:{range}"),
             Self::Lufs => f.write_str("lufs"),
             Self::LufsMomentary => f.write_str("lufs-momentary"),
             Self::LufsShort => f.write_str("lufs-short"),
@@ -210,7 +285,8 @@ impl fmt::Display for Descriptor {
 
 /// The names `--describe` accepts, for its messages.
 const ACCEPTED: &str = "loudness, attack, decay[:DB], sustain:A..B, centroid[:A..B], \
-    width[:A..B], roughness[:A..B], sharpness[:A..B], lufs, lufs-momentary, lufs-short, lra, sample-peak, true-peak";
+    width[:A..B], roughness[:A..B], sharpness[:A..B], pitch[:A..B], clarity[:A..B], \
+    lufs, lufs-momentary, lufs-short, lra, sample-peak, true-peak";
 
 /// The descriptors that take no parameter, by name.
 const PLAIN: [(&str, Descriptor); 8] = [
@@ -280,6 +356,8 @@ fn parse_descriptor(item: &str) -> Result<Descriptor, String> {
         ("width", parameter) => Ok(Descriptor::Width(parameter.map(range).transpose()?)),
         ("roughness", parameter) => Ok(Descriptor::Roughness(parameter.map(range).transpose()?)),
         ("sharpness", parameter) => Ok(Descriptor::Sharpness(parameter.map(range).transpose()?)),
+        ("pitch", parameter) => Ok(Descriptor::Pitch(parameter.map(range).transpose()?)),
+        ("clarity", parameter) => Ok(Descriptor::Clarity(parameter.map(range).transpose()?)),
         _ => Err(format!("unknown descriptor `{item}`; expected {ACCEPTED}")),
     }
 }
@@ -319,7 +397,8 @@ fn parse_range(item: &str, parameter: &str) -> Result<Range, String> {
 /// their block (400 ms, or 3 s for `lufs-short` and `lra`), a sample rate at
 /// or below twice the K-weighting shelf, more than 3 outputs without
 /// weights, or weights that are not one finite non-negative number per
-/// output with one positive; weights without a BS.1770 loudness.
+/// output with one positive; weights without a BS.1770 loudness. What `pitch`
+/// and `clarity` need depends on the pitch asked: [`check_pitch`].
 pub fn check(
     descriptors: &[Descriptor],
     settings: &DescribeSettings,
@@ -414,6 +493,11 @@ pub fn check(
                          {FRAME_SECONDS} s ({frame})",
                         to - from
                     ));
+                }
+            }
+            Descriptor::Pitch(range) | Descriptor::Clarity(range) => {
+                if let Some(range) = range {
+                    within(descriptor, range)?;
                 }
             }
             Descriptor::Lufs
@@ -518,87 +602,321 @@ fn frames_within(from: usize, to: usize, hop: usize) -> std::ops::Range<usize> {
     from.div_ceil(hop)..to / hop
 }
 
+/// Checks the pitches `asked` over a run, in Hz with the frames of the window
+/// each is asked for, against the descriptors that follow them, before it
+/// renders. Call [`check`] first.
+///
+/// # Errors
+/// No pitch from 20 Hz to 5 kHz within a descriptor's stretch, or a stretch too
+/// short to compare one of them.
+pub fn check_pitch(
+    descriptors: &[Descriptor],
+    asked: &[(std::ops::Range<usize>, f64)],
+    window: usize,
+    sr: f64,
+) -> Result<(), String> {
+    for descriptor in descriptors.iter().filter(|d| d.needs_pitch()) {
+        let (from, to) = descriptor.range().map_or((0, window), |r| r.samples(sr));
+        // a pitch asked outside its stretch is none of its own
+        let within: Vec<f64> = asked
+            .iter()
+            .filter(|(frames, _)| frames.start.max(from) < frames.end.min(to))
+            .map(|(_, hz)| *hz)
+            .collect();
+        let Some(shortest) = pitch::shortest(&within, sr) else {
+            return Err(format!(
+                "`{descriptor}` follows a pitch asked from 20 Hz to 5 kHz; none is"
+            ));
+        };
+        if to - from < shortest {
+            return Err(format!(
+                "`{descriptor}` covers {} samples; the lowest pitch asked needs {shortest}",
+                to - from
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The window of a render, and what several descriptors read of it.
+struct Window<'a> {
+    channels: &'a [Vec<f64>],
+    mid: Vec<f64>,
+    /// The K-weighted power of every output, when a loudness is asked.
+    power: Vec<f64>,
+    /// The pitch asked at each frame, Hz, when one is.
+    asked: &'a [f64],
+    settings: &'a DescribeSettings,
+    sr: f64,
+}
+
+impl<'a> Window<'a> {
+    fn new(
+        channels: &'a [Vec<f64>],
+        sr: f64,
+        descriptors: &[Descriptor],
+        settings: &'a DescribeSettings,
+        asked: &'a [f64],
+    ) -> Self {
+        let weighted = descriptors.iter().any(|d| d.is_bs1770_loudness());
+        Self {
+            channels,
+            mid: mid(channels),
+            power: if weighted {
+                bs1770::weighted_power(channels, sr, &settings.weights(channels.len()))
+            } else {
+                Vec::new()
+            },
+            asked,
+            settings,
+            sr,
+        }
+    }
+
+    /// `descriptor` on the samples `[from, to)` alone; `None` for one that
+    /// describes the whole window ([`Self::whole`]).
+    fn over(&self, descriptor: Descriptor, from: usize, to: usize) -> Option<f64> {
+        let (sr, settings) = (self.sr, self.settings);
+        let mid = &self.mid[from..to];
+        let spl = settings.spl.unwrap_or(DEFAULT_SPL);
+        let step = bs1770::step_samples(sr);
+        let track = || pitch::track(mid, &self.asked[from..to], sr);
+        Some(match descriptor {
+            Descriptor::Loudness => db(loudest(&envelope(mid, hop_samples(settings, sr))).1),
+            Descriptor::Centroid(_) => centroid(mid, sr, settings.fft),
+            Descriptor::Roughness(_) => roughness(mid, sr, spl),
+            Descriptor::Sharpness(_) => sharpness(mid, sr, spl),
+            Descriptor::Pitch(_) => pitch::pitch(&track()),
+            Descriptor::Clarity(_) => pitch::clarity(&track()),
+            Descriptor::Width(_) => width(&self.channels[0][from..to], &self.channels[1][from..to]),
+            Descriptor::LufsMomentary => {
+                bs1770::max_sliding(&self.power[from..to], bs1770::BLOCK_STEPS * step)
+            }
+            Descriptor::LufsShort => {
+                bs1770::max_sliding(&self.power[from..to], bs1770::SHORT_TERM_STEPS * step)
+            }
+            Descriptor::SamplePeak => {
+                let stretch: Vec<&[f64]> = self.channels.iter().map(|c| &c[from..to]).collect();
+                bs1770::sample_peak(&stretch)
+            }
+            _ => return None,
+        })
+    }
+
+    /// The descriptors of a whole note or programme.
+    fn whole(&self, descriptor: Descriptor) -> f64 {
+        let hop = hop_samples(self.settings, self.sr);
+        let envelope = envelope(&self.mid, hop);
+        let (peak_frame, peak) = loudest(&envelope);
+        let seconds = |frames: usize| (frames * hop) as f64 / self.sr;
+        match descriptor {
+            Descriptor::Lufs => bs1770::integrated(&self.power, self.sr),
+            Descriptor::Lra => bs1770::loudness_range(&self.power, self.sr),
+            Descriptor::TruePeak => bs1770::true_peak(self.channels, self.sr),
+            // the envelope's times and levels are against its loudest frame
+            _ if peak <= 0.0 => f64::NAN,
+            Descriptor::Attack => {
+                let frame = envelope.iter().position(|e| *e >= 0.81 * peak);
+                frame.map_or(f64::NAN, seconds)
+            }
+            Descriptor::Decay(fall) => {
+                let floor = peak * 10f64.powf(-fall / 10.0);
+                envelope[peak_frame..]
+                    .iter()
+                    .position(|e| *e <= floor)
+                    .map_or(f64::NAN, seconds)
+            }
+            Descriptor::Sustain(range) => {
+                let (from, to) = range.samples(self.sr);
+                let frames = frames_within(from, to, hop);
+                let count = frames.len() as f64;
+                db(envelope[frames].iter().sum::<f64>() / count) - db(peak)
+            }
+            // every other one is read by `over`
+            _ => f64::NAN,
+        }
+    }
+}
+
 /// The values of `descriptors` on the window `channels` (one `Vec` per
-/// output, all of one length) at `sr`, in their order. Call [`check`] first:
-/// this assumes what it verified.
+/// output, all of one length) at `sr`, in their order; `asked` is the pitch
+/// asked at each frame of the window, Hz, empty when no descriptor needs one.
+/// Call [`check`] and [`check_pitch`] first: this assumes what they verified.
 #[must_use]
 pub fn describe(
     channels: &[Vec<f64>],
     sr: f64,
     descriptors: &[Descriptor],
     settings: &DescribeSettings,
+    asked: &[f64],
 ) -> Vec<f64> {
-    let mid = mid(channels);
-    // the K-weighted power of every output, once for every loudness
-    let power = descriptors
-        .iter()
-        .any(|d| d.is_bs1770_loudness())
-        .then(|| bs1770::weighted_power(channels, sr, &settings.weights(channels.len())));
-    let power = power.as_deref().unwrap_or_default();
-    let step = bs1770::step_samples(sr);
-    let hop = hop_samples(settings, sr);
-    let envelope = envelope(&mid, hop);
-    // the first largest frame
-    let (peak_frame, peak) =
-        envelope.iter().enumerate().fold(
-            (0, 0.0_f64),
-            |best, (k, e)| if *e > best.1 { (k, *e) } else { best },
-        );
-    let seconds = |frames: usize| (frames * hop) as f64 / sr;
-    let spl = settings.spl.unwrap_or(DEFAULT_SPL);
-    let stretch = |range: Option<Range>| {
-        let (from, to) = range.map_or((0, mid.len()), |r| r.samples(sr));
-        &mid[from..to]
-    };
+    let window = Window::new(channels, sr, descriptors, settings, asked);
     descriptors
         .iter()
-        .map(|descriptor| match *descriptor {
-            Descriptor::Loudness => db(peak),
-            Descriptor::Attack => {
-                if peak > 0.0 {
-                    let frame = envelope.iter().position(|e| *e >= 0.81 * peak);
-                    frame.map_or(f64::NAN, seconds)
-                } else {
-                    f64::NAN
-                }
-            }
-            Descriptor::Decay(fall) => {
-                if peak > 0.0 {
-                    let floor = peak * 10f64.powf(-fall / 10.0);
-                    envelope[peak_frame..]
-                        .iter()
-                        .position(|e| *e <= floor)
-                        .map_or(f64::NAN, seconds)
-                } else {
-                    f64::NAN
-                }
-            }
-            Descriptor::Sustain(range) => {
-                let (from, to) = range.samples(sr);
-                let frames = frames_within(from, to, hop);
-                let count = frames.len() as f64;
-                let mean = envelope[frames].iter().sum::<f64>() / count;
-                if peak > 0.0 {
-                    db(mean) - db(peak)
-                } else {
-                    f64::NAN
-                }
-            }
-            Descriptor::Centroid(range) => centroid(stretch(range), sr, settings.fft),
-            Descriptor::Roughness(range) => roughness(stretch(range), sr, spl),
-            Descriptor::Sharpness(range) => sharpness(stretch(range), sr, spl),
-            Descriptor::Width(range) => {
-                let (from, to) = range.map_or((0, mid.len()), |r| r.samples(sr));
-                width(&channels[0][from..to], &channels[1][from..to])
-            }
-            Descriptor::Lufs => bs1770::integrated(power, sr),
-            Descriptor::LufsMomentary => bs1770::max_sliding(power, bs1770::BLOCK_STEPS * step),
-            Descriptor::LufsShort => bs1770::max_sliding(power, bs1770::SHORT_TERM_STEPS * step),
-            Descriptor::Lra => bs1770::loudness_range(power, sr),
-            Descriptor::SamplePeak => bs1770::sample_peak(channels),
-            Descriptor::TruePeak => bs1770::true_peak(channels, sr),
+        .map(|descriptor| {
+            let (from, to) = descriptor
+                .range()
+                .map_or((0, window.mid.len()), |r| r.samples(sr));
+            window
+                .over(*descriptor, from, to)
+                .unwrap_or_else(|| window.whole(*descriptor))
         })
         .collect()
+}
+
+/// A descriptor on the consecutive stretches of `--describe-every`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Followed {
+    pub descriptor: Descriptor,
+    /// Its value on each stretch; `None` outside the `A..B` it is given.
+    pub values: Vec<Option<f64>>,
+}
+
+impl Followed {
+    /// The smallest and the largest value, each with the first stretch that
+    /// has it, within 1e-6: what a constant sound differs by is rounding, and
+    /// says nothing of when. `None` when no value is a number.
+    #[must_use]
+    pub fn extremes(&self) -> Option<[(usize, f64); 2]> {
+        let numbers = || {
+            let values = self.values.iter().enumerate();
+            values.filter_map(|(k, v)| Some((k, v.filter(|v| !v.is_nan())?)))
+        };
+        let first = |extreme: f64| {
+            numbers()
+                .find(|(_, v)| *v == extreme || (v - extreme).abs() <= 1e-6)
+                .map(|(k, _)| (k, extreme))
+        };
+        let least = numbers().map(|(_, v)| v).reduce(f64::min)?;
+        let most = numbers().map(|(_, v)| v).reduce(f64::max)?;
+        Some([first(least)?, first(most)?])
+    }
+
+    /// On how many of its stretches it has no value.
+    #[must_use]
+    pub fn missing(&self) -> usize {
+        self.values.iter().flatten().filter(|v| v.is_nan()).count()
+    }
+}
+
+/// The samples of the stretch `k` of `every` seconds.
+fn stretch(k: usize, every: f64, sr: f64) -> (usize, usize) {
+    let at = |k: usize| seconds_to_samples(k as f64 * every, sr);
+    (at(k), at(k + 1))
+}
+
+/// How many whole stretches of `every` seconds `window` samples hold.
+#[must_use]
+pub fn stretches(window: usize, every: f64, sr: f64) -> usize {
+    let mut count = (window as f64 / (every * sr)) as usize + 1;
+    while count > 0 && stretch(count - 1, every, sr).1 > window {
+        count -= 1;
+    }
+    count
+}
+
+/// Checks that `descriptors` can be followed every `every` seconds over a
+/// window of `window` samples, before it renders. Call [`check`] first.
+///
+/// # Errors
+/// A duration that is not positive, is shorter than a sample or longer than
+/// the window, no descriptor that can be followed, or one whose own `A..B`
+/// holds no whole stretch.
+pub fn check_every(
+    descriptors: &[Descriptor],
+    every: f64,
+    window: usize,
+    sr: f64,
+) -> Result<(), String> {
+    if !(every.is_finite() && every > 0.0) {
+        return Err("--describe-every must be a positive number of seconds".to_owned());
+    }
+    if every * sr < 1.0 {
+        return Err(format!(
+            "--describe-every {every} is shorter than one sample at {sr} Hz"
+        ));
+    }
+    let count = stretches(window, every, sr);
+    if count == 0 {
+        return Err(format!(
+            "--describe-every {every} is longer than the window of {} s ({window} frames)",
+            window as f64 / sr
+        ));
+    }
+    let mut followed = descriptors.iter().filter(|d| d.is_followed()).peekable();
+    if followed.peek().is_none() {
+        return Err(
+            "--describe-every follows loudness, centroid, width, roughness, sharpness, pitch, \
+             clarity, lufs-momentary, lufs-short and sample-peak; none is asked"
+                .to_owned(),
+        );
+    }
+    for descriptor in followed {
+        let Some(range) = descriptor.range() else {
+            continue;
+        };
+        let (from, to) = range.samples(sr);
+        if !(0..count).any(|k| holds((from, to), stretch(k, every, sr))) {
+            return Err(format!(
+                "`{descriptor}` holds no whole stretch of --describe-every {every}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the samples `inner` lie within `outer`.
+fn holds(outer: (usize, usize), inner: (usize, usize)) -> bool {
+    outer.0 <= inner.0 && inner.1 <= outer.1
+}
+
+/// Those of `descriptors` that can be followed, on each stretch of `every`
+/// seconds of the window; the other arguments are those of [`describe`]. Call
+/// [`check_every`] first.
+#[must_use]
+pub fn follow(
+    channels: &[Vec<f64>],
+    sr: f64,
+    descriptors: &[Descriptor],
+    settings: &DescribeSettings,
+    asked: &[f64],
+    every: f64,
+) -> Vec<Followed> {
+    let window = Window::new(channels, sr, descriptors, settings, asked);
+    let whole = (0, window.mid.len());
+    let count = stretches(whole.1, every, sr);
+    descriptors
+        .iter()
+        .filter_map(|&descriptor| {
+            let bounds = descriptor.range().map_or(whole, |r| r.samples(sr));
+            let asked = asked.get(bounds.0..bounds.1).unwrap_or(&[]);
+            let shortest = descriptor.shortest(settings, asked, sr)?;
+            let values = (0..count)
+                .map(|k| {
+                    let (from, to) = stretch(k, every, sr);
+                    if !holds(bounds, (from, to)) {
+                        return None;
+                    }
+                    let missing = shortest.saturating_sub(to - from);
+                    let start = from
+                        .saturating_sub(missing / 2)
+                        .min(bounds.1.saturating_sub(shortest.max(to - from)))
+                        .max(bounds.0);
+                    let end = (start + shortest.max(to - from)).min(bounds.1);
+                    window.over(descriptor, start, end)
+                })
+                .collect();
+            Some(Followed { descriptor, values })
+        })
+        .collect()
+}
+
+/// The first largest frame of an envelope, and its energy.
+fn loudest(envelope: &[f64]) -> (usize, f64) {
+    envelope.iter().enumerate().fold(
+        (0, 0.0),
+        |best, (k, e)| if *e > best.1 { (k, *e) } else { best },
+    )
 }
 
 /// `10 log10(energy)`, `-inf` for zero.
@@ -683,7 +1001,7 @@ mod tests {
         let settings = DescribeSettings::default();
         let window = channels[0].len();
         check(&[descriptor], &settings, channels.len(), window, SR).unwrap();
-        describe(channels, SR, &[descriptor], &settings)[0]
+        describe(channels, SR, &[descriptor], &settings, &[])[0]
     }
 
     #[test]
@@ -870,7 +1188,7 @@ mod tests {
         };
         let channels = [x.clone(), x];
         check(&[Descriptor::Lufs], &settings, 2, 32_000, SR).unwrap();
-        let first = describe(&channels, SR, &[Descriptor::Lufs], &settings)[0];
+        let first = describe(&channels, SR, &[Descriptor::Lufs], &settings, &[])[0];
         assert!((first - alone).abs() < 1e-12, "{first} {alone}");
     }
 
@@ -931,7 +1249,7 @@ mod tests {
             ..DescribeSettings::default()
         };
         check(&[rough], &quieter, 1, x.len(), SR).unwrap();
-        let read = describe(std::slice::from_ref(&x), SR, &[rough], &quieter)[0];
+        let read = describe(std::slice::from_ref(&x), SR, &[rough], &quieter, &[])[0];
         assert!((read - half).abs() < 1e-6 && read < mono, "{read} {half}");
         // a stretch is what lies in it
         let late = Descriptor::Roughness(Some(Range { from: 0.5, to: 1.0 }));
@@ -984,5 +1302,139 @@ mod tests {
             ..s
         };
         assert!(check(&[Descriptor::Loudness], &tiny, 1, 32_000, SR).is_err());
+    }
+
+    /// `every` on `channels`, checked as the binary checks it.
+    fn followed(channels: &[Vec<f64>], list: &str, asked: f64, every: f64) -> Vec<Followed> {
+        let settings = DescribeSettings::default();
+        let list = parse_descriptors(list).unwrap();
+        let window = channels[0].len();
+        check(&list, &settings, channels.len(), window, SR).unwrap();
+        check_pitch(&list, &[(0..window, asked)], window, SR).unwrap();
+        check_every(&list, every, window, SR).unwrap();
+        let asked = vec![asked; window];
+        follow(channels, SR, &list, &settings, &asked, every)
+    }
+
+    #[test]
+    fn what_changes_is_seen_on_its_stretch() {
+        // 440 Hz, 60 cents flat and half as loud from 0.4 to 0.5 s
+        let mut phase = 0.0_f64;
+        let x: Vec<f64> = (0..32_000)
+            .map(|i| {
+                let low = (12_800..16_000).contains(&i);
+                phase += 440.0 * if low { (-0.05f64).exp2() } else { 1.0 } / SR;
+                (std::f64::consts::TAU * phase).sin() * if low { 0.25 } else { 0.5 }
+            })
+            .collect();
+        let all = followed(
+            &[x],
+            "pitch,clarity,loudness,sample-peak,attack",
+            440.0,
+            0.05,
+        );
+        // attack is a whole note's
+        assert_eq!(all.len(), 4);
+        assert!(all.iter().all(|f| f.values.len() == 20));
+        let [least, most] = all[0].extremes().unwrap();
+        assert!(least.0 == 8 && (least.1 + 60.0).abs() < 1.0, "{least:?}");
+        assert!(most.1.abs() < 1.0, "{most:?}");
+        for f in &all[2..] {
+            let [least, most] = f.extremes().unwrap();
+            assert!((8..10).contains(&least.0) && most.0 != 8, "{f:?}");
+            assert!((most.1 - least.1 - 6.0206).abs() < 0.1, "{f:?}");
+        }
+    }
+
+    #[test]
+    fn a_stretch_is_read_alone_or_over_the_shortest_that_can_be() {
+        let settings = DescribeSettings::default();
+        let x: Vec<f64> = (0..32_000)
+            .map(|i| (f64::from(i) * f64::from(i) * 1e-5).sin())
+            .collect();
+        let read = |list: &str, every: f64| followed(std::slice::from_ref(&x), list, 440.0, every);
+        let alone = |d: Descriptor, from: usize, to: usize| {
+            describe(&[x[from..to].to_vec()], SR, &[d], &settings, &[])[0]
+        };
+        // 0.1 s is 3200 samples, more than a transform
+        let centroid = Descriptor::Centroid(None);
+        let values = &read("centroid", 0.1)[0].values;
+        assert_eq!(values.len(), 10);
+        for (k, v) in values.iter().enumerate() {
+            assert_eq!(*v, Some(alone(centroid, k * 3200, (k + 1) * 3200)));
+        }
+        // 0.01 s is 320: 2048 around it, moved within the window at its ends
+        let values = &read("centroid", 0.01)[0].values;
+        assert_eq!(values.len(), 100);
+        assert_eq!(values[0], Some(alone(centroid, 0, 2048)));
+        assert_eq!(
+            values[50],
+            Some(alone(centroid, 16_000 - 864, 16_000 + 1184))
+        );
+        assert_eq!(values[99], Some(alone(centroid, 32_000 - 2048, 32_000)));
+        // and within its own stretch, outside which it has no value
+        let values = &read("centroid:0.2..0.4", 0.01)[0].values;
+        assert_eq!(values.iter().flatten().count(), 20);
+        assert_eq!((values[19], values[40]), (None, None));
+        assert_eq!(values[20], Some(alone(centroid, 6400, 8448)));
+        assert_eq!(values[39], Some(alone(centroid, 12_800 - 2048, 12_800)));
+    }
+
+    #[test]
+    fn stretches_are_whole_and_need_no_exact_division() {
+        assert_eq!(stretches(32_000, 0.05, SR), 20);
+        assert_eq!(stretches(31_999, 0.05, SR), 19);
+        assert_eq!(stretches(44_100, 0.1, 44_100.0), 10);
+        assert_eq!(stretches(100, 0.05, SR), 0);
+        // 0.7 / 0.1 is 6.999...
+        assert_eq!(stretches(33_600, 0.1, 48_000.0), 7);
+    }
+
+    #[test]
+    fn extremes_leave_out_what_is_no_number() {
+        let followed = |values: Vec<Option<f64>>| Followed {
+            descriptor: Descriptor::Loudness,
+            values,
+        };
+        let f = followed(vec![None, Some(f64::NAN), Some(2.0), Some(-1.0), Some(2.0)]);
+        assert_eq!(f.extremes(), Some([(3, -1.0), (2, 2.0)]));
+        assert_eq!(f.missing(), 1);
+        assert_eq!(followed(vec![None, Some(f64::NAN)]).extremes(), None);
+        // the first of values that rounding alone tells apart
+        let f = followed(vec![Some(1.0 + 1e-12), Some(1.0), Some(1.0 + 2e-12)]);
+        assert_eq!(f.extremes(), Some([(0, 1.0), (0, 1.0 + 2e-12)]));
+        let silent = f64::NEG_INFINITY;
+        let f = followed(vec![Some(-3.0), Some(silent), Some(silent)]);
+        assert_eq!(f.extremes(), Some([(1, silent), (0, -3.0)]));
+    }
+
+    #[test]
+    fn refuses_what_cannot_be_followed() {
+        let every = |list: &str, every: f64| {
+            check_every(&parse_descriptors(list).unwrap(), every, 32_000, SR)
+        };
+        assert!(every("loudness,attack", 0.05).is_ok());
+        for (list, seconds) in [
+            ("attack,decay,lufs,true-peak", 0.05),
+            ("loudness", 0.0),
+            ("loudness", f64::NAN),
+            ("loudness", 1e-6),
+            ("loudness", 1.5),
+            ("centroid:0.21..0.29", 0.1),
+        ] {
+            assert!(every(list, seconds).is_err(), "{list} {seconds}");
+        }
+        let pitch = parse_descriptors("pitch:0.1..0.15").unwrap();
+        // 0.1..0.15 s is 3200..4800
+        let checked =
+            |asked: &[(std::ops::Range<usize>, f64)]| check_pitch(&pitch, asked, 32_000, SR);
+        assert!(checked(&[(0..32_000, 440.0)]).is_ok());
+        assert!(checked(&[(0..4000, 440.0), (4000..32_000, 41.0)]).is_err());
+        assert!(checked(&[(0..32_000, 0.0), (0..32_000, 1.0)]).is_err());
+        assert!(checked(&[]).is_err());
+        // what is asked before and after its stretch does not count
+        let around = [(0..3200, 41.0), (3200..4800, 440.0), (4800..32_000, 41.0)];
+        assert!(checked(&around).is_ok());
+        assert!(checked(&[(0..3200, 440.0), (4800..32_000, 440.0)]).is_err());
     }
 }

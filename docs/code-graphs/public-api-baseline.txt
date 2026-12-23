@@ -911,6 +911,8 @@ fn ControlMap::iter
 fn ControlMap::len
 fn ControlMap::resolve
 fn ControlMap::writable
+fn Descriptor::is_followed
+fn Descriptor::needs_pitch
 fn EvalProgram::arity_source
 fn EvalProgram::explain
 fn EvalProgram::expr_line
@@ -927,6 +929,8 @@ fn Factory::engine
 fn Factory::sha_key
 fn FdScheme::name
 fn FdScheme::within
+fn Followed::extremes
+fn Followed::missing
 fn Grid::best_assignments
 fn Grid::frequencies
 fn Grid::parse
@@ -1014,6 +1018,8 @@ fn Write::range_error
 fn cache_status
 fn cartesian
 fn check
+fn check_every
+fn check_pitch
 fn compare
 fn csv_field
 fn describe
@@ -1025,6 +1031,7 @@ fn factory_status
 fn fade_in
 fn fade_out
 fn fd_check
+fn follow
 fn frame_line
 fn get_free_voice
 fn get_playing_voice
@@ -1051,6 +1058,7 @@ fn set_complete_error_color
 fn set_engine
 fn sfdr_db
 fn shift_for
+fn stretches
 fn tail_energy_fraction
 fn thd_db
 fn train
@@ -1096,6 +1104,7 @@ struct Disagreement
 struct EvalProgram
 struct Factory
 struct FdCheck
+struct Followed
 struct Grid
 struct Located
 struct NumberFormat

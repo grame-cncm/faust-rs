@@ -1,0 +1,7 @@
+$ faustprobe --double -n 8820 --describe centroid:0.11..0.19 --describe-every 0.1 tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `centroid:0.11..0.19` holds no whole stretch of --describe-every 0.1
+

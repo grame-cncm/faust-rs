@@ -1,0 +1,13 @@
+$ faustprobe --double --nvoices 2 --note 69@0 -n 8820 --quiet --describe pitch,loudness --describe-pitch 440 --describe-every 0.1 tests/output/dsp/synth.dsp
+exit=0
+--- stdout
+# frames=8820 sr=44100 nvoices=2 active_voices=1 window=0..8820 (8820 frames)
+# out0: peak=0.3047730107640893 rms=0.17242956125865136 dc=0.0006172536766110533 finite=yes peak_at=2204
+# describe pitch=-0.3919013635471724 loudness=-14.892027062709408
+# every 0 0..0.1 pitch=-0.39184951224350506 loudness=-14.892027062709412
+# every 1 0.1..0.2 pitch=-0.3918495122433128 loudness=-14.892027062709408
+# every pitch: min=-0.39184951224350506 at 0, max=-0.3918495122433128 at 0
+# every loudness: min=-14.892027062709412 at 0, max=-14.892027062709408 at 0
+
+--- stderr
+

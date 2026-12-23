@@ -1,0 +1,13 @@
+$ faustprobe --double --in sine:440 -n 8820 --quiet --set cutoff=435 --at 4410 cutoff=30 --at 20000 cutoff=20 --describe pitch:0..0.05 --describe-pitch cutoff --describe-every 0.05 tests/output/dsp/filt.dsp
+exit=0
+--- stdout
+# frames=8820 sr=44100 window=0..8820 (8820 frames)
+# out0: peak=0.9912729325266216 rms=0.49241303256028135 dc=0.0034911550394905746 finite=yes peak_at=151
+# out1: peak=1.412817064374035 rms=0.6156712172758732 dc=0.011284732538596002 finite=yes peak_at=4434
+# describe pitch:0..0.05=19.785474325165197
+# every 0 0..0.05 pitch:0..0.05=19.785474325165197
+# every pitch:0..0.05: min=19.785474325165197 at 0, max=19.785474325165197 at 0
+# bargraph /filt/level=0.004115622861408492
+
+--- stderr
+

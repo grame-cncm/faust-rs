@@ -1,0 +1,7 @@
+$ faustprobe --double --nvoices 2 --note 69@0 --describe pitch --describe-pitch freq tests/output/dsp/synth.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --describe-pitch `freq` is not a frequency in Hz: with --nvoices, every voice has its own controls
+

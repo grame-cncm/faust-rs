@@ -1,0 +1,7 @@
+$ faustprobe --double --describe clarity --describe-pitch 7000 tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `clarity` follows a pitch asked from 20 Hz to 5 kHz; none is
+

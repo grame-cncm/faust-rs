@@ -1,0 +1,7 @@
+$ faustprobe --double -n 8820 --describe pitch:0..0.03 --describe-pitch 41.2 tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `pitch:0..0.03` covers 1323 samples; the lowest pitch asked needs 4078
+

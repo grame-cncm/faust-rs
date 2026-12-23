@@ -1,0 +1,7 @@
+$ faustprobe --double --describe loudness --describe-pitch 440 tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --describe-pitch is the pitch `pitch` and `clarity` compare the render with; neither is asked
+

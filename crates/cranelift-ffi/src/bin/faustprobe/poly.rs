@@ -139,12 +139,14 @@ pub(crate) fn run_poly(args: &Args) -> Result<(), String> {
     let fixed = assignments(&args.sets)?;
     let schedule = build_schedule(args)?;
     let clamped = check_writes(args, &poly, &fixed, &schedule, &axes)?;
-    let measures = Measures::prepare(
+    let mut measures = Measures::prepare(
         args,
         poly.outputs(),
         args.render.saturating_sub(args.skip),
         poly.sample_rate(),
     )?;
+    // one pitch for every render, whatever the point of a sweep
+    measures.ask(args.describe_pitch.as_deref(), None)?;
 
     let spec = PolyRenderSpec {
         frames: args.render,
@@ -239,7 +241,7 @@ pub(crate) fn run_poly(args: &Args) -> Result<(), String> {
     }
 
     let notes = silence_notes(&stats, &schedule, &spec.input, &poly);
-    let measured = measures.measure(&stats, &collected);
+    let measured = measures.measure(&stats, &collected, 0);
     let said = Said {
         args,
         poly: &poly,
@@ -348,9 +350,7 @@ impl Said<'_> {
         if let Some((name, values)) = self.measures.reduced_json(self.measured) {
             document.insert(name, values);
         }
-        if let Some(described) = self.measures.described_json(self.measured) {
-            document.insert("describe".to_owned(), described);
-        }
+        self.measures.describe_into(&mut document, self.measured);
         if !self.clamped.is_empty() {
             document.insert(
                 "clamped".to_owned(),
@@ -516,7 +516,7 @@ impl Sweep<'_> {
         ) {
             return Err(failure);
         }
-        let measured = self.measures.measure(&stats, &collected);
+        let measured = self.measures.measure(&stats, &collected, 0);
         Ok((stats, measured))
     }
 
@@ -566,9 +566,7 @@ impl Sweep<'_> {
         } else {
             entry.insert("channels".to_owned(), channels_json(stats));
         }
-        if let Some(described) = self.measures.described_json(measured) {
-            entry.insert("describe".to_owned(), described);
-        }
+        self.measures.describe_into(&mut entry, measured);
         if let Some(timing) = &stats.timing {
             entry.insert("timing".to_owned(), timing_json(timing));
         }

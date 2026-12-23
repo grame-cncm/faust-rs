@@ -1,0 +1,10 @@
+$ faustprobe --double --in white:1 -n 8192 --quiet --describe pitch,clarity --describe-pitch 440 tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+# frames=8192 sr=44100 window=0..8192 (8192 frames)
+# out0: peak=0.49998451280679523 rms=0.28860262796853364 dc=-0.002427418858684339 finite=yes peak_at=1471
+# describe pitch=NaN clarity=0.06815353676601237
+# note: pitch is NaN: no clear pitch within 120 cents of the one asked
+
+--- stderr
+

@@ -1,0 +1,7 @@
+$ faustprobe --double -n 8820 --describe loudness --describe-every 0.5 tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --describe-every 0.5 is longer than the window of 0.2 s (8820 frames)
+

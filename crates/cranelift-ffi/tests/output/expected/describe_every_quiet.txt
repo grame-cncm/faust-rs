@@ -1,0 +1,18 @@
+$ faustprobe --double --in sine:440 -n 8820 --quiet --at 4410 cutoff=200 --describe pitch:0.05..0.2,loudness,sample-peak,attack --describe-pitch 435 --describe-every 0.05 tests/output/dsp/filt.dsp
+exit=0
+--- stdout
+# frames=8820 sr=44100 window=0..8820 (8820 frames)
+# out0: peak=1.0889181944690227 rms=0.5560771491863647 dc=0.002533353671028955 finite=yes peak_at=83
+# out1: peak=0.9297555391394496 rms=0.49759322637082676 dc=-0.00018227914453206468 finite=yes peak_at=4428
+# describe pitch:0.05..0.2=19.786518640031552 loudness=-7.897304076938036 sample-peak=0.7399050877660582 attack=0.0
+# every 0 0..0.05 loudness=-7.897304076938037 sample-peak=0.7399050877660582
+# every 1 0.05..0.1 pitch:0.05..0.2=19.78543895024287 loudness=-7.897304076938036 sample-peak=0.7355191450181711
+# every 2 0.1..0.15 pitch:0.05..0.2=19.78559496531087 loudness=-11.793199948218573 sample-peak=-0.6326245119093671
+# every 3 0.15..0.2 pitch:0.05..0.2=19.786518492435683 loudness=-12.214898243045027 sample-peak=-0.8152885300087409
+# every pitch:0.05..0.2: min=19.78543895024287 at 0.05, max=19.786518492435683 at 0.15
+# every loudness: min=-12.214898243045027 at 0.15, max=-7.897304076938036 at 0
+# every sample-peak: min=-0.8152885300087409 at 0.15, max=0.7399050877660582 at 0
+# bargraph /filt/level=0.19263728118988738
+
+--- stderr
+

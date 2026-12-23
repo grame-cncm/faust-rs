@@ -1,0 +1,11 @@
+$ faustprobe --double --in sine:440 -n 8820 --sweep cutoff=220,435,1000 --describe pitch,loudness --describe-pitch cutoff --describe-every 0.05 tests/output/dsp/filt.dsp
+exit=0
+--- stdout
+cutoff,pitch,loudness,pitch_min,pitch_min_at,pitch_max,pitch_max_at,pitch_missing,loudness_min,loudness_min_at,loudness_max,loudness_max_at,loudness_missing
+220,1200.000239465898,-13.087341987465905,1200.000698450336,0.05,1200.0021943792883,0.0,0,-13.094497735515354,0.0,-13.087341987465905,0.05,0
+435,19.78591055348419,-12.028689725196424,19.785471623236944,0.05,19.785474325165197,0.0,0,-12.205547953113626,0.05,-12.028689725196424,0.0,0
+1000,NaN,-7.897304076938035,NaN,NaN,NaN,NaN,4,-7.897304076938038,0.0,-7.897304076938035,0.0,0
+
+--- stderr
+# note: pitch is NaN at 1 of 3 point(s): no clear pitch within 120 cents of the one asked
+

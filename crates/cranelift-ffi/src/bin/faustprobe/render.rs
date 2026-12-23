@@ -25,7 +25,7 @@ use cranelift_ffi::probe::timing::{Passes, Timing};
 
 use crate::cli::{Args, Format, NonFinite, refuse};
 use crate::failure::{NonFiniteRender, failure_context, render_failure, written_by};
-use crate::measure::{Measured, Measures};
+use crate::measure::{Measured, Measures, Writes};
 use crate::report::{
     Sink, TotalTiming, channel_lines, channels_json, controls_json, describe_program, document,
     json_number, passes_json, passes_line, print_controls, print_json, render_time_lines,
@@ -105,7 +105,7 @@ impl<'a> Plan<'a> {
         impulse_test: bool,
     ) -> Result<Self, String> {
         let (axes, points) = sweep_points(args)?;
-        let measures = Measures::prepare(
+        let mut measures = Measures::prepare(
             args,
             probe.outputs(),
             args.render.saturating_sub(args.skip),
@@ -153,6 +153,15 @@ impl<'a> Plan<'a> {
             check_value(probe.controls(), path, value, args.clamp, &mut clamps.fixed)?;
         }
         clamps.check_axes(probe.controls(), &axes, args.clamp)?;
+        measures.ask(
+            args.describe_pitch.as_deref(),
+            Some(&Writes {
+                controls: probe.controls(),
+                fixed: &fixed,
+                points: &points,
+                schedule: &schedule,
+            }),
+        )?;
         if args.bargraphs && args.format == Format::Ir {
             return Err("--bargraphs cannot be combined with --format ir".to_owned());
         }
@@ -313,7 +322,7 @@ impl Run<'_> {
         let mut non_finite_renders = 0usize;
 
         for (row, point) in plan.points.iter().enumerate() {
-            let rendered = self.render_point(point)?;
+            let rendered = self.render_point(row, point)?;
             if rendered.non_finite.is_some() {
                 non_finite_renders += 1;
             }
@@ -454,9 +463,9 @@ impl Run<'_> {
         }
     }
 
-    /// Renders one point from a cleared instance, streaming its rows, and
-    /// fails if the render does.
-    fn render_point<'r>(&'r self, point: &Point) -> Result<Rendered<'r>, String> {
+    /// Renders one point, the `row`th, from a cleared instance, streaming its
+    /// rows, and fails if the render does.
+    fn render_point<'r>(&'r self, row: usize, point: &Point) -> Result<Rendered<'r>, String> {
         let (args, plan, probe) = (self.args, &self.plan, self.probe);
         // `--repeat N`: N - 1 passes timed only, before the render that is
         // reported, each from the same state
@@ -576,7 +585,7 @@ impl Run<'_> {
         } else {
             Vec::new()
         };
-        let measured = plan.measures.measure(&stats, &collected);
+        let measured = plan.measures.measure(&stats, &collected, row);
         Ok(Rendered {
             stats,
             collected,
@@ -669,9 +678,7 @@ impl Run<'_> {
         if self.plan.segment.is_some() {
             entry.insert("segments".to_owned(), segments_json(&rendered.segments));
         }
-        if let Some(described) = measures.described_json(&rendered.measured) {
-            entry.insert("describe".to_owned(), described);
-        }
+        measures.describe_into(&mut entry, &rendered.measured);
         if !rendered.bargraphs.is_empty() {
             let mut shown = serde_json::Map::new();
             for (path, value) in &rendered.bargraphs {

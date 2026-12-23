@@ -47,8 +47,11 @@
 //! - [`roughness`] and [`sharpness`] — the psychoacoustic models of
 //!   `--describe roughness, sharpness` (Daniel & Weber 1997, asper; DIN 45692,
 //!   acum), on the frames of [`psychoacoustics`]; FFI-free.
+//! - [`pitch`] — the pitch played against the pitch asked (`--describe pitch,
+//!   clarity`); FFI-free.
 //! - [`describe`] — what a render sounds like: loudness, envelope times,
-//!   centroid, width, roughness, sharpness (`--describe`); FFI-free.
+//!   centroid, width, roughness, sharpness, pitch (`--describe`), over the
+//!   window or followed in time (`--describe-every`); FFI-free.
 //! - [`number`] — the text of a number: round-trip at the program's width.
 //! - [`eval`] — `--eval`: expressions evaluated in a file's scope.
 //! - [`compare`] — two renders compared, first differing frame first; FFI-free.
@@ -73,6 +76,7 @@ pub mod eval;
 pub mod freqresp;
 pub mod number;
 pub mod params;
+pub(crate) mod pitch;
 pub mod poly;
 pub mod protocol;
 pub(crate) mod psychoacoustics;

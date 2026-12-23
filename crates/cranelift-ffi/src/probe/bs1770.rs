@@ -243,10 +243,10 @@ pub(crate) fn loudness_range(power: &[f64], sr: f64) -> f64 {
 /// The largest sample magnitude over every output, dBFS (`-inf` when
 /// silent).
 #[must_use]
-pub(crate) fn sample_peak(channels: &[Vec<f64>]) -> f64 {
+pub(crate) fn sample_peak(channels: &[impl AsRef<[f64]>]) -> f64 {
     let peak = channels
         .iter()
-        .flatten()
+        .flat_map(AsRef::as_ref)
         .fold(0.0_f64, |m, v| m.max(v.abs()));
     20.0 * peak.log10()
 }

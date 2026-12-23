@@ -80,7 +80,7 @@ Options:
       --f0 <HZ>
           Fundamental in Hz for `--reduce sfdr` / `--reduce thd`
       --describe <LIST>
-          Describe each render: `loudness`, `attack`, `decay[:DB]`, `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`, `roughness[:A..B]`, `sharpness[:A..B]`, `lufs`, `lufs-momentary`, `lufs-short`, `lra`, `sample-peak`, `true-peak`, separated by commas
+          Describe each render: `loudness`, `attack`, `decay[:DB]`, `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`, `roughness[:A..B]`, `sharpness[:A..B]`, `pitch[:A..B]`, `clarity[:A..B]`, `lufs`, `lufs-momentary`, `lufs-short`, `lra`, `sample-peak`, `true-peak`, separated by commas
       --lufs-weights <G0,G1,...>
           BS.1770 weight of each output for `lufs`, `lufs-momentary`, `lufs-short` and `lra`, one per output, separated by commas
       --describe-hop <SECONDS>
@@ -89,6 +89,10 @@ Options:
           Transform length of `--describe centroid`, a power of two [default: 2048]
       --describe-spl <DB>
           Sound pressure level at which `--describe roughness` and `sharpness` hear a signal of RMS 1 (0 dBFS as `loudness` counts it), dB; default 94, a sample read as a pressure in pascals
+      --describe-pitch <HZ|PATH>
+          The pitch `--describe pitch` and `clarity` compare the render with: a frequency in Hz, or the control that asks for it, followed through `--set`, a sweep and `--at`
+      --describe-every <SECONDS>
+          Also follow `--describe` in time: its values on consecutive stretches of SECONDS of the window, and when each is the lowest and the highest
       --at <FRAME> <PATH=VALUE>
           Set a control at an exact frame: `--at FRAME PATH=VALUE` (repeatable)
       --note <PITCH[:VEL]@ON[..OFF]>

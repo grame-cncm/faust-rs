@@ -1,0 +1,17 @@
+$ faustprobe --double --in impulse -n 8820 --quiet --describe pitch,clarity,centroid --describe-pitch 440 --describe-every 0.1 tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+# frames=8820 sr=44100 window=0..8820 (8820 frames)
+# out0: peak=0.5 rms=0.0053239713749995 dc=5.668934240362812e-5 finite=yes peak_at=0
+# describe pitch=NaN clarity=0.0 centroid=NaN
+# note: pitch is NaN: no clear pitch within 120 cents of the one asked
+# note: centroid is NaN: its stretch holds no energy above the second bin
+# every 0 0..0.1 pitch=NaN clarity=0.0 centroid=NaN
+# every 1 0.1..0.2 pitch=NaN clarity=NaN centroid=NaN
+# note: pitch is NaN on 2 of 2 stretch(es): no clear pitch within 120 cents of the one asked
+# every clarity: min=0.0 at 0, max=0.0 at 0
+# note: clarity is NaN on 1 of 2 stretch(es): its stretch is silent, or asks no steady pitch
+# note: centroid is NaN on 2 of 2 stretch(es): its stretch holds no energy above the second bin
+
+--- stderr
+

@@ -367,8 +367,9 @@ pub(crate) struct Args {
 
     /// Describe each render: `loudness`, `attack`, `decay[:DB]`,
     /// `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`,
-    /// `roughness[:A..B]`, `sharpness[:A..B]`, `lufs`, `lufs-momentary`,
-    /// `lufs-short`, `lra`, `sample-peak`, `true-peak`, separated by commas.
+    /// `roughness[:A..B]`, `sharpness[:A..B]`, `pitch[:A..B]`,
+    /// `clarity[:A..B]`, `lufs`, `lufs-momentary`, `lufs-short`, `lra`,
+    /// `sample-peak`, `true-peak`, separated by commas.
     ///
     /// Computed on the window (after `--skip`), times in seconds from its
     /// first frame, on the mid (the mean of the outputs), in envelope frames
@@ -388,6 +389,12 @@ pub(crate) struct Args {
     /// the loudness of ISO 532-1, 1 for a critical band of noise at 1 kHz and
     /// 60 dB SPL. Both are means over frames of 200 ms, and depend on the
     /// level the render is heard at, `--describe-spl`.
+    ///
+    /// `pitch` is how far the mid plays from the pitch `--describe-pitch` asks,
+    /// in cents: the period at which it repeats best within 120 cents of the
+    /// one asked, every 5 ms, and the median of those that are clear. An octave
+    /// above reads +1200. `clarity` is how well it repeats there, 1 for a
+    /// periodic sound and 0 for one without that pitch, the mean.
     ///
     /// `loudness` is not BS.1770 loudness. The ITU-R BS.1770 / EBU R 128
     /// measures read every output, K-weighted from the window's first frame,
@@ -445,6 +452,32 @@ pub(crate) struct Args {
         requires = "describe"
     )]
     pub(crate) describe_spl: Option<f64>,
+
+    /// The pitch `--describe pitch` and `clarity` compare the render with: a
+    /// frequency in Hz, or the control that asks for it, followed through
+    /// `--set`, a sweep and `--at`.
+    ///
+    /// A control named `key`, `note` or `midi` holds a MIDI key (69 is 440 Hz),
+    /// any other a frequency in Hz; `midi:PATH` or `hz:PATH` says otherwise.
+    /// With `--nvoices`, a frequency only.
+    #[arg(long = "describe-pitch", value_name = "HZ|PATH", requires = "describe")]
+    pub(crate) describe_pitch: Option<String>,
+
+    /// Also follow `--describe` in time: its values on consecutive stretches
+    /// of SECONDS of the window, and when each is the lowest and the highest.
+    ///
+    /// What a figure over a whole note hides: where a note loses its pitch, or
+    /// when it is rough. Each value is the descriptor's on that stretch alone,
+    /// or over the shortest it can be read on, centred there (200 ms for
+    /// `roughness` and `sharpness`, one transform for `centroid`, 400 ms and 3 s
+    /// for `lufs-momentary` and `lufs-short`). `attack`, `decay`, `sustain`, `lufs`,
+    /// `lra` and `true-peak` are not followed. A single render prints an
+    /// `# every` line per stretch, then one per descriptor with its `min` and
+    /// `max`; a sweep's rows get `_min`, `_min_at`, `_max`, `_max_at` and
+    /// `_missing` columns, times in seconds from the window's start, `_missing`
+    /// the number of stretches without a value; JSON a `describe_every` object.
+    #[arg(long = "describe-every", value_name = "SECONDS", requires = "describe")]
+    pub(crate) describe_every: Option<f64>,
 
     /// Set a control at an exact frame: `--at FRAME PATH=VALUE` (repeatable).
     ///
@@ -685,7 +718,8 @@ pub(crate) struct Args {
             "input", "skip", "every", "list_params", "bargraphs", "quiet", "precision",
             "out", "compare", "reference", "tolerance", "rel_tolerance",
             "compare_outputs", "checks", "fail_above", "sweeps", "points", "reduce", "f0",
-            "describe", "describe_hop", "describe_fft", "describe_spl", "lufs_weights", "ats",
+            "describe", "describe_hop", "describe_fft", "describe_spl", "describe_pitch",
+            "describe_every", "lufs_weights", "ats",
             "notes", "chords", "nvoices", "effect", "voice_stop_level", "train",
             "loss_lane", "grad_lane", "optimizer", "lr", "blocks", "reset_per_block",
             "fd_check", "fd_step", "fd_tolerance", "train_verbose", "time", "freqresp",

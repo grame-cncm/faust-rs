@@ -693,6 +693,11 @@ render with a few descriptors, separated by commas:
 | `width[:A..B]` | `10 log10(Σ(x0-x1)²) - 10 log10(Σ(x0+x1)²)` over `[A, B)` s, dB; two outputs only |
 | `roughness[:A..B]` | how much it beats too fast to be followed (20 to 250 Hz), asper; see [below](#roughness-and-sharpness) |
 | `sharpness[:A..B]` | how much of its loudness lies high, acum; see [below](#roughness-and-sharpness) |
+| `pitch[:A..B]` | how far it plays from the pitch asked, cents; see [below](#the-pitch-played-against-the-pitch-asked) |
+| `clarity[:A..B]` | how clear that pitch is, 0 to 1; see [below](#the-pitch-played-against-the-pitch-asked) |
+
+Each is one number for the window; `--describe-every` gives them
+[in time](#in-time---describe-every).
 
 The definitions, which every number depends on:
 
@@ -729,7 +734,7 @@ that does not have two outputs, a stretch beyond the window or holding no
 whole frame, a `centroid` stretch shorter than one transform. `--describe` is
 not taken by `--freqresp`, `--train` or the impulse-test protocol.
 
-Except `roughness` and `sharpness`, these are the descriptors of the `faust-elements` sound atlas
+Except `roughness`, `sharpness`, `pitch` and `clarity`, these are the descriptors of the `faust-elements` sound atlas
 (`scripts/gen_atlas.mjs`, `describe()`), with its hop, window and bands. Its
 first 124 points, rendered with `--points` in single precision as the page's
 wasm renders them (voice and body as one program, `process = e.process :
@@ -818,6 +823,106 @@ in a steady 100 Hz sine. Definitions, tables and sources are in
 What cannot be measured is refused before any render: a stretch shorter than
 200 ms, `--describe-spl` without one of the two. A stretch in which nothing is
 heard is `NaN`, with a `# note:`.
+
+### The pitch played against the pitch asked
+
+`--reduce f0` finds the strongest bin of a spectrum, whatever was asked. An
+instrument is asked a pitch, and what goes wrong (a string that is flat under
+a heavy bow, a waveguide whose filters detune it, a note that jumps to its
+octave) is a distance from that pitch. `--describe-pitch` gives the pitch asked:
+
+- a frequency in Hz, `--describe-pitch 440`;
+- or the control that asks for it, `--describe-pitch freq`, a path or its end as
+  for `--set`: its values are followed through `--set`, `--sweep`, `--points`
+  and `--at`. A control named `key`, `note` or `midi` holds a MIDI key (69 is
+  440 Hz), any other a frequency in Hz; `midi:PATH` or `hz:PATH` says otherwise.
+  With `--nvoices`, where every voice has its own controls, a frequency only.
+
+A pitch asked by a bargraph or an expression (a glide, a vibrato) is not taken:
+set the vibrato to 0, or measure where it is steady.
+
+- **`pitch`**, in cents: every 5 ms, a window of 18 ms or 2.2 periods, the
+  longer, is compared with the sound one period later (several for a note
+  above 400 Hz, 2.5 ms at least) by the normalised square difference of McLeod
+  & Wyvill (*A smarter way to find pitch*, ICMC 2005). The pitch is the lag of
+  the deepest dip within 120 cents of the one asked, between samples by a
+  parabola. The value is the median of the windows of clarity 0.8 or more.
+- **`clarity`**: 1 minus the difference at that dip, the mean of all the
+  windows. 1 is a sound that repeats exactly; a noise `N` dB below it reads
+  `1 - 1 / (1 + 10^(N/10))`: 0.99 at 20 dB, 0.91 at 10 dB, 0.76 at 5 dB; 0 is a
+  sound that has not that pitch at all. Above 1.5 kHz a period holds few
+  samples and a perfect sound may read down to 0.95.
+
+A sound an octave above also repeats at the period asked: it reads +1200, a
+twelfth +1902 (harmonics 2, 3 and 5). One an octave below, or more than 120
+cents away, has no clear pitch there: `NaN`, with a low `clarity`. Silence
+(below -120 dBFS), a pitch asked outside 20 Hz to 5 kHz, and the few windows that
+hold a change of the pitch asked are left out.
+
+The error is under 2 cents from 41 Hz to 4.2 kHz at 44.1, 48 and 192 kHz. It is
+the measure of `faustcheck`'s suite `pitch`, which plays the notes of an
+instrument and judges them; here it is a number to look at, sweep or fit.
+
+A stretch shorter than one comparison of the lowest pitch asked in it is refused
+(93 ms at 41 Hz, 24 ms at 440 Hz), and so are `pitch` without `--describe-pitch` and
+the reverse.
+
+### In time: `--describe-every`
+
+A median over a note does not see its first 80 ms, nor a string that loses its
+pitch for a moment. `--describe-every SECONDS` also gives each descriptor on the
+consecutive stretches of that length, from the window's start:
+
+```
+$ faustprobe --double --sr 48000 -n 14400 --in zero --quiet --describe pitch,clarity --describe-pitch freq --describe-every 0.05 late.dsp
+# frames=14400 sr=48000 window=0..14400 (14400 frames)
+# out0: peak=0.19911455836515224 rms=0.11503339823964014 dc=-0.0007276137742931646 finite=yes peak_at=0
+# describe pitch=0.23373529988495373 clarity=0.9959825736765473
+# every 0 0..0.05 pitch=-60.22490167965512 clarity=0.9997475755830523
+# every 1 0.05..0.1 pitch=-60.096098656260516 clarity=0.9700520838990071
+# every 2 0.1..0.15 pitch=0.30365434203569863 clarity=0.9994998546750284
+# every 3 0.15..0.2 pitch=0.30365434202724306 clarity=0.9994998546750364
+# every 4 0.2..0.25 pitch=0.30365434201878755 clarity=0.9994998546750441
+# every 5 0.25..0.3 pitch=0.30365434200956326 clarity=0.9994998546750533
+# every pitch: min=-60.22490167965512 at 0, max=0.30365434203569863 at 0.1
+# every clarity: min=0.9700520838990071 at 0.05, max=0.9997475755830523 at 0
+```
+
+(`late.dsp` starts 60 cents flat and reaches its pitch after 80 ms.)
+
+- A value is the descriptor's own definition on that stretch alone. One that
+  needs more is read over the shortest it can be, centred on the stretch
+  and moved within the window at its ends: `--describe-fft` samples for
+  `centroid`, 200 ms for `roughness` and `sharpness`, 400 ms and 3 s for
+  `lufs-momentary` and `lufs-short`, one comparison of the lowest pitch asked for
+  `pitch` and `clarity`. A change then shows a little before and after it is.
+- `loudness`, `centroid`, `width`, `roughness`, `sharpness`, `pitch`, `clarity`,
+  `lufs-momentary`, `lufs-short` and `sample-peak` are followed. `attack`,
+  `decay`, `sustain`, `lufs` and `lra` describe a whole note or programme, and
+  `true-peak` reads across stretches: they keep their one value, and
+  `--describe-every` with nothing else is refused.
+- A descriptor given its own stretch (`pitch:0.1..1`, past the attack) is followed
+  on the stretches that lie within it, and has no value elsewhere.
+- `min` and `max` are the smallest and the largest value, `at` the start of the
+  first stretch that has it (within 1e-6), in seconds from the window's start; a
+  `# note:` says on how many stretches there was no value.
+
+In a sweep, a followed descriptor adds the columns `_min`, `_min_at`, `_max`,
+`_max_at` and `_missing`, the number of stretches without a value: the worst of
+a note, for each setting.
+
+```
+$ faustprobe --double --sr 48000 -n 14400 --in zero --sweep cents=0,-30,-200 --describe pitch --describe-pitch freq --describe-every 0.05 late.dsp
+cents,pitch,pitch_min,pitch_min_at,pitch_max,pitch_max_at,pitch_missing
+0,0.31307746701447453,0.3130774669702752,0.0,0.31307746701447453,0.0,0
+-30,0.2705562199937868,-30.018296108259385,0.0,0.29141719493236173,0.1,0
+-200,0.2835722063484002,0.28357220632687674,0.1,0.2835722063530124,0.1,2
+```
+
+Read `_missing` with the others: the last row looks right but for its two
+stretches with no clear pitch, 200 cents away from the one asked. JSON runs get
+a `describe_every` object: `seconds`, `at` (the start of each stretch) and, per
+descriptor, `values` (`null` for none) and the same five figures.
 
 ### Loudness: ITU-R BS.1770 and EBU R 128
 
@@ -950,8 +1055,9 @@ gate a build: level, offset, dominant frequency, aliasing, distortion, and any
 of them across a parameter sweep.
 
 `--describe` (§7) adds a few numbers per render that are not per channel:
-level, envelope times, brightness, width, the measures of what a sound is
-rather than of what a channel holds.
+level, envelope times, brightness, width, pitch, the measures of what a sound is
+rather than of what a channel holds; `--describe-every` gives the same few
+numbers in time.
 
 What it does not cover is anything needing a *vector*. Comparing a hundred
 partials against a predicted curve, or tracking each of their decay slopes over

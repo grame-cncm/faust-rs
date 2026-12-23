@@ -1,0 +1,92 @@
+$ faustprobe --double --in sine:440 -n 8820 --format json --describe centroid,pitch:0.1..0.2 --describe-pitch hz:cutoff --set cutoff=435 --describe-every 0.05 tests/output/dsp/filt.dsp
+exit=0
+--- stdout
+{
+  "dsp": "tests/output/dsp/filt.dsp",
+  "frames": 8820,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "reduce": null,
+  "runs": [
+    {
+      "bargraphs": {
+        "/filt/level": 0.9847552171887265
+      },
+      "channels": [
+        {
+          "dc": 0.0019048639069645257,
+          "peak": 0.9912729325266216,
+          "peak_at": 151,
+          "rms": 0.6975933397809875,
+          "subnormal": 0,
+          "subnormal_at": null
+        },
+        {
+          "dc": -0.0009426738029949928,
+          "peak": 0.7210881268887614,
+          "peak_at": 63,
+          "rms": 0.5021546037986248,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "describe": {
+        "centroid": 439.99982474554855,
+        "pitch:0.1..0.2": 19.785723696242727
+      },
+      "describe_every": {
+        "at": [
+          0.0,
+          0.05,
+          0.1,
+          0.15
+        ],
+        "descriptors": {
+          "centroid": {
+            "max": 440.00000398946605,
+            "max_at": 0.05,
+            "min": 439.99876285956594,
+            "min_at": 0.0,
+            "missing": 0,
+            "values": [
+              439.99876285956594,
+              440.000003989466,
+              440.00000398946605,
+              440.00000398946594
+            ]
+          },
+          "pitch:0.1..0.2": {
+            "max": 19.785471623240365,
+            "max_at": 0.1,
+            "min": 19.785471623236944,
+            "min_at": 0.1,
+            "missing": 0,
+            "values": [
+              null,
+              null,
+              19.785471623240365,
+              19.785471623236944
+            ]
+          }
+        },
+        "seconds": 0.05
+      },
+      "set": {},
+      "window": {
+        "frames": 8820,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 44100
+}
+
+--- stderr
+

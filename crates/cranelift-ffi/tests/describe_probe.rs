@@ -359,7 +359,7 @@ fn one_output_of_two_equal_ones_is_three_db_softer() {
             "lufs",
         ];
         args.extend_from_slice(extra);
-        let (ok, stdout, stderr) = probe_source("tech3341_case_1", TECH3341_CASE_1, &args);
+        let (ok, stdout, stderr) = probe_source("tech3341_case_1_weights", TECH3341_CASE_1, &args);
         assert!(ok, "{stderr}");
         number(&json(&stdout)["runs"][0]["describe"]["lufs"])
     };
@@ -483,4 +483,161 @@ fn a_sound_not_heard_says_why_it_has_no_roughness() {
     );
     assert!(stdout.contains("threshold of hearing"), "{stdout}");
     assert!(stdout.contains("no loudness"), "{stdout}");
+}
+
+/// A tone of eight partials that starts `cents` off the pitch of `freq` and
+/// reaches it after 80 ms.
+const LATE_NOTE: &str = r#"
+SR = fconstant(int fSamplingFreq, <math.h>);
+freq = hslider("freq", 220, 20, 2000, 0.01);
+key = hslider("key", 57, 0, 127, 1);
+cents = hslider("cents", -60, -200, 200, 1);
+n = (+(1) ~ _) - 1;
+f = freq * pow(2, (n < 0.08 * SR) * cents / 1200);
+phase = (+(f / SR) : fr) ~ _ with { fr(x) = x - floor(x); };
+process = par(i, 8, sin(6.283185307179586 * (i + 1) * phase) / (i + 1)) :> *(0.2) : +(1e-9 * key);
+"#;
+
+/// 0.3 s of [`LATE_NOTE`] at 48 kHz.
+fn late_note(name: &str, more: &[&str]) -> (bool, String, String) {
+    let mut args = vec!["--double", "--sr", "48000", "-n", "14400", "--in", "zero"];
+    args.extend(more);
+    probe_source(name, LATE_NOTE, &args)
+}
+
+#[test]
+fn a_note_that_starts_flat_says_by_how_much_and_when() {
+    let (ok, stdout, stderr) = late_note(
+        "late_note",
+        &[
+            "--format",
+            "json",
+            "--describe",
+            "pitch,clarity:0.1..0.3,attack",
+            "--describe-pitch",
+            "freq",
+            "--describe-every",
+            "0.05",
+        ],
+    );
+    assert!(ok, "{stderr}");
+    let run = &json(&stdout)["runs"][0];
+    // over the note, the median does not see its start
+    assert!(number(&run["describe"]["pitch"]).abs() < 0.5);
+    let every = &run["describe_every"];
+    assert_eq!(every["at"].as_array().unwrap().len(), 6);
+    let followed = every["descriptors"].as_object().unwrap();
+    // attack is a whole note's
+    assert_eq!(followed.len(), 2);
+    let pitch = &followed["pitch"];
+    assert!((number(&pitch["min"]) + 60.0).abs() < 0.5, "{pitch}");
+    assert_eq!(number(&pitch["min_at"]), 0.0);
+    assert!(number(&pitch["values"][2]).abs() < 0.5, "{pitch}");
+    // outside its own stretch, a descriptor has no value and misses none
+    let clarity = &followed["clarity:0.1..0.3"];
+    assert!(clarity["values"][1].is_null() && clarity["missing"] == 0);
+    assert!(number(&clarity["min"]) > 0.99);
+}
+
+#[test]
+fn a_sweep_of_the_pitch_asked_follows_it_and_ranks_the_points() {
+    // the control that asks and the control that is off, two renders each
+    let (ok, stdout, stderr) = late_note(
+        "late_note_sweep",
+        &[
+            "--sweep",
+            "freq=110,440",
+            "--sweep",
+            "cents=0,-200",
+            "--describe",
+            "pitch",
+            "--describe-pitch",
+            "freq",
+            "--describe-every",
+            "0.025",
+        ],
+    );
+    assert!(ok, "{stderr}");
+    let mut lines = stdout.lines();
+    assert_eq!(
+        lines.next(),
+        Some("freq,cents,pitch,pitch_min,pitch_min_at,pitch_max,pitch_max_at,pitch_missing")
+    );
+    let rows: Vec<Vec<f64>> = lines
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 4);
+    for row in &rows {
+        assert!(row[2].abs() < 0.5, "{row:?}");
+        if row[1] == 0.0 {
+            assert!(row[3].abs() < 0.5 && row[5].abs() < 0.5 && row[7] == 0.0);
+        } else {
+            // two semitones off is not the pitch asked: no value, and it says so
+            assert!(row[7] >= 2.0, "{row:?}");
+        }
+    }
+}
+
+#[test]
+fn the_pitch_asked_changes_at_its_frame_and_a_key_is_a_midi_key() {
+    let follow = |pitch: &str, more: &[&str]| {
+        let mut args = vec![
+            "--format",
+            "json",
+            "--set",
+            "cents=0",
+            "--describe",
+            "pitch,clarity",
+            "--describe-pitch",
+            pitch,
+        ];
+        args.extend(more);
+        let (ok, stdout, stderr) = late_note("late_note_at", &args);
+        assert!(ok, "{pitch}: {stderr}");
+        let run = json(&stdout)["runs"][0]["describe"].clone();
+        (number(&run["pitch"]), number(&run["clarity"]))
+    };
+    let (cents, clear) = follow("freq", &["--at", "7200", "freq=330"]);
+    assert!(cents.abs() < 0.5 && clear > 0.999, "{cents} {clear}");
+    // key 57 is 220 Hz, 58 a semitone above it
+    assert!(follow("key", &[]).0.abs() < 0.5);
+    assert!((follow("key", &["--set", "key=58"]).0 + 100.0).abs() < 0.5);
+    // the unit told otherwise; an octave above
+    assert!(follow("midi:key", &[]).0.abs() < 0.5);
+    assert!((follow("hz:key", &["--set", "key=110"]).0 - 1200.0).abs() < 0.5);
+    assert!((follow("110", &[]).0 - 1200.0).abs() < 0.5);
+}
+
+#[test]
+fn a_polyphonic_note_is_compared_with_a_frequency() {
+    let args = |pitch: &'static str| {
+        [
+            "--double",
+            "--sr",
+            "48000",
+            "-n",
+            "24000",
+            "--nvoices",
+            "2",
+            "--note",
+            "69@0",
+            "--format",
+            "json",
+            "--describe",
+            "pitch:0..0.2",
+            "--describe-every",
+            "0.05",
+            "--describe-pitch",
+            pitch,
+        ]
+    };
+    let (ok, stdout, stderr) = probe_source("poly_pitch", VOICE, &args("440"));
+    assert!(ok, "{stderr}");
+    let doc = json(&stdout);
+    let pitch = number(&doc["describe"]["pitch:0..0.2"]);
+    assert!(pitch.abs() < 2.0, "{pitch}");
+    let every = &doc["describe_every"]["descriptors"]["pitch:0..0.2"];
+    assert!(number(&every["max"]).abs() < 2.0, "{every}");
+    let (ok, _, stderr) = probe_source("poly_pitch_path", VOICE, &args("freq"));
+    assert!(!ok && stderr.contains("--nvoices"), "{stderr}");
 }

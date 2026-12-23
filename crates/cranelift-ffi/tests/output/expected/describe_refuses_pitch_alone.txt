@@ -1,0 +1,7 @@
+$ faustprobe --double --describe pitch tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `pitch` compares the render with the pitch asked: give it with --describe-pitch, in Hz or as the control that asks for it
+

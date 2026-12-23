@@ -1,0 +1,7 @@
+$ faustprobe --double --describe pitch --describe-pitch frequency tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --describe-pitch: no control matching `frequency`
+

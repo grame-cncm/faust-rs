@@ -1,0 +1,7 @@
+$ faustprobe --double --describe attack,decay --describe-every 0.05 tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --describe-every follows loudness, centroid, width, roughness, sharpness, pitch, clarity, lufs-momentary, lufs-short and sample-peak; none is asked
+
