@@ -691,6 +691,8 @@ render with a few descriptors, separated by commas:
 | `sustain:A..B` | mean energy of the frames lying wholly within `[A, B)` s, against the loudest, dB |
 | `centroid[:A..B]` | spectral centroid over `[A, B)` s (default: the window), Hz |
 | `width[:A..B]` | `10 log10(Σ(x0-x1)²) - 10 log10(Σ(x0+x1)²)` over `[A, B)` s, dB; two outputs only |
+| `roughness[:A..B]` | how much it beats too fast to be followed (20 to 250 Hz), asper; see [below](#roughness-and-sharpness) |
+| `sharpness[:A..B]` | how much of its loudness lies high, acum; see [below](#roughness-and-sharpness) |
 
 The definitions, which every number depends on:
 
@@ -727,7 +729,7 @@ that does not have two outputs, a stretch beyond the window or holding no
 whole frame, a `centroid` stretch shorter than one transform. `--describe` is
 not taken by `--freqresp`, `--train` or the impulse-test protocol.
 
-These are the descriptors of the `faust-elements` sound atlas
+Except `roughness` and `sharpness`, these are the descriptors of the `faust-elements` sound atlas
 (`scripts/gen_atlas.mjs`, `describe()`), with its hop, window and bands. Its
 first 124 points, rendered with `--points` in single precision as the page's
 wasm renders them (voice and body as one program, `process = e.process :
@@ -740,6 +742,81 @@ flatness and harmonicity, which that script also computes, are not here: the
 first depends on a floor and a band more than on the sound, the second needs
 a fundamental and a tolerance that are the study's choices. Compute them from
 `--out` renders.
+
+### Roughness and sharpness
+
+`centroid` says where the energy lies, not how it is heard; and nothing above
+tells a harsh sound from a smooth one of the same spectrum. Two descriptors
+are models of hearing, in the units of psychoacoustics:
+
+| Descriptor | Unit | 1 is | Definition |
+|---|---|---|---|
+| `roughness[:A..B]` | asper | a 1 kHz tone at 60 dB SPL, fully modulated in amplitude at 70 Hz | Daniel & Weber, *Psychoacoustical roughness: implementation of an optimized model*, Acustica 83 (1997) |
+| `sharpness[:A..B]` | acum | a critical band of noise (920 to 1080 Hz) at 60 dB SPL | DIN 45692:2009, on the loudness of ISO 532-1:2017 (Zwicker), free field |
+
+Both read the mid over `[A, B)` s (default: the window), in frames of 200 ms
+every 100 ms, whatever the sample rate.
+
+- **`roughness`**: the spectrum of a frame, weighted by the transmission of
+  the ear, is spread over 47 channels one Bark wide; the envelope of each is
+  band-passed (15 Hz up, highest near 70 Hz above 1 kHz and near 30 Hz in
+  the low channels) and its RMS divided by its mean gives a modulation depth;
+  a channel counts by the square of that depth times its correlation with the
+  channels one Bark away. The value is the mean over the frames.
+- **`sharpness`**: the third-octave levels of a frame give its specific
+  loudness `N'(z)`, and `S = 0.11 ∫ N' g(z) z dz / ∫ N' dz`, `g` rising above
+  15.8 Bark (3.1 kHz). A frame counts by its loudness.
+
+**The level.** Hearing depends on level, and a render does not say how loud it
+is played. `--describe-spl DB` is the sound pressure level of a signal of RMS
+1, which `loudness` reads as 0 dBFS; the default, 94, reads a sample as a
+pressure in pascals, so that a sound at `loudness=-20` is heard at 74 dB.
+Roughness follows the level (the reference tone is 0.50 asper at 40 dB, 1 at
+60, 1.36 at 80), sharpness hardly (3 % from 60 to 80 dB). Two renders are
+compared at the same `--describe-spl` and, for roughness, at the same loudness.
+
+What to expect (48 kHz, 60 dB SPL unless said otherwise):
+
+| Signal | asper |
+|---|---|
+| steady sine, any frequency | 0.000 |
+| 1 kHz, modulated at 4 Hz (a tremolo, which the ear follows) | 0.000 |
+| 1 kHz, modulated at 30 / 50 / 70 / 100 / 160 Hz | 0.38 / 0.83 / 1.00 / 0.74 / 0.31 |
+| 1 kHz, modulated at 500 Hz (heard as three tones) | 0.000 |
+| white noise, 70 dB SPL | 0.02 |
+| the same, modulated at 70 Hz | 2.1 |
+| a 196 Hz sawtooth with noise from 1 to 6 kHz, 70 dB SPL in all: the noise steady / in one burst per period | 0.10 / 1.20 |
+
+A difference under 17 % is not heard, nor a roughness under about 0.07 asper.
+
+**What it does not say.** The partials of a low note beat with each other at
+its fundamental: a steady note under about 150 Hz is rough by itself (1.1
+asper for the open C of a cello model, 0.05 for its open A), and its roughness
+depends on the phases of its partials. Compare a note with the same note, not
+with another. And roughness is a sensation, not a fault: the grain of a bowed
+string is rough on purpose.
+
+```
+$ faustprobe --double --sr 48000 -n 48000 --in zero --sweep fm=4,70,500 --describe roughness,sharpness am.dsp
+fm,roughness,sharpness
+4,0.00013529441139993796,1.0097180960492056
+70,1.0001128855171326,1.0007947771326462
+500,0.00038472812811666407,0.9992231482519477
+```
+
+The roughness is checked against the measurements of Fastl & Zwicker for
+modulated tones: within 0.12 asper from 125 Hz to 1 kHz and at 8 kHz, up to 0.2
+too high at 2 and 4 kHz for modulations above 60 Hz. White noise reads what the
+paper gives (0.02), modulated
+white noise lower (2.1 for 3), as in SQAT's implementation of the model (2.2). The sharpness reads the 41 test sounds of DIN 45692 within 4 %, where
+the standard allows 5 %. One deliberate difference from the paper: the envelope
+is that of the analytic signal, not the rectified signal, which read 0.08 asper
+in a steady 100 Hz sine. Definitions, tables and sources are in
+`probe::roughness`, `probe::sharpness` and `probe::psychoacoustics`.
+
+What cannot be measured is refused before any render: a stretch shorter than
+200 ms, `--describe-spl` without one of the two. A stretch in which nothing is
+heard is `NaN`, with a `# note:`.
 
 ### Loudness: ITU-R BS.1770 and EBU R 128
 

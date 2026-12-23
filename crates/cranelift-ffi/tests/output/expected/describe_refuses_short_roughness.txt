@@ -1,0 +1,7 @@
+$ faustprobe --double --describe roughness:0..0.05 -n 8820 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `roughness:0..0.05` covers 2205 samples, fewer than one frame of 0.2 s (8820)
+

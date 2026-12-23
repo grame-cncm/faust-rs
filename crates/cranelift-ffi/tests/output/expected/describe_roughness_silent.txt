@@ -1,0 +1,13 @@
+$ faustprobe --double --in zero -n 8820 --quiet --describe roughness,sharpness:0..0.2 tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+# frames=8820 sr=44100 window=0..8820 (8820 frames)
+# out0: peak=0.0 rms=0.0 dc=0.0 finite=yes peak_at=none
+# describe roughness=NaN sharpness:0..0.2=NaN
+# note: roughness is NaN: nothing in its stretch is above the threshold of hearing (see --describe-spl)
+# note: sharpness:0..0.2 is NaN: its stretch has no loudness (see --describe-spl)
+# note: every output is exactly zero over the window
+# note: input is `zero` and the program has 1 input(s)
+
+--- stderr
+

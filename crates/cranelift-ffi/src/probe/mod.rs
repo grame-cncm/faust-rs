@@ -44,8 +44,11 @@
 //! - [`spectrum`] — the radix-2 FFT behind the `f0` reduction.
 //! - [`bs1770`] — ITU-R BS.1770 loudness and true peak, EBU R 128 measures
 //!   (`--describe lufs`, ...); FFI-free.
+//! - [`roughness`] and [`sharpness`] — the psychoacoustic models of
+//!   `--describe roughness, sharpness` (Daniel & Weber 1997, asper; DIN 45692,
+//!   acum), on the frames of [`psychoacoustics`]; FFI-free.
 //! - [`describe`] — what a render sounds like: loudness, envelope times,
-//!   centroid, width (`--describe`); FFI-free.
+//!   centroid, width, roughness, sharpness (`--describe`); FFI-free.
 //! - [`number`] — the text of a number: round-trip at the program's width.
 //! - [`eval`] — `--eval`: expressions evaluated in a file's scope.
 //! - [`compare`] — two renders compared, first differing frame first; FFI-free.
@@ -72,8 +75,11 @@ pub mod number;
 pub mod params;
 pub mod poly;
 pub mod protocol;
+pub(crate) mod psychoacoustics;
 pub mod render;
+pub(crate) mod roughness;
 pub mod schedule;
+pub(crate) mod sharpness;
 pub mod soundfile;
 pub mod spectrum;
 pub mod sweep;

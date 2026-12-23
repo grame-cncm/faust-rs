@@ -80,13 +80,15 @@ Options:
       --f0 <HZ>
           Fundamental in Hz for `--reduce sfdr` / `--reduce thd`
       --describe <LIST>
-          Describe each render: `loudness`, `attack`, `decay[:DB]`, `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`, `lufs`, `lufs-momentary`, `lufs-short`, `lra`, `sample-peak`, `true-peak`, separated by commas
+          Describe each render: `loudness`, `attack`, `decay[:DB]`, `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`, `roughness[:A..B]`, `sharpness[:A..B]`, `lufs`, `lufs-momentary`, `lufs-short`, `lra`, `sample-peak`, `true-peak`, separated by commas
       --lufs-weights <G0,G1,...>
           BS.1770 weight of each output for `lufs`, `lufs-momentary`, `lufs-short` and `lra`, one per output, separated by commas
       --describe-hop <SECONDS>
           Envelope frame of `--describe`, seconds [default: 0.01]
       --describe-fft <N>
           Transform length of `--describe centroid`, a power of two [default: 2048]
+      --describe-spl <DB>
+          Sound pressure level at which `--describe roughness` and `sharpness` hear a signal of RMS 1 (0 dBFS as `loudness` counts it), dB; default 94, a sample read as a pressure in pascals
       --at <FRAME> <PATH=VALUE>
           Set a control at an exact frame: `--at FRAME PATH=VALUE` (repeatable)
       --note <PITCH[:VEL]@ON[..OFF]>

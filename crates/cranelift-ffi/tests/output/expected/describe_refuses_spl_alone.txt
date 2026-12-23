@@ -1,0 +1,7 @@
+$ faustprobe --double --describe loudness --describe-spl 80 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --describe-spl is the level `roughness` and `sharpness` are heard at; neither is asked
+

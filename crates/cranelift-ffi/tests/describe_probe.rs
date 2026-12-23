@@ -245,7 +245,7 @@ fn a_polyphonic_sweep_prints_rows_with_its_descriptors() {
 
 #[test]
 fn what_cannot_be_measured_is_refused_before_rendering() {
-    let cases: [(&str, &[&str], &str); 7] = [
+    let cases: [(&str, &[&str], &str); 10] = [
         (
             DECAY,
             &["--describe", "width"],
@@ -266,6 +266,17 @@ fn what_cannot_be_measured_is_refused_before_rendering() {
             &["--describe", "loudness", "--describe-fft", "1000"],
             "power of two",
         ),
+        (
+            DECAY,
+            &["-n", "4410", "--describe", "roughness"],
+            "fewer than one frame of 0.2 s (8820)",
+        ),
+        (
+            DECAY,
+            &["--describe", "loudness", "--describe-spl", "80"],
+            "neither is asked",
+        ),
+        (DECAY, &["--describe-spl", "80"], "--describe <LIST>"),
         (
             DECAY,
             &["--describe", "loudness", "--freqresp", "4"],
@@ -358,4 +369,118 @@ fn one_output_of_two_equal_ones_is_three_db_softer() {
         (both - first - 10.0 * 2f64.log10()).abs() < 1e-9,
         "{both} {first}"
     );
+}
+
+/// 1 kHz modulated in amplitude, at -34 dBFS RMS whatever the depth: 60 dB SPL
+/// at the level `--describe-spl` takes by default.
+const MODULATED: &str = r#"
+SR = fconstant(int fSamplingFreq, <math.h>);
+n = (+(1) ~ _) - 1;
+wave(f) = sin(6.283185307179586 * f * n / SR);
+fm = hslider("fm", 70, 0, 1000, 1);
+depth = hslider("depth", 1, 0, 1, 0.01);
+gain = pow(10, -34.0 / 20) / sqrt(0.5 * (1 + depth * depth / 2));
+process = gain * wave(1000) * (1 + depth * wave(fm));
+"#;
+
+#[test]
+fn the_reference_tone_is_one_asper_and_the_roughest_at_every_rate() {
+    for sr in ["44100", "48000", "96000"] {
+        let frames = (sr.parse::<f64>().unwrap() * 0.4).to_string();
+        let (ok, stdout, stderr) = probe_source(
+            &format!("modulated_{sr}"),
+            MODULATED,
+            &[
+                "--double",
+                "--sr",
+                sr,
+                "-n",
+                &frames,
+                "--in",
+                "zero",
+                "--sweep",
+                "fm=4,30,70,150,500",
+                "--describe",
+                "roughness,roughness:0.1..0.3",
+            ],
+        );
+        assert!(ok, "{stderr}");
+        let mut lines = stdout.lines();
+        assert_eq!(lines.next(), Some("fm,roughness,roughness:0.1..0.3"));
+        let rows: Vec<Vec<f64>> = lines
+            .map(|line| line.split(',').map(|v| v.parse().unwrap()).collect())
+            .collect();
+        // Fastl & Zwicker: a band-pass around 70 Hz
+        for (row, (low, high)) in rows.iter().zip([
+            (0.0, 0.005),
+            (0.3, 0.5),
+            (0.99, 1.01),
+            (0.25, 0.5),
+            (0.0, 0.005),
+        ]) {
+            assert!((low..high).contains(&row[1]), "{sr} Hz: {row:?}");
+            assert!((row[1] - row[2]).abs() < 0.05, "{sr} Hz: {row:?}");
+        }
+    }
+}
+
+#[test]
+fn roughness_and_sharpness_depend_on_the_listening_level() {
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            "--double",
+            "-n",
+            "17640",
+            "--in",
+            "zero",
+            "--format",
+            "json",
+            "--describe",
+            "roughness,sharpness",
+        ];
+        args.extend_from_slice(extra);
+        let (ok, stdout, stderr) = probe_source("listening", MODULATED, &args);
+        assert!(ok, "{stderr}");
+        let described = json(&stdout)["runs"][0]["describe"].clone();
+        ["roughness", "sharpness"].map(|name| described[name].as_f64())
+    };
+    let [Some(rough), Some(sharp)] = run(&[]) else {
+        panic!("no value at the default level");
+    };
+    assert!((rough - 1.0).abs() < 0.01, "{rough}");
+    assert!((sharp - 1.0).abs() < 0.05, "{sharp}");
+    let [Some(same), _] = run(&["--describe-spl", "94"]) else {
+        panic!("no value at 94 dB");
+    };
+    assert_eq!(same, rough);
+    let [Some(louder), _] = run(&["--describe-spl", "114"]) else {
+        panic!("no value at 114 dB");
+    };
+    assert!(louder > 1.2, "{louder}");
+    // heard at -46 dB SPL: not heard
+    assert_eq!(run(&["--describe-spl", "-12"]), [None, None]);
+}
+
+#[test]
+fn a_sound_not_heard_says_why_it_has_no_roughness() {
+    let (ok, stdout, stderr) = probe_source(
+        "silent",
+        "process = 0;",
+        &[
+            "-n",
+            "8820",
+            "--in",
+            "zero",
+            "--quiet",
+            "--describe",
+            "roughness,sharpness",
+        ],
+    );
+    assert!(ok, "{stderr}");
+    assert!(
+        stdout.contains("# describe roughness=NaN sharpness=NaN"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("threshold of hearing"), "{stdout}");
+    assert!(stdout.contains("no loudness"), "{stdout}");
 }

@@ -366,9 +366,9 @@ pub(crate) struct Args {
     pub(crate) f0: Option<f64>,
 
     /// Describe each render: `loudness`, `attack`, `decay[:DB]`,
-    /// `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`, `lufs`,
-    /// `lufs-momentary`, `lufs-short`, `lra`, `sample-peak`, `true-peak`,
-    /// separated by commas.
+    /// `sustain:A..B`, `centroid[:A..B]`, `width[:A..B]`,
+    /// `roughness[:A..B]`, `sharpness[:A..B]`, `lufs`, `lufs-momentary`,
+    /// `lufs-short`, `lra`, `sample-peak`, `true-peak`, separated by commas.
     ///
     /// Computed on the window (after `--skip`), times in seconds from its
     /// first frame, on the mid (the mean of the outputs), in envelope frames
@@ -380,6 +380,14 @@ pub(crate) struct Args {
     /// outputs (dB). A sweep's rows get one column per descriptor, named as
     /// written here (`decay` is `decay:30`); a single render a `# describe`
     /// line; JSON a `describe` object.
+    ///
+    /// `roughness` (asper) is how much the mid beats too fast to be followed,
+    /// 20 to 250 Hz within a critical band: the model of Daniel & Weber
+    /// (1997), 1 for a 1 kHz tone at 60 dB SPL fully modulated at 70 Hz.
+    /// `sharpness` (acum) is how much of its loudness lies high: DIN 45692 on
+    /// the loudness of ISO 532-1, 1 for a critical band of noise at 1 kHz and
+    /// 60 dB SPL. Both are means over frames of 200 ms, and depend on the
+    /// level the render is heard at, `--describe-spl`.
     ///
     /// `loudness` is not BS.1770 loudness. The ITU-R BS.1770 / EBU R 128
     /// measures read every output, K-weighted from the window's first frame,
@@ -426,6 +434,17 @@ pub(crate) struct Args {
         requires = "describe"
     )]
     pub(crate) describe_fft: usize,
+
+    /// Sound pressure level at which `--describe roughness` and `sharpness`
+    /// hear a signal of RMS 1 (0 dBFS as `loudness` counts it), dB; default
+    /// 94, a sample read as a pressure in pascals.
+    #[arg(
+        long = "describe-spl",
+        value_name = "DB",
+        allow_negative_numbers = true,
+        requires = "describe"
+    )]
+    pub(crate) describe_spl: Option<f64>,
 
     /// Set a control at an exact frame: `--at FRAME PATH=VALUE` (repeatable).
     ///
@@ -666,7 +685,7 @@ pub(crate) struct Args {
             "input", "skip", "every", "list_params", "bargraphs", "quiet", "precision",
             "out", "compare", "reference", "tolerance", "rel_tolerance",
             "compare_outputs", "checks", "fail_above", "sweeps", "points", "reduce", "f0",
-            "describe", "describe_hop", "describe_fft", "lufs_weights", "ats",
+            "describe", "describe_hop", "describe_fft", "describe_spl", "lufs_weights", "ats",
             "notes", "chords", "nvoices", "effect", "voice_stop_level", "train",
             "loss_lane", "grad_lane", "optimizer", "lr", "blocks", "reset_per_block",
             "fd_check", "fd_step", "fd_tolerance", "train_verbose", "time", "freqresp",

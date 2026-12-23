@@ -31,8 +31,18 @@
 //! - `width[:A..B]`: side against mid energy of a program with two outputs,
 //!   `10 log10(Σ(x0-x1)²) - 10 log10(Σ(x0+x1)²)` over `[A, B)` (default the
 //!   whole window). `-inf` for two identical outputs.
+//! - `roughness[:A..B]`: the roughness of the mid in asper, over `[A, B)`
+//!   (default the whole window): the published definition of P. Daniel and
+//!   R. Weber (Acustica 83, 1997), given in [`super::roughness`]. `NaN` when
+//!   nothing is audible.
+//! - `sharpness[:A..B]`: its sharpness in acum, over the same: DIN 45692 on
+//!   the loudness of ISO 532-1, defined in [`super::sharpness`]. `NaN` when it
+//!   has no loudness.
 //!
-//! These are `describe()` of `gen_atlas.mjs`, with the same hop, window and
+//! These two depend on the level the sound is heard at: `--describe-spl` is
+//! the sound pressure level of an RMS of 1 (0 dBFS as `loudness` counts it).
+//!
+//! The others are `describe()` of `gen_atlas.mjs`, with the same hop, window and
 //! bands, except where a number would have hidden a fact there: a decay not
 //! reached is `NaN` (not the render's end), and no level is floored.
 //!
@@ -57,6 +67,9 @@
 use std::fmt;
 
 use super::bs1770;
+use super::psychoacoustics::{DEFAULT_SPL, FRAME_SECONDS, frame_samples};
+use super::roughness::roughness;
+use super::sharpness::sharpness;
 use super::spectrum::fft;
 
 /// Envelope hop, transform length and loudness weights: the parameters the
@@ -70,6 +83,9 @@ pub struct DescribeSettings {
     /// The BS.1770 weight of each output (`--lufs-weights`); `None` is 1 for
     /// each of 1 to 3 outputs.
     pub weights: Option<Vec<f64>>,
+    /// The sound pressure level of an RMS of 1, dB (`--describe-spl`), which
+    /// `roughness` and `sharpness` hear the render at; `None` is 94.
+    pub spl: Option<f64>,
 }
 
 impl Default for DescribeSettings {
@@ -78,6 +94,7 @@ impl Default for DescribeSettings {
             hop_seconds: 0.01,
             fft: 2048,
             weights: None,
+            spl: None,
         }
     }
 }
@@ -129,6 +146,10 @@ pub enum Descriptor {
     Sustain(Range),
     Centroid(Option<Range>),
     Width(Option<Range>),
+    /// Roughness by the definition of Daniel & Weber (1997), asper.
+    Roughness(Option<Range>),
+    /// DIN 45692 sharpness, acum.
+    Sharpness(Option<Range>),
     /// BS.1770 integrated loudness, LUFS.
     Lufs,
     /// Largest momentary (400 ms) loudness, LUFS.
@@ -152,6 +173,12 @@ impl Descriptor {
             Self::Lufs | Self::LufsMomentary | Self::LufsShort | Self::Lra
         )
     }
+
+    /// Whether it depends on the level the render is heard at, which
+    /// `--describe-spl` sets.
+    fn is_psychoacoustic(self) -> bool {
+        matches!(self, Self::Roughness(_) | Self::Sharpness(_))
+    }
 }
 
 impl fmt::Display for Descriptor {
@@ -167,6 +194,10 @@ impl fmt::Display for Descriptor {
             Self::Centroid(Some(range)) => write!(f, "centroid:{range}"),
             Self::Width(None) => f.write_str("width"),
             Self::Width(Some(range)) => write!(f, "width:{range}"),
+            Self::Roughness(None) => f.write_str("roughness"),
+            Self::Roughness(Some(range)) => write!(f, "roughness:{range}"),
+            Self::Sharpness(None) => f.write_str("sharpness"),
+            Self::Sharpness(Some(range)) => write!(f, "sharpness:{range}"),
             Self::Lufs => f.write_str("lufs"),
             Self::LufsMomentary => f.write_str("lufs-momentary"),
             Self::LufsShort => f.write_str("lufs-short"),
@@ -179,7 +210,7 @@ impl fmt::Display for Descriptor {
 
 /// The names `--describe` accepts, for its messages.
 const ACCEPTED: &str = "loudness, attack, decay[:DB], sustain:A..B, centroid[:A..B], \
-    width[:A..B], lufs, lufs-momentary, lufs-short, lra, sample-peak, true-peak";
+    width[:A..B], roughness[:A..B], sharpness[:A..B], lufs, lufs-momentary, lufs-short, lra, sample-peak, true-peak";
 
 /// The descriptors that take no parameter, by name.
 const PLAIN: [(&str, Descriptor); 8] = [
@@ -247,6 +278,8 @@ fn parse_descriptor(item: &str) -> Result<Descriptor, String> {
         ),
         ("centroid", parameter) => Ok(Descriptor::Centroid(parameter.map(range).transpose()?)),
         ("width", parameter) => Ok(Descriptor::Width(parameter.map(range).transpose()?)),
+        ("roughness", parameter) => Ok(Descriptor::Roughness(parameter.map(range).transpose()?)),
+        ("sharpness", parameter) => Ok(Descriptor::Sharpness(parameter.map(range).transpose()?)),
         _ => Err(format!("unknown descriptor `{item}`; expected {ACCEPTED}")),
     }
 }
@@ -278,7 +311,9 @@ fn parse_range(item: &str, parameter: &str) -> Result<Range, String> {
 /// # Errors
 /// `width` on a program that does not have two outputs, a stretch that ends
 /// beyond the window or holds no whole frame (no envelope frame for
-/// `sustain`, fewer samples than one transform for `centroid`), an envelope
+/// `sustain`, fewer samples than one transform for `centroid`, less than
+/// 200 ms for `roughness` and `sharpness`), a listening level that is not a
+/// finite number or that nothing reads, an envelope
 /// hop shorter than a sample, or a transform length that is not a power of
 /// two of at least 8; for the BS.1770 descriptors, a window shorter than
 /// their block (400 ms, or 3 s for `lufs-short` and `lra`), a sample rate at
@@ -311,6 +346,18 @@ pub fn check(
     }
     if outputs == 0 {
         return Err("--describe needs a program with outputs".to_owned());
+    }
+    if let Some(spl) = settings.spl {
+        if !spl.is_finite() {
+            return Err(format!("--describe-spl {spl} is not a number of dB"));
+        }
+        if !descriptors.iter().any(|d| d.is_psychoacoustic()) {
+            return Err(
+                "--describe-spl is the level `roughness` and `sharpness` are heard at; \
+                 neither is asked"
+                    .to_owned(),
+            );
+        }
     }
     let duration = window as f64 / sr;
     let within = |descriptor: &Descriptor, range: Range| -> Result<(usize, usize), String> {
@@ -352,6 +399,20 @@ pub fn check(
                          (--describe-fft)",
                         to - from,
                         settings.fft
+                    ));
+                }
+            }
+            Descriptor::Roughness(range) | Descriptor::Sharpness(range) => {
+                let (from, to) = match range {
+                    Some(range) => within(descriptor, range)?,
+                    None => (0, window),
+                };
+                let frame = frame_samples(sr);
+                if to - from < frame {
+                    return Err(format!(
+                        "`{descriptor}` covers {} samples, fewer than one frame of \
+                         {FRAME_SECONDS} s ({frame})",
+                        to - from
                     ));
                 }
             }
@@ -484,6 +545,11 @@ pub fn describe(
             |best, (k, e)| if *e > best.1 { (k, *e) } else { best },
         );
     let seconds = |frames: usize| (frames * hop) as f64 / sr;
+    let spl = settings.spl.unwrap_or(DEFAULT_SPL);
+    let stretch = |range: Option<Range>| {
+        let (from, to) = range.map_or((0, mid.len()), |r| r.samples(sr));
+        &mid[from..to]
+    };
     descriptors
         .iter()
         .map(|descriptor| match *descriptor {
@@ -518,10 +584,9 @@ pub fn describe(
                     f64::NAN
                 }
             }
-            Descriptor::Centroid(range) => {
-                let (from, to) = range.map_or((0, mid.len()), |r| r.samples(sr));
-                centroid(&mid[from..to], sr, settings.fft)
-            }
+            Descriptor::Centroid(range) => centroid(stretch(range), sr, settings.fft),
+            Descriptor::Roughness(range) => roughness(stretch(range), sr, spl),
+            Descriptor::Sharpness(range) => sharpness(stretch(range), sr, spl),
             Descriptor::Width(range) => {
                 let (from, to) = range.map_or((0, mid.len()), |r| r.samples(sr));
                 width(&channels[0][from..to], &channels[1][from..to])
@@ -624,7 +689,8 @@ mod tests {
     #[test]
     fn canonical_names_round_trip() {
         let list = parse_descriptors(
-            "loudness, attack,decay,decay:60,sustain:0.8..1,centroid,centroid:0.05..1,width:0..1",
+            "loudness, attack,decay,decay:60,sustain:0.8..1,centroid,centroid:0.05..1,width:0..1,\
+             roughness,roughness:0.2..1,sharpness,sharpness:0..0.5",
         )
         .unwrap();
         let names: Vec<String> = list.iter().map(ToString::to_string).collect();
@@ -638,7 +704,11 @@ mod tests {
                 "sustain:0.8..1",
                 "centroid",
                 "centroid:0.05..1",
-                "width:0..1"
+                "width:0..1",
+                "roughness",
+                "roughness:0.2..1",
+                "sharpness",
+                "sharpness:0..0.5"
             ]
         );
         for name in &names {
@@ -659,6 +729,8 @@ mod tests {
             "decay:-3",
             "decay:x",
             "attack:3",
+            "roughness:0.5",
+            "sharpness:1..0",
             "decay,decay:30",
         ] {
             assert!(parse_descriptors(text).is_err(), "`{text}` accepted");
@@ -837,6 +909,56 @@ mod tests {
         assert!(check(&[Descriptor::TruePeak], &with(&[1.0, 1.0]), 2, 32_000, SR).is_err());
         // the shelf above Nyquist
         assert!(check(&[Descriptor::Lufs], &s, 1, 32_000, 3000.0).is_err());
+    }
+
+    #[test]
+    fn roughness_and_sharpness_read_the_mid_at_the_level_given() {
+        // 1 kHz fully modulated at 70 Hz, RMS -34 dBFS: 60 dB SPL by default
+        let x: Vec<f64> = sine(16_000, 1000.0, 1.0)
+            .iter()
+            .zip(sine(16_000, 70.0, 1.0))
+            .map(|(carrier, modulation)| {
+                10f64.powf(-34.0 / 20.0) * carrier * (1.0 + modulation) / 0.75f64.sqrt()
+            })
+            .collect();
+        let rough = Descriptor::Roughness(None);
+        let mono = one(std::slice::from_ref(&x), rough);
+        assert!((mono - 1.0).abs() < 0.01, "{mono}");
+        // the mid of x and silence is x at half its level
+        let half = one(&[x.clone(), vec![0.0; x.len()]], rough);
+        let quieter = DescribeSettings {
+            spl: Some(94.0 - 20.0 * 2f64.log10()),
+            ..DescribeSettings::default()
+        };
+        check(&[rough], &quieter, 1, x.len(), SR).unwrap();
+        let read = describe(std::slice::from_ref(&x), SR, &[rough], &quieter)[0];
+        assert!((read - half).abs() < 1e-6 && read < mono, "{read} {half}");
+        // a stretch is what lies in it
+        let late = Descriptor::Roughness(Some(Range { from: 0.5, to: 1.0 }));
+        let then_silent: Vec<f64> = x.iter().copied().chain(vec![0.0; 16_000]).collect();
+        assert!(one(&[then_silent], late).is_nan());
+        let sharp = one(&[x], Descriptor::Sharpness(None));
+        assert!((sharp - 1.0).abs() < 0.05, "{sharp}");
+    }
+
+    #[test]
+    fn check_refuses_a_level_nothing_reads_and_a_stretch_under_a_frame() {
+        let at = |spl: f64| DescribeSettings {
+            spl: Some(spl),
+            ..DescribeSettings::default()
+        };
+        let rough = Descriptor::Roughness(None);
+        assert!(check(&[rough], &at(80.0), 1, 6400, SR).is_ok());
+        assert!(check(&[rough], &at(f64::NAN), 1, 6400, SR).is_err());
+        assert!(check(&[Descriptor::Loudness], &at(80.0), 1, 6400, SR).is_err());
+        for short in [
+            rough,
+            Descriptor::Sharpness(Some(Range { from: 0.0, to: 0.1 })),
+        ] {
+            let s = DescribeSettings::default();
+            let error = check(&[short], &s, 1, 6399, SR).unwrap_err();
+            assert!(error.contains("fewer than one frame"), "{error}");
+        }
     }
 
     #[test]

@@ -45,6 +45,7 @@ impl Measures {
             hop_seconds: args.describe_hop,
             fft: args.describe_fft,
             weights: (!args.lufs_weights.is_empty()).then(|| args.lufs_weights.clone()),
+            spl: args.describe_spl,
         };
         let sr = f64::from(sample_rate);
         let descriptors = match args.describe.as_deref() {
@@ -222,6 +223,10 @@ fn why_no_value(descriptor: Descriptor, value: f64) -> Option<(&'static str, &'s
         Descriptor::Decay(_) => "not reached before the window ends (or the window is silent)",
         Descriptor::Centroid(_) => "its stretch holds no energy above the second bin",
         Descriptor::Width(_) => "both outputs are silent over its stretch",
+        Descriptor::Roughness(_) => {
+            "nothing in its stretch is above the threshold of hearing (see --describe-spl)"
+        }
+        Descriptor::Sharpness(_) => "its stretch has no loudness (see --describe-spl)",
         Descriptor::Lra => "no 3 s block is above its gates (-70 LUFS, then -20 LU)",
         Descriptor::Loudness
         | Descriptor::Attack

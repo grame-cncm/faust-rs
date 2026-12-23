@@ -3072,6 +3072,42 @@ fn hand_written() -> Vec<Case> {
             ],
         ),
         case(
+            "describe_roughness_silent",
+            &[
+                "--double",
+                "--in",
+                "zero",
+                "-n",
+                "8820",
+                "--quiet",
+                "--describe",
+                "roughness,sharpness:0..0.2",
+                "tests/output/dsp/gain.dsp",
+            ],
+        ),
+        case(
+            "describe_refuses_short_roughness",
+            &[
+                "--double",
+                "--describe",
+                "roughness:0..0.05",
+                "-n",
+                "8820",
+                "tests/output/dsp/gain.dsp",
+            ],
+        ),
+        case(
+            "describe_refuses_spl_alone",
+            &[
+                "--double",
+                "--describe",
+                "loudness",
+                "--describe-spl",
+                "80",
+                "tests/output/dsp/gain.dsp",
+            ],
+        ),
+        case(
             "describe_lufs_quiet",
             &[
                 "--double",
