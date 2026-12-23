@@ -36,7 +36,7 @@
 //! 4. The correlation `k` of that movement with the one of the channels one
 //!    Bark below and above: a modulation counts when neighbours move
 //!    together. That is what tells it from noise, whose channels each have
-//!    their own.
+//!    their own. A channel that does not move correlates with none.
 //! 5. The roughness of a channel is `g(z) (m k_below k_above)²`, and the
 //!    roughness of the frame the sum over the channels, scaled to the asper.
 //!
@@ -65,6 +65,13 @@ const MODULATION: std::ops::Range<usize> = 3..130;
 
 /// Brings the reference tone to 1 asper. Daniel & Weber (1997) have 0.25.
 const SCALE: f64 = 0.2508;
+
+/// The depth of modulation (-120 dB) under which an envelope is still. A
+/// channel that holds a single component has none, but for what the rounding of
+/// the transforms leaves, near 1e-15: its correlation with a neighbour that
+/// does move is a number at random, which would reach the fourth decimal of the
+/// roughness and differ from a machine to another.
+const STILL: f64 = 1e-6;
 
 /// The transmission of the outer and middle ear, dB against Bark.
 const A0: [(f64, f64); 21] = [
@@ -424,6 +431,11 @@ fn split_movements(re: &[f64], im: &[f64], channel: usize, bin_hz: f64) -> [Move
             movement.power += 2.0 * (x * x + y * y);
         }
     }
+    for movement in &mut movements {
+        if movement.depth() < STILL {
+            movement.power = 0.0;
+        }
+    }
     movements
 }
 
@@ -584,6 +596,25 @@ mod tests {
             low > high && high > 10.0 * steady_value,
             "{low} {high} {steady_value}"
         );
+    }
+
+    #[test]
+    fn the_last_digits_of_the_samples_do_not_show() {
+        // what two compilers, or two sine functions, leave in the samples: a
+        // channel moved by rounding alone must not count
+        for (fm, depth) in [(4.0, 1.0), (30.0, 1.0), (70.0, 1.0), (70.0, 0.3)] {
+            let x = am(SR, 0.2, 1000.0, fm, depth, 60.0);
+            let rounded: Vec<f64> = x
+                .iter()
+                .enumerate()
+                .map(|(i, v)| v * (1.0 + 1e-14 * ((i * i) % 17) as f64))
+                .collect();
+            let (value, other) = (asper(&x), asper(&rounded));
+            assert!(
+                (value / other - 1.0).abs() < 1e-8,
+                "{fm} Hz: {value} {other}"
+            );
+        }
     }
 
     #[test]

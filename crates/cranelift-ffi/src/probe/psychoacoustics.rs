@@ -34,10 +34,10 @@ pub(crate) const NOISE_BANDWIDTH: f64 = 3046.0 / 1764.0;
 const LOWEST_HZ: f64 = 20.0;
 const HIGHEST_HZ: f64 = 20_000.0;
 
-/// Samples of a frame at `sr`.
+/// Samples of a frame at `sr`, at least one.
 #[must_use]
 pub(crate) fn frame_samples(sr: f64) -> usize {
-    (FRAME_SECONDS * sr).round() as usize
+    ((FRAME_SECONDS * sr).round() as usize).max(1)
 }
 
 /// Critical-band rate of `hz`, Bark (Zwicker & Terhardt, *Analytical
@@ -310,6 +310,9 @@ mod tests {
         for (length, frames) in [(199, 0), (200, 1), (299, 1), (300, 2), (1000, 9)] {
             assert_eq!(analysis.frames(&vec![0.1; length]).count(), frames);
         }
+        // a rate at which nothing can be heard has frames of no bin
+        let frames: Vec<Spectrum> = Analysis::new(2.0, DEFAULT_SPL).frames(&[0.1; 8]).collect();
+        assert!(frames.len() == 8 && frames.iter().all(|s| s.re.is_empty()));
     }
 
     #[test]

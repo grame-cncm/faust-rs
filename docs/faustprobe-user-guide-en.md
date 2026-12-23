@@ -762,7 +762,8 @@ every 100 ms, whatever the sample rate.
   band-passed (15 Hz up, highest near 70 Hz above 1 kHz and near 30 Hz in
   the low channels) and its RMS divided by its mean gives a modulation depth;
   a channel counts by the square of that depth times its correlation with the
-  channels one Bark away. The value is the mean over the frames.
+  channels one Bark away, 0 for a channel that does not move. The value is the
+  mean over the frames.
 - **`sharpness`**: the third-octave levels of a frame give its specific
   loudness `N'(z)`, and `S = 0.11 ∫ N' g(z) z dz / ∫ N' dz`, `g` rising above
   15.8 Bark (3.1 kHz). A frame counts by its loudness.
@@ -784,7 +785,7 @@ What to expect (48 kHz, 60 dB SPL unless said otherwise):
 | 1 kHz, modulated at 30 / 50 / 70 / 100 / 160 Hz | 0.38 / 0.83 / 1.00 / 0.74 / 0.31 |
 | 1 kHz, modulated at 500 Hz (heard as three tones) | 0.000 |
 | white noise, 70 dB SPL | 0.02 |
-| the same, modulated at 70 Hz | 2.1 |
+| the same, modulated at 70 Hz | 2.2 |
 | a 196 Hz sawtooth with noise from 1 to 6 kHz, 70 dB SPL in all: the noise steady / in one burst per period | 0.10 / 1.20 |
 
 A difference under 17 % is not heard, nor a roughness under about 0.07 asper.
@@ -799,17 +800,17 @@ string is rough on purpose.
 ```
 $ faustprobe --double --sr 48000 -n 48000 --in zero --sweep fm=4,70,500 --describe roughness,sharpness am.dsp
 fm,roughness,sharpness
-4,0.00013529441139993796,1.0097180960492056
-70,1.0001128855171326,1.0007947771326462
-500,0.00038472812811666407,0.9992231482519477
+4,0.0001352887031160794,1.0097180960492056
+70,1.0000836278422094,1.0007947771326462
+500,0.0003847281269511321,0.9992231482519477
 ```
 
 The roughness is checked against the measurements of Fastl & Zwicker for
 modulated tones: within 0.12 asper from 125 Hz to 1 kHz and at 8 kHz, up to 0.2
 too high at 2 and 4 kHz for modulations above 60 Hz. White noise reads what the
-paper gives (0.02), modulated
-white noise lower (2.1 for 3), as in SQAT's implementation of the model (2.2). The sharpness reads the 41 test sounds of DIN 45692 within 4 %, where
-the standard allows 5 %. One deliberate difference from the paper: the envelope
+paper gives (0.02), modulated white noise lower (2.2 for 3), as in SQAT's
+implementation of the model. The sharpness reads the 41 test sounds of
+DIN 45692 within 4 %, where the standard allows 5 %. One deliberate difference from the paper: the envelope
 is that of the analytic signal, not the rectified signal, which read 0.08 asper
 in a steady 100 Hz sine. Definitions, tables and sources are in
 `probe::roughness`, `probe::sharpness` and `probe::psychoacoustics`.
