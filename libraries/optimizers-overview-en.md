@@ -359,7 +359,7 @@ does not pretend otherwise:
 - seeds are explicit: you name what you differentiate with respect to;
 - some nodes have no derivative rule and give a **zero tangent** silently:
   buttons, checkboxes, integer arithmetic and comparisons, integer casts,
-  table writes. A learned parameter must not pass through them inside the
+  positions in a table. A learned parameter must not pass through them inside the
   model;
 - `abs` is differentiated as `x / abs(x)`, which is `NaN` at zero — the
   library's losses avoid it;
@@ -685,7 +685,7 @@ incumbent and adopts it when its frame loss is strictly lower; no engine, the
 step is the acceptance. What they reach is what `fad` cannot see: an integer
 delay length (measured: a comb whose integer delay goes from 160 to 200
 samples), a `select2` on the parameter (measured: the branch found within a
-few frames while `descend_1D` never moves), a written table. The price: two
+few frames while `descend_1D` never moves), a position in a table. The price: two
 model copies instead of one copy and its tangent, one step per frame, and a
 noisy estimate that wants a `c` or `sigma` on the parameter's scale.
 

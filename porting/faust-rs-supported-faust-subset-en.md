@@ -600,7 +600,9 @@ prototype subset. On the tracked corpus, it includes:
   `((rdtbl(T, i + 1) - rdtbl(T, i - 1)) / 2) * i'`. This is an `adapted`
   Rust extension rather than a claim of exact Faust C++ parity.
   The supported differentiable subset remains explicit-rule-driven: unknown
-  `FFun`s, writable table reads/writes, soundfiles, standalone waveforms,
+  `FFun`s, soundfiles, standalone waveforms, tables of integers written at run
+  time (a table of reals is differentiated through the written signal, since
+  2026-12-24),
   integer-only/bitwise operators, `int_cast`/`bit_cast`, discrete controls
   (`button`, `checkbox`) and other unmatched signal families currently
   preserve the primal and emit zero tangents rather than claiming a

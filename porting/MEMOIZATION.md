@@ -1518,7 +1518,7 @@ Validation:
 Status: implemented 2026-07-10 (`e4181cc6`), extended 2026-09-05 (`adaca773`),
 rescoped 2026-09-05 (`93f00111`), extended 2026-09-19 (`9e5d9320`, recorded
 2026-10-18), extended 2026-10-18 (`zero_folder`), dual cache rescoped by binder
-frame 2026-11-08
+frame 2026-11-08, extended 2026-12-24 (`integer_contents`)
 
 Location:
 
@@ -1579,7 +1579,15 @@ Caches, all one `fad(expr, seeds)` lowering long:
   `fad_around_ondemand_constant_tangent_is_held_from_the_first_fire`,
 - `seed_sets: Vec<AHashSet<SigId>>`: the seed set lifted `k` times, built on
   demand by `depends_on_seed` for the depths it reaches; derived from
-  `original_seeds` alone and never invalidated.
+  `original_seeds` alone and never invalidated,
+- `integer_contents: AHashMap<SigId, bool>` (`table_holds_integers`): whether a
+  table written at run time holds integers, from the type of its initial
+  content. That content is a closed term, so the node alone is the key at every
+  depth; it lives for the lowering, without invalidation. It spares a
+  conversion to symbolic form and a type inference per read of one table, or
+  of several with the same content. Repeat rate not measured. Validation:
+  `a_table_of_integers_has_no_derivative` in
+  `crates/compiler/tests/fad_written_table.rs`.
 
 The lifetime lesson (`93f00111`) — worth reading next to §2.5's:
 

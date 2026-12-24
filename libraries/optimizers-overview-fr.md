@@ -380,7 +380,7 @@ bibliothèque ne prétend pas le contraire :
 - les graines sont explicites : on nomme ce par rapport à quoi on dérive ;
 - certains nœuds n'ont pas de règle de dérivation et donnent silencieusement
   une **tangente nulle** : boutons, cases à cocher, arithmétique et
-  comparaisons entières, conversions en entier, écritures de tables. Un
+  comparaisons entières, conversions en entier, positions dans une table. Un
   paramètre appris ne doit pas les traverser dans le modèle ;
 - `abs` est dérivé comme `x / abs(x)`, qui vaut `NaN` en zéro — les pertes de
   la bibliothèque l'évitent ;
@@ -723,7 +723,7 @@ strictement plus basse ; pas de moteur, le pas est l'acceptation. Ce qu'elles
 atteignent, c'est ce que `fad` ne voit pas : une longueur de retard entière
 (mesuré : un peigne dont le retard entier va de 160 à 200 échantillons), un
 `select2` sur le paramètre (mesuré : la branche trouvée en quelques trames
-quand `descend_1D` ne bouge pas), une table écrite. Le prix : deux copies du
+quand `descend_1D` ne bouge pas), une position dans une table. Le prix : deux copies du
 modèle au lieu d'une copie et sa tangente, un pas par trame, et une
 estimation bruitée qui demande un `c` ou un `sigma` à l'échelle du paramètre.
 

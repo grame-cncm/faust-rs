@@ -416,14 +416,33 @@ d(table[i]) / di ~= (table[i + 1] - table[i - 1]) / 2
 
 This is practical for modulation, wavetable indexing, and lookup-based models.
 
+A table written while the program runs (`rwtable`) is differentiated through
+what is written in it: a cell holds the last value written, so a read has the
+derivative that value had when it was written. Each seed gets a table of
+derivatives of its own, written and read at the positions of the original:
+
+```text
+y  = rdtbl(wrtbl(size, gen(c), w, x),  r)
+y' = rdtbl(wrtbl(size, gen(0), w, x'), r)
+```
+
+The cost is one more table per seed the written value depends on. The positions
+`w` and `r` are integers and pass no derivative. This holds since 2026-12-24;
+such a read had a zero tangent before. A derivative that was lost there can
+now show a singular point behind the table: `sqrt` of a quantity that is 0 has
+an infinite slope, and `0 * inf` is `NaN`. Guard its argument
+(`sqrt(max(1e-24, x))`).
+
 The main intentional "zero tangent" boundaries remain (unless the whole node
 is itself matched as an explicit seed before node dispatch):
 
 - unselected controls, buttons, and checkboxes,
 - integer comparisons, shifts, and bitwise operations,
 - integer and bit casts,
-- mutable table writes, soundfiles, standalone effectful memory forms, and
-  unknown or non-unary foreign functions.
+- the positions of a table written at run time, and what is written in a table
+  of integers (`rwtable(n, 0, ...)`),
+- soundfiles, standalone effectful memory forms, and unknown or non-unary
+  foreign functions.
 
 At these boundaries, a zero tangent means "no implemented forward rule", not a
 general mathematical assertion. The primal signal is preserved.

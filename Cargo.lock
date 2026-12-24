@@ -1256,6 +1256,7 @@ dependencies = [
  "boxes",
  "diagnostics",
  "signals",
+ "sigtype",
  "smallvec",
  "tlib",
  "ui",

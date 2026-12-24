@@ -637,6 +637,9 @@ Keep these points in mind:
   primal and uses zero tangents at unmodeled boundaries, while RAD rejects hard
   unsupported families such as mutable tables, soundfiles, and unrecognized
   foreign functions;
+- FAD differentiates a table written at run time (`rwtable`) through what is
+  written in it, with one table of derivatives per seed; its positions, and
+  tables of integers, have a zero tangent;
 - read-only table lookup uses a symmetric finite-difference slope, not an
   analytic derivative of the table contents;
 - non-smooth formulas are not regularized automatically, except `abs`, whose

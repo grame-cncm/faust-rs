@@ -118,6 +118,7 @@ digraph workspace_crates {
     "propagate" -> "boxes";
     "propagate" -> "diagnostics";
     "propagate" -> "signals";
+    "propagate" -> "sigtype";
     "propagate" -> "tlib";
     "propagate" -> "ui";
     "signal-ffi" -> "box-ffi";

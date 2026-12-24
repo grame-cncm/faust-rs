@@ -3219,9 +3219,9 @@ adaptive_fad(e, loss, upd, clock, reset, X, t) = _adaptive(descend_N_fad_clocked
 // few dozen. Through a recursion the sweep sees one sample, the past state
 // held fixed (pseudo-linear regression), where `fad` carries the exact
 // derivative; on a model without recursion between the controls and the
-// output both follow the same trajectory. `rad` refuses written tables,
-// soundfiles, foreign functions and clock-domain crossings where `fad` gives
-// zero tangents, so `adaptive_rad` says at compile time what `adaptive_fad`
+// output both follow the same trajectory. `rad` refuses written tables and
+// clock-domain crossings, which `fad` differentiates, and soundfiles and
+// foreign functions, where `fad` gives zero tangents, so `adaptive_rad` says at compile time what `adaptive_fad`
 // would learn around in silence.
 //
 // #### Usage
@@ -3264,7 +3264,7 @@ with {
 // Clocked loops that never differentiate: the loss is evaluated at two
 // parameter values over each frame, and the update takes the difference. They
 // learn what `fad` cannot see -- an integer delay length, a `select2` on the
-// parameter, a written table, anything whose tangent is zero -- at the price
+// parameter, a position in a table, anything whose tangent is zero -- at the price
 // of two model copies instead of one model and its tangent, one step per
 // frame, and a noisy estimate. The frame is the mini-batch: the two copies see
 // the same excitation (common random numbers), which is what makes their

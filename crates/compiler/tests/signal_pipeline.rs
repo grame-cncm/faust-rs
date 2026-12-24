@@ -368,7 +368,7 @@ fn corpus_fad_rdtbl_index_basic_emits_symmetric_lookup_slope_tangent() {
 }
 
 #[test]
-fn corpus_fad_rwtable_index_keeps_zero_tangent() {
+fn corpus_fad_rwtable_reads_the_derivative_of_the_written_signal() {
     let out = compile_corpus("fad_rwtable_index_zero_tangent.dsp");
     assert_eq!(out.process_arity.inputs, 0);
     assert_eq!(out.process_arity.outputs, 2);
@@ -378,13 +378,16 @@ fn corpus_fad_rwtable_index_keeps_zero_tangent() {
         match_sig(&out.parse.state.arena, out.signals[0]),
         SigMatch::RdTbl(_, _)
     ));
-    assert!(
-        matches!(
-            match_sig(&out.parse.state.arena, out.signals[1]),
-            SigMatch::Real(v) if v == 0.0
-        ),
-        "writable-table lookup tangent should remain zero in phase 1"
-    );
+    // `k` is both the value written and the two positions: the value alone
+    // carries the tangent (numeric checks in `fad_written_table.rs`).
+    let arena = &out.parse.state.arena;
+    let SigMatch::RdTbl(table, _) = match_sig(arena, out.signals[1]) else {
+        panic!("the tangent must read a table of derivatives");
+    };
+    let SigMatch::WrTbl(_, _, _, slope) = match_sig(arena, table) else {
+        panic!("a table written at run time");
+    };
+    assert!(matches!(match_sig(arena, slope), SigMatch::Real(v) if v == 1.0));
 }
 
 #[test]

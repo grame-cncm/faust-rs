@@ -250,9 +250,23 @@
 //!
 //! - the read uses the existing runtime table semantics for bounds handling;
 //!   FAD does not invent extra wrap/clamp rules around `i ± 1`
-//! - table contents are not differentiated
-//! - writable tables stay outside the differentiable subset and emit zero
-//!   tangents even when wrapped in `SIGRDTBL`
+//! - the contents of a read-only table are not differentiated
+//!
+//! ## Tables written at run time
+//!
+//! A read of a table written while the program runs (`rwtable`) carries the
+//! derivative of what is written: each lane has its own table of
+//! derivatives, written and read at the positions of the original.
+//!
+//! ```text
+//! y  = rdtbl(wrtbl(size, gen(c),  w, x),  r)
+//! y' = rdtbl(wrtbl(size, gen(c'), w, x'), r)
+//! ```
+//!
+//! The positions `w` and `r` are integers and pass no derivative. A table
+//! whose initial content is an integer (`rwtable(n, 0, ...)`) converts what
+//! is written in it to an integer, so its reads have a zero tangent, as
+//! after `int`.
 //!
 //! ## Control-flow nodes
 //!
@@ -386,13 +400,16 @@
 //! | `button`, `checkbox` | zero tangent | event-like / piecewise-constant control |
 //! | `int_cast`, `bit_cast` | zero tangent | discontinuous or representation-level operation |
 //! | unknown `FFun` / non-unary `FFun` | zero tangent | no trusted derivative rule in this pass |
-//! | writable-table reads/writes, soundfiles, standalone waveforms, `Gen`, `PermVar`, `TempVar` | zero tangent | mutable or not yet modeled as differentiable primitives |
+//! | tables of integers written at run time, and the positions of any written table | zero tangent | conversion to an integer |
+//! | soundfiles, standalone waveforms, `Gen` | zero tangent | not modeled as differentiable primitives |
 //! | unmatched / defensive fallback variants | zero tangent | preserve compilation robustness while keeping the primal |
 //!
 //! This is a support boundary, not a claim that the mathematical derivative is
 //! literally zero in all cases. The invariant of the pass is narrower: when a
 //! signal family has no explicit forward rule, compilation stays defined and
 //! the primal is preserved instead of fabricating an unverified tangent.
+//! Preserved does not mean untouched: under an augmented recursion the node
+//! is rebuilt over its transformed children, which read the renumbered slots.
 //!
 //! # Integration contract
 //! This module is intentionally internal to `propagate`:
@@ -442,8 +459,8 @@ use signals::{BinOp, BlockRevPolicy, SigBuilder, SigId, SigMatch, match_sig};
 use smallvec::SmallVec;
 use tlib::{
     NodeKind, TreeArena, TreeId, check_de_bruijn_coherence_with_memo, de_bruijn_aperture_with_memo,
-    de_bruijn_rec, lift_de_bruijn, list_to_vec, match_de_bruijn_rec, match_de_bruijn_ref,
-    tree_to_str, vec_to_list,
+    de_bruijn_rec, de_bruijn_to_sym, lift_de_bruijn, list_to_vec, match_de_bruijn_rec,
+    match_de_bruijn_ref, tree_to_str, vec_to_list,
 };
 
 use crate::PropagateError;
@@ -553,6 +570,9 @@ struct ForwardADTransform<'a> {
     /// structural, valid at every de Bruijn depth, so it is not scoped with
     /// the cache by the recursion arm.
     zero_folder: DerivativeZeroFolder,
+    /// Memo of `table_holds_integers`, keyed by the table's initial content,
+    /// a closed term.
+    integer_contents: AHashMap<SigId, bool>,
 }
 
 impl<'a> ForwardADTransform<'a> {
@@ -568,6 +588,7 @@ impl<'a> ForwardADTransform<'a> {
             domain_rename: AHashMap::new(),
             env_tokens_memo: AHashMap::new(),
             zero_folder: DerivativeZeroFolder::new(),
+            integer_contents: AHashMap::new(),
             diff_seed_index: Self::build_seed_index(diff_seeds),
             diff_seeds: diff_seeds.to_vec(),
             original_seeds: diff_seeds.to_vec(),
@@ -1615,7 +1636,7 @@ impl<'a> ForwardADTransform<'a> {
     /// fallback boundary" table for the signal families that currently land
     /// here.
     fn zero_tangent(&mut self, sig: SigId) -> Dual {
-        let primal = if self.needs_rebuild(sig) {
+        let primal = if self.needs_rebuild(sig) || self.depends_on_seed(sig) {
             self.rebuild_primal(sig)
         } else {
             sig
@@ -1626,14 +1647,17 @@ impl<'a> ForwardADTransform<'a> {
         }
     }
 
-    /// The primal of a subtree kept as it is by its own rule (a bargraph, a
-    /// mutable table, a foreign function without a rule, any node the
-    /// fallback arm meets), rebuilt because it carries the token of a block
-    /// whose twin is being built: the same node over its transformed
-    /// children, so that every `Clocked` wrapper below it gets the twin's
-    /// token and every nested block its own twin. A `Clocked` node is
-    /// renamed here rather than transformed, its token child being no
-    /// signal.
+    /// The primal of a node without a derivative rule (`floor`, a table, a
+    /// foreign function, any node the fallback arm meets): the same node
+    /// over its transformed children. Two reasons to rebuild it:
+    ///
+    /// - it reads a recursion being augmented, whose slot `i` is now slot
+    ///   `i * (1 + N)`: kept as it was, `floor(proj(1, ref(1)))` would read
+    ///   the first tangent of slot 0 instead of slot 1;
+    /// - it carries the token of a block whose twin is being built: every
+    ///   `Clocked` wrapper below it gets the twin's token and every nested
+    ///   block its own twin. A `Clocked` node is renamed here rather than
+    ///   transformed, its token child being no signal.
     fn rebuild_primal(&mut self, sig: SigId) -> SigId {
         if let SigMatch::Clocked(token, inner) = match_sig(self.arena, sig) {
             let token = self.env_rename.get(&token).copied().unwrap_or(token);
@@ -1658,8 +1682,8 @@ impl<'a> ForwardADTransform<'a> {
     /// - `SIGWRTBL(size, generator, nil, nil)` — a write-once table used as a
     ///   read-only backing store (nil write index and nil write signal).
     ///
-    /// Mutable tables (non-nil write ports) stay outside the differentiable
-    /// subset and fall back to a zero tangent.
+    /// A table written at run time (non-nil write ports) has its own rule,
+    /// [`Self::transform_written_table_read`].
     fn is_readonly_table_source(&self, sig: SigId) -> bool {
         match match_sig(self.arena, sig) {
             SigMatch::Waveform(_) => true,
@@ -1681,10 +1705,15 @@ impl<'a> ForwardADTransform<'a> {
     /// read semantics — FAD deliberately does not invent extra wrap / clamp
     /// rules here.
     ///
-    /// When `T` is not a read-only source, the primal is rebuilt but every
-    /// tangent lane is forced to zero. Table *contents* are never
-    /// differentiated.
+    /// The contents of a read-only table are constants. A table written at
+    /// run time is differentiated through what is written in it
+    /// ([`Self::transform_written_table_read`]).
     fn transform_rdtbl(&mut self, table: SigId, ridx: SigId) -> Dual {
+        if let SigMatch::WrTbl(size, generator, widx, wsig) = match_sig(self.arena, table)
+            && !self.is_readonly_table_source(table)
+        {
+            return self.transform_written_table_read(size, generator, widx, wsig, ridx);
+        }
         let dual_index = self.transform(ridx);
         // The table is a signal child like any other: its write port and its
         // generator carry the clock-domain annotations of the block they were
@@ -1714,6 +1743,102 @@ impl<'a> ForwardADTransform<'a> {
             .map(|tidx| b.mul(slope, tidx))
             .collect::<SmallVec<[SigId; 2]>>();
         Dual { primal, tangents }
+    }
+
+    /// Differentiates a read of a table written at run time (`rwtable`).
+    ///
+    /// A cell holds the last value written in it, so its derivative is the
+    /// derivative that value had when it was written. Each lane keeps these
+    /// in a table of its own, of the same size, written at the same
+    /// positions and read at the same position:
+    ///
+    /// ```text
+    /// y  = rdtbl(wrtbl(size, gen(c),  w, x),  r)
+    /// y' = rdtbl(wrtbl(size, gen(c'), w, x'), r)
+    /// ```
+    ///
+    /// `c'` is `0` unless a seed is a constant of the initial content
+    /// (`ma.SR`). A lane whose `x'` and `c'` are both literal zeros gets no
+    /// table.
+    ///
+    /// The two positions are integers, a gradient boundary like `int`: `w'`
+    /// and `r'` contribute nothing, including when the program leaves the
+    /// conversion to the compiler. The slope between neighbouring cells that
+    /// a read-only table uses means nothing here, since those cells were
+    /// written at unrelated times.
+    ///
+    /// A table whose initial content is an integer converts what is written
+    /// in it to an integer: same boundary, zero tangents.
+    fn transform_written_table_read(
+        &mut self,
+        size: SigId,
+        generator: SigId,
+        widx: SigId,
+        wsig: SigId,
+        ridx: SigId,
+    ) -> Dual {
+        let size = self.transform(size).primal;
+        let widx = self.transform(widx).primal;
+        let ridx = self.transform(ridx).primal;
+        let written = self.transform(wsig);
+        let content = match match_sig(self.arena, generator) {
+            SigMatch::Gen(content) => self.transform(content),
+            _ => self.zero_tangent(generator),
+        };
+        let generator = self.transform(generator).primal;
+        let mut b = SigBuilder::new(self.arena);
+        let table = b.wrtbl(size, generator, widx, written.primal);
+        let primal = b.rdtbl(table, ridx);
+
+        let carries = |arena: &TreeArena, lane: usize| {
+            !is_literal_zero(arena, written.tangents[lane])
+                || !is_literal_zero(arena, content.tangents[lane])
+        };
+        let lanes = 0..self.seed_count();
+        if !lanes.clone().any(|lane| carries(self.arena, lane))
+            || self.table_holds_integers(content.primal)
+        {
+            return Dual {
+                primal,
+                tangents: self.zero_tangent_lanes_real(),
+            };
+        }
+        let tangents = lanes
+            .map(|lane| {
+                let carried = carries(self.arena, lane);
+                let mut b = SigBuilder::new(self.arena);
+                if !carried {
+                    return b.real(0.0);
+                }
+                // The initial content decides the type of the cells: it must
+                // be real, whatever the derivative rules made of it.
+                let initial = b.float_cast(content.tangents[lane]);
+                let generator = b.generate(initial);
+                let table = b.wrtbl(size, generator, widx, written.tangents[lane]);
+                b.rdtbl(table, ridx)
+            })
+            .collect();
+        Dual { primal, tangents }
+    }
+
+    /// Whether a table with this initial content holds integers, by the type
+    /// rules the compiler applies after propagation. A content those rules
+    /// refuse is reported there; it counts as real here.
+    fn table_holds_integers(&mut self, content: SigId) -> bool {
+        if let Some(&known) = self.integer_contents.get(&content) {
+            return known;
+        }
+        let integer = de_bruijn_to_sym(self.arena, content).is_ok_and(|content| {
+            sigtype::rules::TypeAnnotator::new(self.arena, &ui::UiProgram::empty())
+                .annotate(&[content])
+                .is_ok_and(|types| {
+                    types
+                        .get(&content)
+                        .is_some_and(|ty| ty.nature() == sigtype::Nature::Int)
+                })
+        });
+        self.integer_contents.insert(content, integer);
+        integer
     }
 
     /// Chain-rule helper for unary foreign functions.
@@ -2314,6 +2439,34 @@ mod tests {
                 "inside_rec = {inside_rec}: 10 stages {small} visits, 20 stages {large}"
             );
         }
+    }
+
+    /// A lane whose tangent is a literal zero adds no table to the program:
+    /// `fad(rwtable(8, 0.0, i, a, i), (a, b))` has two tables, the original
+    /// and the derivatives with respect to `a`.
+    #[test]
+    fn a_lane_that_does_not_reach_a_written_table_adds_none() {
+        let mut arena = TreeArena::new();
+        let mut b = SigBuilder::new(&mut arena);
+        let (index, a, other) = (b.input(0), b.input(1), b.input(2));
+        let (size, zero) = (b.int(8), b.real(0.0));
+        let read = b.write_read_table(size, zero, index, a, index);
+        let mut domains = ClockDomainTable::new();
+        let mut fad = ForwardADTransform::new(&mut arena, &mut domains, &[a, other]);
+        let dual = fad.transform(read);
+        assert_eq!(dual.primal, read, "nothing to rebuild");
+        let one = SigBuilder::new(&mut arena).real(1.0);
+        let SigMatch::RdTbl(table, position) = match_sig(&arena, dual.tangents[0]) else {
+            panic!("the lane of the written signal must read a table");
+        };
+        let SigMatch::WrTbl(cells, _, written_at, slope) = match_sig(&arena, table) else {
+            panic!("a table written at run time");
+        };
+        assert_eq!(
+            (position, cells, written_at, slope),
+            (index, size, index, one)
+        );
+        assert!(is_literal_zero(&arena, dual.tangents[1]));
     }
 
     /// Tiny linear-congruential PRNG for deterministic generation.

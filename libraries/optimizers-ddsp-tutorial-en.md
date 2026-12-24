@@ -1207,7 +1207,7 @@ loop from 228 Hz does; the two-well loss has no such memory.
 ### 12.6 Learning without a gradient
 
 Some parameters have no derivative: an integer delay length, a `select2`,
-a written table. `fad` gives them a zero tangent and no loop of the
+a position in a table. `fad` gives them a zero tangent and no loop of the
 previous sections can move them. `spsa_1D_clocked` evaluates the loss at
 `p + c` and `p - c` over each frame (the same excitation for both) and
 hands `(L+ - L-) / 2c` to an ordinary engine, once per frame. A comb
@@ -1578,7 +1578,7 @@ case of section 12.
 | A bus loop learns nothing, the taps random-walk near zero | `op.mse(_, t)` (any function applied to a free `_`) is a two-input block: `:>` splits the taps between its inputs | name the loss input: `\(y).(op.mse(y, t))` |
 | A `_rad` loop converges slower than the `fad` one on a recursive model | inside a loop `rad` returns the direct term, the past state held fixed | the `fad` loops for recursive models, either for feed-forward ones |
 | It drifts away instead of converging, the loss staying high | the wrong basin: a well too narrow for the start, or a sloped plateau | an estimate as `init` (12.2), several starts (12.4), a restart on no progress (12.5), a loss that widens the well (12.7) |
-| It never moves although the loss is high | the parameter has no derivative: an integer delay, a `select2`, a written table | `spsa_1D_clocked` or `search_1D_clocked` (12.6) |
+| It never moves although the loss is high | the parameter has no derivative: an integer delay, a `select2`, a position in a table | `spsa_1D_clocked` or `search_1D_clocked` (12.6) |
 | `multistart` hesitates between two loops | their smoothed losses are equal to rounding, the same well reached twice | read the parameter, not the index; or fewer starts |
 | A learned slider jumps to its bound on the first step and stays there | the model goes through a function that is not differentiable at the slider's default: `fi.peak_eq` takes `abs` of its gain, whose derivative at 0 dB is not a number | a smooth equivalent (`fi.peak_eq_rm`) or another default (13.2) |
 | The `fad` slope of an implicit solver misses a term | the iteration starts from `vprev`, the very signal the equation holds fixed: `fad(G(vprev, v), v)` with `v = vprev` differentiates both | start the iteration from a predictor or any distinct signal |

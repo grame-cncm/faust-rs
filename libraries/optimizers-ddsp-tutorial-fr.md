@@ -1246,7 +1246,7 @@ boucle neuve partie de 228 Hz ; la perte à deux puits n'a pas cette mémoire.
 ### 12.6 Apprendre sans gradient
 
 Certains paramètres n'ont pas de dérivée : une longueur de retard entière,
-un `select2`, une table écrite. `fad` leur donne une tangente nulle et
+un `select2`, une position dans une table. `fad` leur donne une tangente nulle et
 aucune boucle des sections précédentes ne peut les déplacer.
 `spsa_1D_clocked` évalue la perte en `p + c` et `p - c` sur chaque trame
 (la même excitation pour les deux) et donne `(L+ - L-) / 2c` à un moteur
@@ -1628,7 +1628,7 @@ de là, la descente se pose dans un autre bassin, le cas de la section 12.
 | Une boucle à bus n'apprend rien, les coefficients errent autour de zéro | `op.mse(_, t)` (toute fonction appliquée à un `_` libre) est un bloc à deux entrées : `:>` répartit les coefficients entre elles | nommer l'entrée de la perte : `\(y).(op.mse(y, t))` |
 | Une boucle `_rad` converge moins vite que la boucle `fad` sur un modèle récursif | dans une boucle, `rad` renvoie le terme direct, l'état passé tenu fixe | les boucles `fad` pour les modèles récursifs, les unes ou les autres pour les modèles sans récursion |
 | Il dérive au lieu de converger, la perte restant haute | le mauvais bassin : un puits trop étroit pour le départ, ou un plateau en pente | une estimation comme `init` (12.2), plusieurs départs (12.4), un redémarrage sur absence de progrès (12.5), une perte qui élargit le puits (12.7) |
-| Il ne bouge jamais alors que la perte est haute | le paramètre n'a pas de dérivée : un retard entier, un `select2`, une table écrite | `spsa_1D_clocked` ou `search_1D_clocked` (12.6) |
+| Il ne bouge jamais alors que la perte est haute | le paramètre n'a pas de dérivée : un retard entier, un `select2`, une position dans une table | `spsa_1D_clocked` ou `search_1D_clocked` (12.6) |
 | `multistart` hésite entre deux boucles | leurs pertes lissées sont égales à l'arrondi près, le même puits atteint deux fois | lire le paramètre, pas l'index ; ou moins de départs |
 | Un curseur appris saute à sa borne au premier pas et y reste | le modèle passe par une fonction non dérivable à la valeur par défaut du curseur : `fi.peak_eq` prend `abs` de son gain, dont la dérivée en 0 dB n'est pas un nombre | un équivalent lisse (`fi.peak_eq_rm`) ou une autre valeur par défaut (13.2) |
 | La pente `fad` d'un solveur implicite manque d'un terme | l'itération part de `vprev`, le signal même que l'équation tient fixe : `fad(G(vprev, v), v)` avec `v = vprev` dérive les deux | partir d'un prédicteur ou de tout signal distinct |

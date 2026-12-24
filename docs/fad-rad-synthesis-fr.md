@@ -703,6 +703,9 @@ Points pratiques:
   conserve le primal avec une tangente nulle aux frontières non modélisées,
   tandis que RAD refuse explicitement les familles dures comme les tables
   mutables, les soundfiles et les fonctions étrangères non reconnues;
+- FAD dérive une table écrite pendant l'exécution (`rwtable`) à travers ce qui
+  y est écrit, avec une table de dérivées par graine; ses positions, et les
+  tables d'entiers, ont une tangente nulle;
 - les lectures de tables read-only utilisent une pente par différence finie
   symétrique, pas une dérivée analytique du contenu de table;
 - les formules non lisses ne sont pas régularisées automatiquement, sauf `abs`,
