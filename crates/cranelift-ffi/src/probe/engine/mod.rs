@@ -29,16 +29,21 @@
 //! # Layout
 //! [`Factory`] (`factory.rs`) compiles, [`Probe`] (`probe.rs`) is one
 //! instance and its render loop, [`PolyProbe`] (`poly_probe.rs`) is N of them
-//! and an effect. What the two render loops share is here.
+//! and an effect. What the two render loops share is here. Every compilation
+//! is watched by the limit of `limit.rs` ([`set_compile_timeout`]), when there
+//! is one.
 
 mod backend;
 mod factory;
+mod limit;
 mod poly_probe;
 mod probe;
 
 pub use backend::{Engine, engine, set_engine};
 pub(crate) use factory::compile_failure;
 pub use factory::{CompileFailure, Factory, last_compile_failure};
+pub use limit::set_compile_timeout;
+pub(crate) use limit::watch;
 pub use poly_probe::{PolyProbe, PolyRenderSpec, PolyTarget, PolyWrite};
 pub use probe::Probe;
 

@@ -76,6 +76,7 @@ summary reach the terminal.
 | `-I, --import-dir DIR` | Faust library search path, repeatable |
 | `--engine cranelift\|llvm` | the JIT that compiles and runs the program (default `cranelift`); `llvm` needs a faustprobe built with `--features llvm` (§15) |
 | `--opt-level N` | the JIT's optimisation level (default 0 for Cranelift, -1, the maximum, for LLVM) |
+| `--timeout SECONDS` | maximum compilation time of each program (default 0, no limit; see "A compilation that does not end") |
 | `--sr HZ` | sample rate (default 44100) |
 | `--block N` | frames per `compute` call (default 64) |
 | `-n, --render N` | frames to render (default 15000) |
@@ -171,6 +172,45 @@ errors" has the four such functions and their contract).
 `CLICOLOR` and `CLICOLOR_FORCE`, and never when stderr is redirected, so a
 script or an agent reading it gets plain text. `always` and `never` outrank the
 environment. Measurements on stdout and the JSON report are never colored.
+
+### A compilation that does not end: `--timeout`
+
+A recursion without a base case is refused in any case, when the evaluator
+runs out of depth. One that ends, but only after an exponential number of
+calls, is compiled for ever:
+
+```faust
+f(0, x) = x;
+f(n, x) = f(n - 1, x), f(n - 1, x + 1) :> _;
+process = _ <: f(40, _);
+```
+
+`--timeout SECONDS` (or `-timeout`) limits the compilation, as with
+`faust-rs`. Beyond the limit the command fails as on any program that does not
+compile, with exit status `1` and nothing on stdout:
+
+```text
+$ faustprobe -n 1 --timeout 5 explode.dsp
+error [FRS-COMP-0008] compilation timeout (5s limit exceeded)
+  = note: program: `explode.dsp`
+  = help: raise `--timeout`, or set it to 0 to disable it; a recursion whose argument never becomes a constant can also run until the limit
+```
+
+and, under `--error-format json`, with the diagnostics report on stdout.
+
+- **Only compilations are limited**, never a render: a long `-n`, a sweep or
+  a `--train` takes the time it takes.
+- **Each program has the whole limit**: FILE, the OTHER of `--compare`, the
+  effect of `--nvoices`, the second compilation of `--check width` and
+  `--check determinism`, the small program that counts the outputs of several
+  `--eval`. A command that compiles two programs can take twice the limit.
+  The note names the one that exceeded it.
+- **Every phase is covered**, from the parser to the JIT. With `--svg` it is
+  the evaluation and the drawing.
+- **The default is no limit**, where `faust-rs` has 120 s: a large program
+  that takes minutes to compile is no error here. Give one in a script or to
+  an agent, which would otherwise wait for ever; such a program also takes
+  gigabytes of memory within seconds.
 
 ### Evaluating an expression: `--eval`
 

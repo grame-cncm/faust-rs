@@ -119,6 +119,18 @@ pub(crate) struct Args {
     #[arg(long, allow_hyphen_values = true)]
     pub(crate) opt_level: Option<i32>,
 
+    /// Maximum compilation time in seconds; 0, the default, for no limit.
+    ///
+    /// A program whose evaluation grows without end would otherwise be
+    /// compiled for ever. Beyond the limit the command fails as on any compile
+    /// error (`FRS-COMP-0008`, as with `faust-rs`): exit status 1, a report
+    /// under `--error-format json`. Each program compiled has the whole limit
+    /// (FILE, the OTHER of `--compare`, an effect, the second compilation of a
+    /// `--check`), whatever phase it is in, and the renders have none. With
+    /// `--svg` it covers the evaluation and the drawing.
+    #[arg(long, value_name = "SECONDS", default_value_t = 0)]
+    pub(crate) timeout: u64,
+
     /// Sample rate in Hz.
     #[arg(long, default_value_t = 44_100)]
     pub(crate) sr: i32,

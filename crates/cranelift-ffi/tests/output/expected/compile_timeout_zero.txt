@@ -1,0 +1,13 @@
+$ faustprobe -n 4 --timeout 0 tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+frame,out0
+0,0.5
+1,0.0
+2,0.0
+3,0.0
+
+--- stderr
+# frames=4 sr=44100 window=0..4 (4 frames)
+# out0: peak=0.5 rms=0.25 dc=0.125 finite=yes peak_at=0
+

@@ -47,8 +47,7 @@ pub(crate) fn spawn_timeout_watchdog(
         let (format, verbosity) = (cli.error_format, cli.error_verbosity);
         if let Some(limit) = super::timer::deadline(timeout_secs) {
             let cancel_clone = std::sync::Arc::clone(&cancel);
-            std::thread::spawn(move || {
-                std::thread::sleep(limit);
+            super::timer::Watchdog::arm(limit, move || {
                 // First, try cooperative cancellation (for eval phase).
                 cancel_clone.store(true, std::sync::atomic::Ordering::Relaxed);
                 // Give the cooperative path a grace period to take effect.
@@ -59,7 +58,8 @@ pub(crate) fn spawn_timeout_watchdog(
                     format,
                     verbosity,
                 );
-            });
+            })
+            .detach();
         }
     }
     cancel

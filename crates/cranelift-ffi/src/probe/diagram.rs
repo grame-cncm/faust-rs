@@ -19,7 +19,7 @@ use std::collections::HashMap;
 pub use draw::{Diagram, DrawConfig, FileNaming};
 
 use crate::factory::compile_signals_with_argv;
-use crate::probe::engine::compile_failure;
+use crate::probe::engine::{compile_failure, watch};
 use crate::probe::eval::EvalProgram;
 
 /// How to draw.
@@ -49,7 +49,8 @@ impl Default for DiagramOptions {
 /// scope: root first, then the folded sub-diagrams in drawing order.
 ///
 /// `compile_args` are the compile options as the C API `argv` spells them;
-/// `-I` comes from `import_dirs`.
+/// `-I` comes from `import_dirs`. The limit of `--timeout` covers the
+/// evaluation and the drawing.
 ///
 /// # Errors
 /// The compiler's diagnostic text, recorded as the last compile failure of
@@ -63,6 +64,7 @@ pub fn draw_program(
     root: &str,
     options: &DiagramOptions,
 ) -> Result<Vec<Diagram>, String> {
+    let _limit = watch(path);
     let mut argv = Vec::with_capacity(2 * import_dirs.len() + compile_args.len());
     for dir in import_dirs {
         argv.push("-I".to_owned());

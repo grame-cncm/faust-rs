@@ -33,6 +33,13 @@ Options:
       --opt-level <OPT_LEVEL>
           Optimisation level of the JIT. Default: 0 for Cranelift, -1 (the maximum, `default<O3>`) for LLVM
 
+      --timeout <SECONDS>
+          Maximum compilation time in seconds; 0, the default, for no limit.
+          
+          A program whose evaluation grows without end would otherwise be compiled for ever. Beyond the limit the command fails as on any compile error (`FRS-COMP-0008`, as with `faust-rs`): exit status 1, a report under `--error-format json`. Each program compiled has the whole limit (FILE, the OTHER of `--compare`, an effect, the second compilation of a `--check`), whatever phase it is in, and the renders have none. With `--svg` it covers the evaluation and the drawing.
+          
+          [default: 0]
+
       --sr <SR>
           Sample rate in Hz
           

@@ -1949,6 +1949,36 @@ fn hand_written() -> Vec<Case> {
             ],
         ),
         case(
+            "compile_timeout",
+            &["--quiet", "--timeout", "1", "tests/output/dsp/endless.dsp"],
+        ),
+        case(
+            "compile_timeout_json",
+            &[
+                "--quiet",
+                "--timeout",
+                "1",
+                "--error-format",
+                "json",
+                "tests/output/dsp/endless.dsp",
+            ],
+        ),
+        case(
+            "compile_timeout_other",
+            &[
+                "--quiet",
+                "--timeout",
+                "1",
+                "--compare",
+                "tests/output/dsp/endless.dsp",
+                "tests/output/dsp/gain.dsp",
+            ],
+        ),
+        case(
+            "compile_timeout_zero",
+            &["-n", "4", "--timeout", "0", "tests/output/dsp/gain.dsp"],
+        ),
+        case(
             "compile_missing_file",
             &["--double", "--quiet", "tests/output/dsp/absent.dsp"],
         ),

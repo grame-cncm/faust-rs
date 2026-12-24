@@ -31,6 +31,14 @@ enum Source<'a> {
     },
 }
 
+impl Source<'_> {
+    /// The file, or the name a text was given.
+    fn name(&self) -> String {
+        let (Self::File(name) | Self::Text { name, .. }) = self;
+        name.to_string_lossy().into_owned()
+    }
+}
+
 /// The text of a factory creation that just failed on this thread.
 ///
 /// `error_msg` holds the one-line summary, which for a syntax error is a
@@ -145,7 +153,8 @@ impl Factory {
     }
 
     /// [`Factory::create_unchecked`], then [`Factory::require_executable`]:
-    /// every probe compiles through here, so no mode renders a no-op body.
+    /// every probe compiles through here, so no mode renders a no-op body,
+    /// and no compilation escapes the limit of `--timeout`, one per program.
     fn create(
         import_dirs: &[String],
         extra_args: &[String],
@@ -153,6 +162,7 @@ impl Factory {
         source: Source<'_>,
         opt_level: i32,
     ) -> Result<Self, String> {
+        let _limit = super::watch(&source.name());
         match engine() {
             Engine::Cranelift => {
                 Self::create_unchecked(import_dirs, extra_args, double, |argc, argv, err| unsafe {

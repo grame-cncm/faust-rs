@@ -30,7 +30,7 @@ use clap::Parser;
 
 use compiler::diagnostics_human::StderrColor;
 use cranelift_ffi::factory::set_complete_error_color;
-use cranelift_ffi::probe::engine::last_compile_failure;
+use cranelift_ffi::probe::engine::{CompileFailure, last_compile_failure, set_compile_timeout};
 use cranelift_ffi::probe::protocol;
 
 mod cli;
@@ -151,6 +151,12 @@ fn main() -> ExitCode {
     let stderr = StderrColor::resolve(args.color);
     // A summary line is all that a human reads under the JSON format.
     let color = stderr.enabled() && error_format == ErrorFormat::Human;
+    // Nothing else can end a compilation that does not end.
+    set_compile_timeout(args.timeout, move |failure| {
+        let error = failure.text.clone();
+        print_error(&failure_report(error, failure, error_format), stderr);
+        std::process::exit(1);
+    });
     let result = thread::Builder::new()
         .name("faustprobe".to_owned())
         .stack_size(256 * 1024 * 1024)
@@ -174,14 +180,19 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            let text = match without_summary(&error) {
-                Some(diagnostics) => format!("{diagnostics}\n"),
-                None => format!("faustprobe: {error}\n"),
-            };
-            stderr.write(&text);
+            print_error(&error, stderr);
             ExitCode::FAILURE
         }
     }
+}
+
+/// The error a run ends on, on stderr.
+fn print_error(error: &str, stderr: StderrColor) {
+    let text = match without_summary(error) {
+        Some(diagnostics) => format!("{diagnostics}\n"),
+        None => format!("faustprobe: {error}\n"),
+    };
+    stderr.write(&text);
 }
 
 /// The diagnostics of a compile failure, which begin by what its summary line
@@ -202,15 +213,17 @@ fn without_summary(error: &str) -> Option<&str> {
 /// error *is* the last compile failure is decided by its text, since a
 /// failure can be recovered from (the polyphonic wrapper looks for an
 /// `effect` and carries on without one) and the run end on something else.
-pub(crate) fn compile_failure_report(error: String, format: ErrorFormat) -> String {
-    if format != ErrorFormat::Json {
-        return error;
+fn compile_failure_report(error: String, format: ErrorFormat) -> String {
+    match last_compile_failure() {
+        Some(failure) => failure_report(error, failure, format),
+        None => error,
     }
-    let Some(failure) = last_compile_failure() else {
-        return error;
-    };
+}
+
+/// [`compile_failure_report`] for an error that may be `failure`.
+fn failure_report(error: String, failure: CompileFailure, format: ErrorFormat) -> String {
     match failure.diagnostics_json {
-        Some(report) if error.contains(failure.text.as_str()) => {
+        Some(report) if format == ErrorFormat::Json && error.contains(failure.text.as_str()) => {
             println!("{report}");
             error.lines().next().unwrap_or_default().to_owned()
         }

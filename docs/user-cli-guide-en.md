@@ -607,7 +607,8 @@ stderr. `--timeout` sets a global compilation timeout in seconds (default:
 `120`; `0` disables it, for the watchdog and the per-phase check alike). A
 compilation that exceeds it fails with `FRS-COMP-0008`: one `ERROR:
 compilation timeout ...` line on stderr, or, under `--error-format json`, one
-diagnostics document on stdout like any other failure.
+diagnostics document on stdout like any other failure. `faustprobe` has the
+same option, off by default.
 
 ### `--fir-fixture <name>` and `--list-fir-fixtures`
 

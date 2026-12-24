@@ -192,10 +192,10 @@ pub const COMP_TABLE_INIT_SAMPLE_RATE: DiagnosticCode = DiagnosticCode("FRS-COMP
 pub const COMP_EXPAND_FAILED: DiagnosticCode = DiagnosticCode("FRS-COMP-0007");
 /// The compilation exceeded the CLI `--timeout` limit.
 ///
-/// Emitted by the CLI, which then exits with status 1. Under `--error-format
-/// json` it is the one diagnostics document of the run, so that a consumer
-/// always gets a document. C++ equivalent: the `-t` timeout, which stops the
-/// process with a text message.
+/// Emitted by the CLI, and by `faustprobe` for its own `--timeout`, which then
+/// exits with status 1. Under `--error-format json` it is the one diagnostics
+/// document of the run, so that a consumer always gets a document. C++
+/// equivalent: the `-t` timeout, which stops the process with a text message.
 pub const COMP_TIMEOUT: DiagnosticCode = DiagnosticCode("FRS-COMP-0008");
 
 /// Backend code generation failed while emitting from FIR.

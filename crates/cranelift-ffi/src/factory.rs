@@ -1527,6 +1527,11 @@ pub fn set_complete_error_color(enabled: bool) {
     COMPLETE_ERROR_COLOR.with(|color| color.set(enabled));
 }
 
+/// The choice [`set_complete_error_color`] made for the calling thread.
+pub(crate) fn complete_error_color() -> bool {
+    COMPLETE_ERROR_COLOR.with(Cell::get)
+}
+
 /// One failure's rendered diagnostics, in color when this thread asked for it.
 fn rendered_diagnostics(bundle: &DiagnosticBundle) -> String {
     diagnostics_human::format_bundle(
@@ -1568,6 +1573,32 @@ fn summary_of(error: &CompilerError) -> String {
         );
     });
     summary
+}
+
+/// The complete text and the diagnostics-v2 report of one diagnostic, as
+/// [`summary_of`] publishes those of a compiler error, for a failure that is
+/// not one: a compilation stopped from outside (`faustprobe --timeout`).
+pub(crate) fn diagnostic_texts(diagnostic: compiler::Diagnostic) -> (String, String) {
+    use compiler::diagnostics_json::{
+        DiagnosticsCompilerMetadata, DiagnosticsRequestMetadata, SourceTextPolicy,
+        render_complete_diagnostics_v2_json,
+    };
+
+    let summary = diagnostic.message.to_string();
+    let mut bundle = DiagnosticBundle::new();
+    bundle.push(diagnostic);
+    let text = format!("{summary}\n{}", rendered_diagnostics(&bundle).trim_end());
+    let report = render_complete_diagnostics_v2_json(
+        &bundle,
+        DiagnosticsCompilerMetadata::default(),
+        DiagnosticsRequestMetadata {
+            mode: Some("ffi".to_owned()),
+            backend: Some(BACKEND.to_owned()),
+            normalized_options: Vec::new(),
+        },
+        SourceTextPolicy::AllMemorySources,
+    );
+    (text, report)
 }
 
 /// [`summary_of`] for the helper-service errors (`expand`, auxiliary files).

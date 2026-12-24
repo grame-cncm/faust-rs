@@ -25,6 +25,8 @@ pub(crate) fn render(args: &Args) -> Result<(String, Samples), String> {
         ("--render", args.render.to_string()),
         ("--skip", args.skip.to_string()),
         ("--opt-level", args.opt_level().to_string()),
+        // its compilation has the same limit; its render, none
+        ("--timeout", args.timeout.to_string()),
         (
             "--engine",
             cranelift_ffi::probe::engine::Engine::from(args.engine)

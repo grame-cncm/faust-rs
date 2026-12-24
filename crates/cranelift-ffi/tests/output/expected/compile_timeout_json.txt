@@ -1,0 +1,47 @@
+$ faustprobe --quiet --timeout 1 --error-format json tests/output/dsp/endless.dsp
+exit=1
+--- stdout
+{
+  "compiler": {
+    "commit": "<COMMIT>",
+    "commit_date": "<COMMIT_DATE>",
+    "name": "faust-rs",
+    "target": "<TARGET>",
+    "version": "<VERSION>"
+  },
+  "diagnostics": [
+    {
+      "category": "compiler_bug",
+      "code": "FRS-COMP-0008",
+      "debug": null,
+      "detail_code": null,
+      "facts": {},
+      "fixes": [],
+      "help": [
+        "raise `--timeout`, or set it to 0 to disable it; a recursion whose argument never becomes a constant can also run until the limit"
+      ],
+      "labels": [],
+      "message": "compilation timeout (1s limit exceeded)",
+      "notes": [
+        "cause: the compilation ran longer than the `--timeout` limit of 1 s",
+        "program: `tests/output/dsp/endless.dsp`"
+      ],
+      "related": [],
+      "severity": "error",
+      "stage": "compiler",
+      "traces": []
+    }
+  ],
+  "request": {
+    "backend": "cranelift",
+    "mode": "ffi",
+    "normalized_options": []
+  },
+  "schema_version": 2,
+  "sources": [],
+  "status": "failed"
+}
+
+--- stderr
+faustprobe: compilation timeout (1s limit exceeded)
+

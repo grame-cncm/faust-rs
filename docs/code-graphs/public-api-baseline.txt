@@ -732,6 +732,8 @@ fn StderrColor::resolve
 fn StderrColor::write
 fn UreqSourceFetcher::new
 fn WasmArtifactRequest::new
+fn Watchdog::arm
+fn Watchdog::detach
 fn all_backend_execution_caps
 fn backend_execution_caps
 fn cli_backend_id
@@ -742,6 +744,7 @@ fn compile_fixture_to_json_text
 fn compile_options_full_string
 fn compile_options_json_string
 fn compiler_from_cli
+fn deadline
 fn default_import_search_paths
 fn emit_binary_output
 fn emit_cli_json_companion_for_backend
@@ -796,6 +799,7 @@ fn stream_copy_until
 fn stream_copy_until_end
 fn strip_end
 fn table_init_name
+fn timeout_diagnostic
 fn validate_execution_options
 fn validate_ftz_mode
 fn wrap_backend_with_architecture
@@ -844,6 +848,7 @@ struct StreamCopyState
 struct UreqSourceFetcher
 struct WasmArtifactBundle
 struct WasmArtifactRequest
+struct Watchdog
 struct WrappedCppCode
 trait RemoteUrlPolicy
 type LlvmEmitter
@@ -1054,6 +1059,7 @@ fn parse_points
 fn parse_reduction
 fn read_channels
 fn response
+fn set_compile_timeout
 fn set_complete_error_color
 fn set_engine
 fn sfdr_db
@@ -1140,6 +1146,7 @@ use factory
 use ffi_common::MetaGlue
 use ffi_common::UIGlue
 use ffi_common::soundfile
+use limit::set_compile_timeout
 use poly_probe
 use probe::Probe
 

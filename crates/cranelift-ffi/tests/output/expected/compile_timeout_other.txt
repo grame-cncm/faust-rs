@@ -1,0 +1,9 @@
+$ faustprobe --quiet --timeout 1 --compare tests/output/dsp/endless.dsp tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+error [FRS-COMP-0008] compilation timeout (1s limit exceeded)
+  = note: program: `tests/output/dsp/endless.dsp`
+  = help: raise `--timeout`, or set it to 0 to disable it; a recursion whose argument never becomes a constant can also run until the limit
+
