@@ -383,7 +383,7 @@ ready-made loops and what surrounds them.
 | Gradient engines | `sgd_g`, `momentum_g`, `nesterov_g`, `adam_g`, `nadam_g`, `amsgrad_g`, `adabelief_g`, `rmsprop_g`, `adagrad_g`, `lion_g`, `sign_g`, `langevin_g` | engines that see one number, the loss gradient `g`; `langevin_g` adds an annealed noise to it, to leave a shallow well |
 | Least-squares loops | `lsq_1D` … `lsq_5D`, `optimize_1D` … `optimize_5D`, `lsq_1D_restart` | the model is differentiated, the loss is implicitly the squared error; `lsq_1D_restart` changes start when the residual stops making progress |
 | Loss-first loops | `descend_1D` … `descend_5D`, `descend_1D_restart` | the loss is differentiated, whatever it is; `descend_1D_restart` takes the next start when the loss stops making progress |
-| Gauss-Newton loops | `lm_2D`, `lm_3D` | second-order steps for two or three correlated parameters |
+| Gauss-Newton loops | `lm_2D`, `lm_3D`, `lm_N_clocked` | second-order steps for correlated parameters: two or three on a stream, any number with one step per frame (since 0.12.0) |
 | Bus loops | `lsq_N_fad`, `descend_N_fad`, `descend_N_fad_clocked` and `lsq_N_rad`, `descend_N_rad`, `descend_N_rad_clocked` | `N` parameters as a bus, with one engine, one pair of bounds and one start for all, or a list of `N` for each (since 0.10.0), in forward or in reverse mode |
 | Clocked loops | `frame_sum`, `frame_count`, `frame_mean`, `descend_1D_clocked` … `descend_5D_clocked` | the gradient at audio rate, averaged over the frame, the step once per firing of an `ondemand` clock |
 | Gradient-free loops | `spsa_1D_clocked`, `spsa_N_clocked`, `search_1D_clocked` | learning with no tangent at all, from two evaluations of the loss per frame: an integer delay, a `select2`, anything `fad` differentiates to zero |
@@ -515,7 +515,7 @@ Adaptive engines normalize each parameter's step by its own gradient history,
 which is what lets a single `lr` serve a whole model. They are the pragmatic
 answer; the principled one is the next family.
 
-### 4.2 Second order: `lm_2D`, `lm_3D`
+### 4.2 Second order: `lm_2D`, `lm_3D`, `lm_N_clocked`
 
 Gauss-Newton (Gauss, 1809, for orbits) uses the sensitivities `j` to build
 the *normal equations* and solves them, which scales each parameter by its
@@ -530,12 +530,21 @@ with a forgetting factor (bias corrected), damped by `lambda * diag(H)` so
 the damping has no unit, and applied to the *instantaneous* innovation
 `j * r`. Measured on `fi.resonlp(f, q)`: `(1200.000000, 2.000000)` from
 `(1000, 1)` in 5 000 samples with a single gain, where the per-parameter
-RMSProp of the synthesis note needed `lr_f = 2.0` and `lr_q = 0.01`. It is
-limited to two and three parameters because Faust has no matrices; for the
-interpretable models this library targets, that is usually enough. Note
+RMSProp of the synthesis note needed `lr_f = 2.0` and `lr_q = 0.01`. Note
 that applying the step to the *averaged* innovation instead of the
 instantaneous one would apply the same correction once per sample over the
 whole window, and diverges.
+
+`lm_N_clocked` (since 0.12.0) is the original, batch form, for `N` parameters: the
+residuals of a whole frame, one linear system solved at its last sample, and
+Marquardt's rule in full. A frame that lowers the error is kept and the damping
+divided by 3; any other is refused, the damping doubled, and a shorter step
+tried from the best parameters. It therefore needs every frame to be the same
+experiment, the same excitation against the same target. It is the loop to take when
+parameters compensate each other: on Rosenbrock's valley it is at the solution
+after 35 frames, where Adam (rate 0.02) is still far away after 100
+(`opt_lm_n_clocked_valley.dsp`). Its model is differentiated by `fad` only: it
+needs the derivative of each residual, and `rad` gives that of their sum.
 
 ### 4.3 Losses
 
@@ -616,9 +625,10 @@ reverse mode earns its keep: many parameters, one sweep.
 
 ### 4.8 What was left out, and why
 
-- **RLS / Gauss-Newton beyond three parameters**: Faust has no matrices;
-  `lm_2D`/`lm_3D` cover the interpretable models this library targets, and
-  larger parameter sets are better served by adaptive first-order engines.
+- **RLS / Gauss-Newton beyond three parameters, on a stream**: `lm_2D` and
+  `lm_3D` solve their system at every sample, by formulas written out for two and three.
+  `lm_N_clocked` solves it once per frame; its cost still grows as `N` squared, and
+  large parameter sets are better served by adaptive first-order engines.
 - **AdamW** (decoupled weight decay): a regularizer is a loss term here,
   `l2(lambda, p)`, which composes with every engine.
 - **L-BFGS and other batch methods**: they need a batch and a line search;
@@ -1041,7 +1051,7 @@ the three questions.
   narrow). `ramp_lin` and `ramp_exp` write that annealing as a signal; a
   learning-rate schedule, `lr_exp` or `lr_cos`, is the simplest version of
   it: explore fast, then settle.
-- *Second order.* `lm_2D` and `lm_3D` settle conditioning, not
+- *Second order.* `lm_2D`, `lm_3D` and `lm_N_clocked` settle conditioning, not
   multimodality: a Gauss-Newton step descends into the basin it is in, only
   faster and without a rate per parameter. Marquardt's damping is what keeps
   it reasonable where the quadratic approximation is wrong, far from the

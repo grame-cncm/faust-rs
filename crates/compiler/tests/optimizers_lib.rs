@@ -235,6 +235,29 @@ fn descend_n_clocked_takes_a_rate_a_range_and_a_start_per_parameter() {
 }
 
 #[test]
+fn lm_n_clocked_crosses_a_bent_valley() {
+    // Levenberg-Marquardt, one step per frame (optimizers.lib 0.12.0), on
+    // Rosenbrock's valley from (-1.2, 1): at the solution after 40 frames of
+    // 64 samples, steps refused and taken back on the way. Adam on the same
+    // loss and the same frames is the control: it is not there after 100.
+    let Some(outs) = run_interp_fixture("opt_lm_n_clocked_valley", 6400) else {
+        return;
+    };
+    assert_eq!(outs.len(), 4, "expected two errors per optimizer");
+    for (channel, samples) in outs[..2].iter().enumerate() {
+        let worst = samples[2560..].iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+        assert!(
+            worst < 1e-5,
+            "lm_N_clocked: error {channel} is {worst} after 40 frames"
+        );
+    }
+    assert!(
+        outs[2][6399].abs() > 0.5,
+        "Adam reached the solution too: the valley no longer tells the two apart"
+    );
+}
+
+#[test]
 fn bus_loops_with_equal_lists_equal_their_scalar_form() {
     // The list form of `descend_N_fad` and `descend_N_fad_clocked` with every entry
     // equal is the scalar form: the residuals are the same to the bit, so
@@ -898,12 +921,12 @@ fn bank_loss_learns_the_string_from_above() {
 #[test]
 fn every_documented_function_compiles_and_runs() {
     // `opt_all_functions.dsp` instantiates the `#### Test` entry of every
-    // documented function: 101 entries, 169 outputs. It only has to compile,
+    // documented function: 102 entries, 172 outputs. It only has to compile,
     // run, and stay finite.
     let Some(outs) = run_interp_fixture("opt_all_functions", 256) else {
         return;
     };
-    assert_eq!(outs.len(), 169, "expected the outputs of every Test entry");
+    assert_eq!(outs.len(), 172, "expected the outputs of every Test entry");
     for (channel, samples) in outs.iter().enumerate() {
         for (frame, &sample) in samples.iter().enumerate() {
             assert!(

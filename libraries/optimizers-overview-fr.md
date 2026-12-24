@@ -404,7 +404,7 @@ briques de base aux boucles prêtes à l'emploi.
 | Gradient engines | `sgd_g`, `momentum_g`, `nesterov_g`, `adam_g`, `nadam_g`, `amsgrad_g`, `adabelief_g`, `rmsprop_g`, `adagrad_g`, `lion_g`, `sign_g`, `langevin_g` | moteurs qui voient un seul nombre, le gradient de la perte `g` ; `langevin_g` y ajoute un bruit recuit pour quitter un puits peu profond |
 | Least-squares loops | `lsq_1D` … `lsq_5D`, `optimize_1D` … `optimize_5D`, `lsq_1D_restart` | le modèle est différencié, la perte est implicitement l'erreur quadratique ; `lsq_1D_restart` change de départ quand le résidu ne progresse plus |
 | Loss-first loops | `descend_1D` … `descend_5D`, `descend_1D_restart` | la perte est différenciée, quelle qu'elle soit ; `descend_1D_restart` prend le départ suivant quand la perte ne progresse plus |
-| Gauss-Newton loops | `lm_2D`, `lm_3D` | pas de second ordre pour deux ou trois paramètres corrélés |
+| Gauss-Newton loops | `lm_2D`, `lm_3D`, `lm_N_clocked` | pas de second ordre pour des paramètres corrélés : deux ou trois sur un flux, un nombre quelconque avec un pas par trame (depuis 0.12.0) |
 | Bus loops | `lsq_N_fad`, `descend_N_fad`, `descend_N_fad_clocked` et `lsq_N_rad`, `descend_N_rad`, `descend_N_rad_clocked` | `N` paramètres en bus, avec un moteur, une paire de bornes et un départ pour tous, ou une liste de `N` pour chacun (depuis 0.10.0), en mode direct ou inverse |
 | Clocked loops | `frame_sum`, `frame_count`, `frame_mean`, `descend_1D_clocked` … `descend_5D_clocked` | le gradient à cadence audio, moyenné sur la trame, le pas une fois par tir d'une horloge `ondemand` |
 | Gradient-free loops | `spsa_1D_clocked`, `spsa_N_clocked`, `search_1D_clocked` | apprendre sans aucune tangente, par deux évaluations de la perte par trame : un retard entier, un `select2`, tout ce que `fad` dérive à zéro |
@@ -542,7 +542,7 @@ chaque paramètre par son propre historique de gradient, ce qui permet à un seu
 `lr` de servir tout un modèle. C'est la réponse pragmatique ; la réponse de
 principe est la famille suivante.
 
-### 4.2 Second ordre : `lm_2D`, `lm_3D`
+### 4.2 Second ordre : `lm_2D`, `lm_3D`, `lm_N_clocked`
 
 Gauss-Newton (Gauss, 1809, pour des orbites) utilise les sensibilités `j` pour
 construire les *équations normales* et les résout, ce qui met chaque paramètre
@@ -559,11 +559,21 @@ moyennée avec un facteur d'oubli (avec correction de biais), amortie par
 l'innovation *instantanée* `j * r`. Mesuré sur `fi.resonlp(f, q)` :
 `(1200,000000, 2,000000)` depuis `(1000, 1)` en 5 000 échantillons avec un
 seul gain, là où le RMSProp par paramètre de la note de synthèse demandait
-`lr_f = 2,0` et `lr_q = 0,01`. Il est limité à deux et trois paramètres parce
-que Faust n'a pas de matrices ; pour les modèles interprétables que vise cette
-bibliothèque, c'est en général suffisant. Notez qu'appliquer le pas à
+`lr_f = 2,0` et `lr_q = 0,01`. Notez qu'appliquer le pas à
 l'innovation *moyennée* plutôt qu'instantanée reviendrait à appliquer la même
 correction une fois par échantillon sur toute la fenêtre, et diverge.
+
+`lm_N_clocked` (depuis 0.12.0) est la forme d'origine, par lots, pour `N`
+paramètres : les résidus d'une trame entière, un seul système linéaire résolu
+à son dernier échantillon, et la règle de Marquardt complète. Une trame qui
+diminue l'erreur est gardée et l'amortissement divisé par 3 ; toute autre est
+refusée, l'amortissement doublé, et un pas plus court essayé depuis les
+meilleurs paramètres. Chaque trame doit donc être la même expérience : la même
+excitation, face à la même cible. C'est la boucle à prendre quand des paramètres se
+compensent : dans la vallée de Rosenbrock, elle est à la solution après
+35 trames, là où Adam (vitesse 0,02) est encore loin après 100
+(`opt_lm_n_clocked_valley.dsp`). Son modèle n'est dérivé que par `fad` : il
+lui faut la dérivée de chaque résidu, et `rad` donne celle de leur somme.
 
 ### 4.3 Pertes
 
@@ -647,10 +657,11 @@ beaucoup de paramètres, un seul balayage.
 
 ### 4.8 Ce qui a été laissé de côté, et pourquoi
 
-- **RLS / Gauss-Newton au-delà de trois paramètres** : Faust n'a pas de
-  matrices ; `lm_2D`/`lm_3D` couvrent les modèles interprétables que vise la
-  bibliothèque, et les jeux de paramètres plus grands sont mieux servis par
-  les moteurs adaptatifs du premier ordre.
+- **RLS / Gauss-Newton au-delà de trois paramètres, sur un flux** : `lm_2D` et
+  `lm_3D` résolvent leur système à chaque échantillon, par des formules
+  écrites pour deux et trois. `lm_N_clocked` le résout une fois par trame ; son coût croît
+  encore comme le carré de `N`, et les grands jeux de paramètres sont mieux
+  servis par les moteurs adaptatifs du premier ordre.
 - **AdamW** (décroissance de poids découplée) : ici, un régulariseur est un
   terme de perte, `l2(lambda, p)`, qui se compose avec tous les moteurs.
 - **L-BFGS et autres méthodes par lots** : elles demandent un lot et une
@@ -1106,7 +1117,7 @@ agit sur l'une des trois questions.
   (0,9 large, 0,99 étroit). `ramp_lin` et `ramp_exp` écrivent ce recuit
   comme un signal ; un schedule de vitesse, `lr_exp` ou `lr_cos`, en est la
   version la plus simple : explorer vite, puis se poser.
-- *Le second ordre.* `lm_2D` et `lm_3D` règlent le conditionnement, pas la
+- *Le second ordre.* `lm_2D`, `lm_3D` et `lm_N_clocked` règlent le conditionnement, pas la
   multimodalité : un pas de Gauss-Newton descend dans le bassin où il se
   trouve, seulement plus vite et sans vitesse par paramètre.
   L'amortissement de Marquardt est ce qui le garde raisonnable là où

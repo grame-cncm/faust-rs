@@ -1,5 +1,5 @@
 declare name "Faust Differentiable Optimizers Library";
-declare version "0.11.0";
+declare version "0.12.0";
 declare author "faust-rs";
 declare license "MIT/LGPL-3.0";
 
@@ -65,6 +65,9 @@ declare license "MIT/LGPL-3.0";
 // process = op.descend_1D(loss, op.adam_g(0.01, 0.9, 0.999, 1e-8), -4, 4, 0, 0);
 // ```
 //
+// Changes in 0.12.0: `lm_N_clocked`, Levenberg-Marquardt for `N` parameters, one
+// step per frame with refused steps taken back, for parameters that compensate
+// each other.
 // Changes in 0.11.0: `adaptive_fad` and `adaptive_rad`, a program learning
 // all its control inputs while it runs: the program's widgets are replaced by
 // parameters descended by `descend_N_fad_clocked` / `descend_N_rad_clocked`,
@@ -2818,6 +2821,117 @@ with {
          <: (si.bus(N), (params : rad(loss, si.bus(N)) : !, par(i, N, frame_mean(clock))))
          : (clock, si.bus(2 * N)) : ondemand(update);
     update = ro.interleave(N, 2) : par(i, N, (_, _ : \(q, h).(clip(_nth(i, lo) - _nth(i, init), _nth(i, hi) - _nth(i, init), q - _nth(i, upd)(h)))));
+};
+
+// Internal helper of `lm_N_clocked`: the solution of `A x = b` for a symmetric
+// positive definite `A`, by Gauss-Jordan elimination, without pivoting, on the
+// `N` rows of `A`, each followed by its entry of `b`.
+_solve_spd(N) = seq(k, N, reduce(N + 1 - k)) with {
+    // Takes the first unknown out of every row; the row of the pivot goes last.
+    reduce(M) = route(N * M, 4 * N * (M - 1), par(i, N, par(j, M - 1, wires((i + 1) % N, j + 1, 4 * (i * (M - 1) + j)))))
+        : par(i, N, par(j, M - 1, cell(i == N - 1)))
+    with {
+        wires(row, col, at) = (row * M + col + 1, at + 1, row * M + 1, at + 2, col + 1, at + 3, 1, at + 4);
+    };
+    cell(0) = \(a, b, c, p).(a - b * (c / p));
+    cell(1) = \(a, b, c, p).(c / p);
+};
+
+//------------------------------`(op.)lm_N_clocked`-----------------------------
+// Levenberg-Marquardt for `N` parameters: one step per frame, on all the
+// residuals of the frame at once. The residuals and their `fad` run at audio
+// rate; `J^T J`, `J^T r` and the squared error are averaged over the frame, and
+// each firing of `clock` compares the frame with the best one so far. A frame
+// that lowers the error becomes the best one and the damping is divided by 3;
+// any other is refused, the damping is doubled, and a shorter step is tried from the
+// best parameters.
+//
+// It is made for parameters that compensate each other (a long, bent and nearly
+// flat valley), where a gradient engine stops far from the solution: there the
+// valley is crossed in some tens of frames, with no rate to choose and whatever the
+// units. The output is what the next frame tries; it settles on the best
+// parameters, since the refused steps get shorter and shorter.
+//
+// The errors of two frames are compared: every frame has to be **the same
+// experiment**, the same excitation against the same target from a model at rest, so
+// that the error depends on the parameters alone. On a stream that changes from
+// frame to frame, use `lm_2D`, `lm_3D` or `descend_N_fad_clocked`. After a change
+// of the target, use `reset`: the best error of the old target would refuse the new.
+//
+// The model is compiled inside the loop, under `fad`: a very large one (a whole
+// reverb with its room) may not compile in a reasonable time.
+//
+// #### Usage
+//
+// ```
+// lm_N_clocked(N, clock, residuals, lambda, lo, hi, init, reset) : si.bus(N)
+// ```
+//
+// Where:
+//
+// * `N`: number of parameters, a constant
+// * `clock`: non-zero on the last sample of each frame
+// * `residuals`: block with the `N` parameters as inputs and any number of outputs, model minus target; `0` on a sample that does not count
+// * `lambda`: first damping, relative to the diagonal of `J^T J` (0.01 is usual)
+// * `lo`, `hi`, `init`: bounds and initial values, a scalar or a list of `N`
+// * `reset`: signal forcing the parameters back to their initial values and forgetting the best frame
+//
+// #### Example
+//
+// ```
+// // The level and the decay of a struck resonance, one strike per frame, from its response `target`:
+// // compares levels in dB, every 10 ms.
+// residuals(a, t60) = (level(strike * a : ring(t60)) - level(target)) * every_10_ms;
+// learned = op.lm_N_clocked(2, last_sample, residuals, 0.01, (0.01, 0.05), (10, 20), (1, 1), button("reset"));
+// ```
+//
+// #### Test
+// ```
+// op = library("optimizers.lib");
+// lm_N_clocked_test = op.lm_N_clocked(3, clock, \(a, b, c).(a * x + b * x' + c * x'' - (0.5 * x + 0.3 * x' - 0.2 * x'')), 0.01, -4, 4, 0, 0)
+// with { x = hslider("lm_N_clocked:x", 0, -1, 1, 0.01); clock = ((+(1) : %(64)) ~ _) == 0; };
+// ```
+//
+// #### References
+//
+// * <https://doi.org/10.1137/0111030>
+// * <https://arxiv.org/abs/1201.5885>
+//------------------------------------------------------------------------------
+lm_N_clocked(N, clock, residuals, lambda, lo, hi, init, reset) = (step ~ si.bus(N)) : par(i, N, +(_nth(i, init)))
+with {
+    L = N + 1;
+    K = L * L;
+    S = K + N;
+    params = par(i, N, clip(_nth(i, lo), _nth(i, hi), +(_nth(i, init))));
+    step = par(i, N, _dev_clocked(clock, reset))
+         <: ((params : moments), si.bus(N))
+         : (clock, _reset_latched(clock, reset), si.bus(S)) : ondemand(update);
+    // The products of (j1, ..., jN, r) by themselves, summed over the residuals: the rows
+    // of J'J, each followed by its J'r, then a last row that ends with the squared error.
+    moments = fad(residuals, si.bus(N)) : par(k, outputs(residuals), ro.cross1n(N) : products) :> par(k, K, frame_mean(clock));
+    products = route(L, 2 * K, par(i, L, par(j, L, (i + 1, 2 * (L * i + j) + 1, j + 1, 2 * (L * i + j) + 2)))) : par(k, K, *);
+    // In fire time. Its state: the damping, whether there is a best frame, the products
+    // of the best frame and its parameters. Its inputs: those of the frame that ends.
+    update(fresh) = (search ~ si.bus(S + 2)) : par(k, S + 2, !), si.bus(N)
+    with {
+        search(damping, seen) = si.bus(2 * S) <: (errors : better), si.bus(2 * S) : decide
+        with {
+            errors = par(k, 2 * S, keep((k == K - 1) | (k == S + K - 1)));
+            better(best, now) = (seen < 0.5) | (now < best);
+            decide(ok) = next_damping, (1 - fresh), (chosen <: si.bus(S), next)
+            with {
+                next_damping = select2(seen > 0.5, lambda, select2(ok, min(1e9, damping * 2), max(1e-9, damping / 3)));
+                chosen = ro.interleave(S, 2) : par(k, S, \(best, now).(select2(ok, best, now)));
+                next = (par(i, N, par(j, L, damped(i == j))) : _solve_spd(N)), par(j, L, !), si.bus(N)
+                     : ro.interleave(N, 2) : par(i, N, move(i));
+                damped(0) = _;
+                damped(1) = *(1 + next_damping) : +(_tiny);
+                move(i, d, q) = select2(fresh > 0.5, clip(_nth(i, lo) - _nth(i, init), _nth(i, hi) - _nth(i, init), q - d), 0);
+            };
+        };
+    };
+    keep(0) = !;
+    keep(1) = _;
 };
 
 //=====================================Clocked Loops========================================
