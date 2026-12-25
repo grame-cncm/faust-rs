@@ -155,7 +155,7 @@ process = os.osc(freq) <: _,_;
 
 produces (abridged):
 
-```
+```faust
 declare version "2.87.4";
 declare compile_options "-single -scal -e e1.dsp -o out.dsp";
 declare library_path0 "/usr/local/share/faust/stdfaust.lib";

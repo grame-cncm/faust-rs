@@ -1137,7 +1137,7 @@ To measure what a given loudspeaker lets through, put its curve in Faust
 rather than in the tool, around the program under test, with the same
 `--set` and `--at`:
 
-```
+```faust
 // phone.dsp: what a phone loudspeaker, which renders little below 400 Hz, lets through
 import("stdfaust.lib");
 process = component("app.dsp") : par(i, 2, fi.highpass(4, 400));

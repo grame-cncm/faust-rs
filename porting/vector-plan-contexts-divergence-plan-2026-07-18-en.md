@@ -120,7 +120,7 @@ current-sample transport and avoids duplicating state for explicit same-loop
 **C - a scheduling-only edge transported as a value.** Minimal stdlib-free
 reproducer:
 
-```
+```faust
 fA(x,y) = y + 0.125, x * 0.5;
 gA = fA ~ (_,_);
 aOut = gA : _,!;

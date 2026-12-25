@@ -61,7 +61,7 @@ mapping.
 
 ## Problem restated
 
-```
+```faust
 process = phi_gen : kin
 kin(phi) = eq, vel with {
     eq  = sin(phi) + 0.3 * cos(2.5 * phi);
@@ -71,7 +71,7 @@ kin(phi) = eq, vel with {
 
 adds a second level:
 
-```
+```faust
 acc = fad(vel, phi) : !, _;
 ```
 

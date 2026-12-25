@@ -12,7 +12,7 @@ Under `-vec`, a recursion slot whose body is a bare projection of another
 recursion group (an *alias slot*) is fed back with two samples of delay
 instead of one. Stdlib-free reproducer:
 
-```
+```faust
 process = (f ~ _) with { f(prev) = (+(prev*0.1+1) ~ *(0.5)); };
 ```
 

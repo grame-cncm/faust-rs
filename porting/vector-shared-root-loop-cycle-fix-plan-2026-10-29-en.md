@@ -13,7 +13,7 @@ also reads, next to an output that consumes that recursion, fall back to
 scalar with `Fallback(VectorPlan)`, "epoch 0 induced graph has a cycle".
 Stdlib-free reproducers:
 
-```
+```faust
 process = _,_ : \(x,y).(x + (y : +~*(0.9)), y);
 process = _,_ : \(x,y).(y, x + (y : +~*(0.9)));
 process = _,_ : \(x,y).(attach(x, y : +~*(0.9) : vbargraph("l",0,2)), y);
