@@ -292,6 +292,8 @@ fn compiler_double_precision_selects_doubleprecision_library_variant() {
             &codegen::backends::cpp::CppOptions::default(),
         )
         .expect("double-precision variant should compile");
+    // the header names the compiler's version, whose digits are not the program's
+    let (_, cpp) = cpp.split_once("*/").expect("a header comment");
     assert!(
         cpp.contains("2.0") || cpp.contains("2."),
         "selected C++ should use the double variant: {cpp}"
