@@ -1,0 +1,7 @@
+$ faustprobe --double --quiet --ref tests/output/dsp/ref_same.f64 --sweep gain=0.1,0.2 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --sweep cannot be combined with --ref, which looks at one render
+

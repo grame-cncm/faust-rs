@@ -1,0 +1,7 @@
+$ faustprobe --format ir --compare tests/output/dsp/gain.dsp tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --format ir cannot be combined with --compare, --ref or --check
+

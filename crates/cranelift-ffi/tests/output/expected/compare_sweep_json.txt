@@ -1,0 +1,136 @@
+$ faustprobe --double --format json -n 8 --in dc --compare tests/output/dsp/knobs_latch.dsp --sweep pan=0,1 tests/output/dsp/knobs.dsp
+exit=1
+--- stdout
+{
+  "dsp": "tests/output/dsp/knobs.dsp",
+  "frames": 8,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "reduce": null,
+  "runs": [
+    {
+      "channels": [
+        {
+          "dc": 0.5,
+          "peak": 0.5,
+          "peak_at": 0,
+          "rms": 0.5,
+          "subnormal": 0,
+          "subnormal_at": null
+        },
+        {
+          "dc": 0.5,
+          "peak": 0.5,
+          "peak_at": 0,
+          "rms": 0.5,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "compare": {
+        "agrees": true,
+        "channels": [
+          {
+            "first_beyond": null,
+            "identical": true,
+            "max_abs": 0.0,
+            "max_abs_at": null,
+            "max_db": null,
+            "max_rel": 0.0,
+            "output": 0,
+            "rms_db": null
+          },
+          {
+            "first_beyond": null,
+            "identical": true,
+            "max_abs": 0.0,
+            "max_abs_at": null,
+            "max_db": null,
+            "max_rel": 0.0,
+            "output": 1,
+            "rms_db": null
+          }
+        ],
+        "reference": "tests/output/dsp/knobs_latch.dsp"
+      },
+      "set": {
+        "pan": 0.0
+      },
+      "window": {
+        "frames": 8,
+        "start": 0
+      }
+    },
+    {
+      "channels": [
+        {
+          "dc": 0.0,
+          "peak": 0.0,
+          "peak_at": null,
+          "rms": 0.0,
+          "subnormal": 0,
+          "subnormal_at": null
+        },
+        {
+          "dc": 1.0,
+          "peak": 1.0,
+          "peak_at": 0,
+          "rms": 1.0,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "compare": {
+        "agrees": false,
+        "channels": [
+          {
+            "first_beyond": null,
+            "identical": true,
+            "max_abs": 0.0,
+            "max_abs_at": null,
+            "max_db": null,
+            "max_rel": 0.0,
+            "output": 0,
+            "rms_db": null
+          },
+          {
+            "first_beyond": {
+              "frame": 0,
+              "reference": 0.95,
+              "value": 1.0
+            },
+            "identical": false,
+            "max_abs": 0.050000000000000044,
+            "max_abs_at": 0,
+            "max_db": -25.58,
+            "max_rel": 0.052631578947368474,
+            "output": 1,
+            "rms_db": -25.58
+          }
+        ],
+        "reference": "tests/output/dsp/knobs_latch.dsp"
+      },
+      "set": {
+        "pan": 1.0
+      },
+      "window": {
+        "frames": 8,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 44100
+}
+
+--- stderr
+faustprobe: 1 of 2 points: the render differs from `tests/output/dsp/knobs_latch.dsp` beyond the tolerance
+  first: row 2, frame 0, out1: 1.0 vs 0.95
+  controls written by then: /knobs/pan=1
+

@@ -1,0 +1,97 @@
+$ faustprobe --double --format json -n 8 --in dc --random 2:1 --change-at 4 tests/output/dsp/knobs.dsp
+exit=0
+--- stdout
+{
+  "dsp": "tests/output/dsp/knobs.dsp",
+  "frames": 8,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "reduce": null,
+  "runs": [
+    {
+      "change": {
+        "frame": 4,
+        "set": {
+          "gain": 0.6,
+          "mute": 0.0,
+          "pan": 1.0
+        }
+      },
+      "channels": [
+        {
+          "dc": 0.0,
+          "peak": 0.0,
+          "peak_at": null,
+          "rms": 0.0,
+          "subnormal": 0,
+          "subnormal_at": null
+        },
+        {
+          "dc": 0.6,
+          "peak": 1.2,
+          "peak_at": 4,
+          "rms": 0.8485281374238569,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "set": {
+        "gain": 0.3,
+        "mute": 1.0,
+        "pan": 0.5
+      },
+      "window": {
+        "frames": 8,
+        "start": 0
+      }
+    },
+    {
+      "change": {
+        "frame": 4,
+        "set": {
+          "gain": 0.3,
+          "mute": 1.0,
+          "pan": 0.5
+        }
+      },
+      "channels": [
+        {
+          "dc": 0.0,
+          "peak": 0.0,
+          "peak_at": null,
+          "rms": 0.0,
+          "subnormal": 0,
+          "subnormal_at": null
+        },
+        {
+          "dc": 0.6,
+          "peak": 1.2,
+          "peak_at": 0,
+          "rms": 0.8485281374238569,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "set": {
+        "gain": 0.6,
+        "mute": 0.0,
+        "pan": 1.0
+      },
+      "window": {
+        "frames": 8,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 44100
+}
+
+--- stderr
+

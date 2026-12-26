@@ -1,0 +1,7 @@
+$ faustprobe --double --random 0:4 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --random 0:4: `0` is not a number of points
+

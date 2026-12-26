@@ -1,0 +1,15 @@
+$ faustprobe --double -n 8 --in dc --compare tests/output/dsp/knobs_latch.dsp --random 6:3 --set mute=0 tests/output/dsp/knobs.dsp
+exit=0
+--- stdout
+gain,pan,max_abs_out0,max_db_out0,rms_db_out0,first_beyond_out0,max_abs_out1,max_db_out1,rms_db_out1,first_beyond_out1
+0.1,-1,0.0,-inf,-inf,,0.0,-inf,-inf,
+0.2,0.5,0.0,-inf,-inf,,0.0,-inf,-inf,
+0.4,-1,0.0,-inf,-inf,,0.0,-inf,-inf,
+0.5,0,0.0,-inf,-inf,,0.0,-inf,-inf,
+0,-1,0.0,-inf,-inf,,0.0,-inf,-inf,
+0.6,-0.5,0.0,-inf,-inf,,0.0,-inf,-inf,
+
+--- stderr
+# compare: against tests/output/dsp/knobs_latch.dsp, tolerance abs=0 rel=0
+# compare: identical at every point
+

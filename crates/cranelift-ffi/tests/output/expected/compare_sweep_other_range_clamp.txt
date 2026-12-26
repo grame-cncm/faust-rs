@@ -1,0 +1,18 @@
+$ faustprobe --double -n 8 --clamp --compare tests/output/dsp/half_gain.dsp --sweep gain=0.2,0.8,2 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+gain,max_abs_out0,max_db_out0,rms_db_out0,first_beyond_out0
+0.2,0.0,-inf,-inf,
+0.8,0.30000000000000004,-4.44,-4.44,0
+1,0.5,0.0,0.0,0
+
+--- stderr
+# clamped /gain/gain: 2 -> 1
+# clamped /half_gain/gain: 0.8 -> 0.5
+# clamped /half_gain/gain: 2 -> 0.5
+# compare: against tests/output/dsp/half_gain.dsp, tolerance abs=0 rel=0
+# compare: largest max_db=0.0 at row 3, out0; largest rms_db=0.0 at row 3, out0
+faustprobe: 2 of 3 points: the render differs from `tests/output/dsp/half_gain.dsp` beyond the tolerance
+  first: row 2, frame 0, out0: 0.8 vs 0.5
+  controls written by then: /gain/gain=0.8
+

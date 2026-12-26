@@ -12,14 +12,16 @@
 //!    ([`Run::json_run`]), a sweep's row ([`Run::sweep_row`]), or the
 //!    statistics block ([`Run::statistics`]). An `.ir` text says nothing more.
 
+use std::borrow::Cow;
+
 use cranelift_ffi::probe::audio_out::SampleWriter;
-use cranelift_ffi::probe::compare::Samples;
+use cranelift_ffi::probe::compare::{Comparison, Samples};
 use cranelift_ffi::probe::engine::{Probe, RenderSpec};
 use cranelift_ffi::probe::eval::csv_field;
 use cranelift_ffi::probe::number::NumberFormat;
 use cranelift_ffi::probe::protocol;
 use cranelift_ffi::probe::render::{RenderStats, Segmenter};
-use cranelift_ffi::probe::schedule::Schedule;
+use cranelift_ffi::probe::schedule::{Event, Schedule};
 use cranelift_ffi::probe::sweep::{Axis, Point};
 use cranelift_ffi::probe::timing::{Passes, Timing};
 
@@ -32,10 +34,10 @@ use crate::report::{
     segment_lines, segments_json, silence_notes, timing_json, window_json,
 };
 use crate::setup::{
-    Compiled, assignments, build_schedule, compile_timed, number_format, output_labels,
-    parse_input_at, sweep_flag, sweep_points,
+    Compiled, assignments, build_schedule, compile_timed, drawn_points, number_format,
+    output_labels, parse_input_at, sweep_flag, sweep_points,
 };
-use crate::verify::{Subject, Verdict, Verification};
+use crate::verify::{Disagrees, Subject, Verdict, Verification};
 use crate::writes::{Clamped, Clamps, applied, check_value, prime, written};
 
 /// A plain render, or one per point of a sweep. `impulse_test` is the
@@ -74,7 +76,6 @@ struct Plan<'a> {
     axes: Vec<Axis>,
     /// `--reduce` and `--describe`.
     measures: Measures,
-    schedule: Schedule,
     /// `--set` and, under `--compare`, the values of FILE alone.
     fixed: Vec<(&'a str, f64)>,
     clamps: Clamps,
@@ -95,6 +96,8 @@ struct Plan<'a> {
     sweep_csv: bool,
     /// `--segment`, in frames.
     segment: Option<usize>,
+    /// `--change-at`.
+    change_at: Option<usize>,
 }
 
 impl<'a> Plan<'a> {
@@ -104,7 +107,10 @@ impl<'a> Plan<'a> {
         probe: &Probe,
         impulse_test: bool,
     ) -> Result<Self, String> {
-        let (axes, points) = sweep_points(args)?;
+        let (axes, points) = match &args.random {
+            Some(spec) => drawn_points(args, spec, probe.controls(), &build_schedule(args)?)?,
+            None => sweep_points(args)?,
+        };
         let mut measures = Measures::prepare(
             args,
             probe.outputs(),
@@ -153,6 +159,7 @@ impl<'a> Plan<'a> {
             check_value(probe.controls(), path, value, args.clamp, &mut clamps.fixed)?;
         }
         clamps.check_axes(probe.controls(), &axes, args.clamp)?;
+        check_change_at(args, points.len())?;
         measures.ask(
             args.describe_pitch.as_deref(),
             Some(&Writes {
@@ -180,15 +187,14 @@ impl<'a> Plan<'a> {
         // `--compare`, `--ref`, `--check`: validated like everything else
         // before any render.
         let sweeping = !axes.is_empty();
-        let verification =
-            Verification::prepare(args, probe, &schedule, sweeping, &mut clamps.fixed)?;
+        let verification = Verification::prepare(args, probe, &schedule, &axes, &mut clamps)?;
 
         let spec = RenderSpec {
             frames: args.render,
             block: args.block,
             input: parse_input_at(&args.input, args.sr, probe.inputs())?,
             skip: args.skip,
-            schedule: schedule.clone(),
+            schedule,
             drive_buttons: impulse_test,
             limit: args.fail_above,
             time: args.time,
@@ -238,7 +244,6 @@ impl<'a> Plan<'a> {
             sweep_csv: sweeping && args.format == Format::Csv,
             axes,
             measures,
-            schedule,
             fixed,
             clamps,
             bargraph_paths,
@@ -248,8 +253,62 @@ impl<'a> Plan<'a> {
             spec,
             points,
             segment,
+            change_at: args.change_at,
         })
     }
+
+    /// The point `row` goes to at `--change-at`, with that frame: the next
+    /// one, the first after the last.
+    fn change(&self, row: usize) -> Option<(usize, &Point)> {
+        self.change_at
+            .map(|frame| (frame, &self.points[(row + 1) % self.points.len()]))
+    }
+
+    /// What the render of the point `row` runs under: its schedule holds the
+    /// writes of `--change-at`.
+    fn spec_of(&self, row: usize) -> Cow<'_, RenderSpec> {
+        let Some((frame, next)) = self.change(row) else {
+            return Cow::Borrowed(&self.spec);
+        };
+        let mut spec = self.spec.clone();
+        for (path, value) in &next.assignments {
+            let (path, value) = (path.clone(), *value);
+            spec.schedule.push(frame, Event::SetParam { path, value });
+        }
+        Cow::Owned(spec)
+    }
+}
+
+/// Refuses a `--change-at` that would change nothing, or what a render that
+/// changes cannot be measured by.
+fn check_change_at(args: &Args, points: usize) -> Result<(), String> {
+    let Some(frame) = args.change_at else {
+        return Ok(());
+    };
+    if points < 2 {
+        return Err(
+            "--change-at goes from a point to the next: it needs two points or more, of --points, \
+             --sweep or --random"
+                .to_owned(),
+        );
+    }
+    if frame == 0 || frame >= args.render {
+        return Err(format!(
+            "--change-at {frame}: it takes a frame of the render after the first, 1 to {}",
+            args.render.saturating_sub(1)
+        ));
+    }
+    if args
+        .describe_pitch
+        .as_ref()
+        .is_some_and(|pitch| pitch.parse::<f64>().is_err())
+    {
+        return Err(
+            "--change-at cannot be combined with a control as --describe-pitch: give a frequency"
+                .to_owned(),
+        );
+    }
+    Ok(())
 }
 
 /// One render, once it succeeded: what the outputs are made of.
@@ -306,6 +365,7 @@ impl Run<'_> {
         // key on; what each `outN` is goes before the rows.
         if plan.sweep_csv {
             annotate.say_all(&plan.legend);
+            annotate.say_all(plan.verification.sweep_heading());
         }
 
         let mut runs: Vec<serde_json::Value> = Vec::new();
@@ -317,7 +377,9 @@ impl Run<'_> {
         let mut total_timing = TotalTiming::default();
         // a comparison or a check that failed: reported after the output,
         // which carries its details
-        let mut verification_failure: Option<String> = None;
+        let mut verification_failure: Option<(usize, Disagrees)> = None;
+        let mut disagreeing = 0usize;
+        let mut comparisons: Vec<Comparison> = Vec::new();
         // the renders that turned non-finite, under `--non-finite report`
         let mut non_finite_renders = 0usize;
 
@@ -331,18 +393,24 @@ impl Run<'_> {
             }
             // After the bargraphs were read: `--check reset` renders again on
             // this instance.
-            let verdict = self.verify(point, &rendered)?;
-            if verification_failure.is_none() {
-                verification_failure.clone_from(&verdict.failure);
+            let mut verdict = self.verify(row, point, &rendered)?;
+            if let Some(failure) = &verdict.failure {
+                disagreeing += 1;
+                verification_failure.get_or_insert_with(|| (row + 1, failure.clone()));
             }
             total_timing.add(rendered.stats.timing.as_ref());
             total_timing.add_passes(rendered.passes);
             match args.format {
-                Format::Json => runs.push(self.json_run(point, &rendered, verdict)),
+                Format::Json => {
+                    let compared = std::mem::take(&mut verdict.json);
+                    runs.push(self.json_run(row, point, &rendered, compared));
+                }
                 // The .ir text is compared byte for byte; emit nothing else.
                 Format::Ir => {}
                 Format::Csv if plan.sweep_csv => {
-                    println!("{}", self.sweep_row(point, &rendered).join(","));
+                    let mut fields = self.sweep_row(point, &rendered);
+                    fields.extend(Verification::row(&verdict, &self.fmt));
+                    println!("{}", fields.join(","));
                     if let Some(non_finite) = &rendered.non_finite {
                         annotate.say_all(non_finite.lines(&format!("row {}: ", row + 1)));
                     }
@@ -350,6 +418,7 @@ impl Run<'_> {
                 Format::Csv => self.statistics(&rendered, &verdict),
             }
             measured.push(rendered.measured);
+            comparisons.extend(verdict.comparison);
         }
 
         // A sweep's rows and an `.ir` text: one account for all the renders.
@@ -365,6 +434,7 @@ impl Run<'_> {
         }
         if plan.sweep_csv {
             annotate.say_all(plan.measures.sweep_notes(&measured));
+            annotate.say_all(Verification::summary(&comparisons, &self.fmt));
         }
         if args.format == Format::Json {
             let mut document = document(args);
@@ -396,22 +466,40 @@ impl Run<'_> {
         }
         // The output above carries the details of a comparison or a check
         // that failed; the verdict is the exit status.
-        verification_failure.map_or(Ok(()), Err)
+        match verification_failure {
+            None => Ok(()),
+            Some((_, failure)) if plan.axes.is_empty() => Err(failure.text()),
+            Some((row, failure)) => {
+                let of = plan.points.len();
+                Err(failure.at_row(row, disagreeing, of))
+            }
+        }
+    }
+
+    /// Whether a sweep's rows hold measures: a comparison takes the place of
+    /// the three statistics, not of a reduction or of descriptors.
+    fn measures_in_rows(&self) -> bool {
+        !self.plan.verification.requested
+            || self.args.reduce.is_some()
+            || self.args.describe.is_some()
     }
 
     /// The header of a sweep's rows: the swept controls, then per output the
-    /// reduction or the three statistics, then the descriptors and the
-    /// bargraphs.
+    /// reduction or the three statistics, then the descriptors, the bargraphs
+    /// and the comparison.
     fn sweep_header(&self) -> Vec<String> {
         let plan = &self.plan;
         let mut header: Vec<String> = plan.axes.iter().map(|a| a.path.clone()).collect();
-        header.extend(plan.measures.header(self.probe.outputs()));
+        if self.measures_in_rows() {
+            header.extend(plan.measures.header(self.probe.outputs()));
+        }
         if self.args.bargraphs {
             header.extend(plan.bargraph_paths.iter().cloned());
         }
         if self.args.non_finite == NonFinite::Report {
             header.extend(["non_finite_frame".to_owned(), "non_finite_out".to_owned()]);
         }
+        header.extend(plan.verification.header(self.probe.outputs()));
         header
     }
 
@@ -467,12 +555,13 @@ impl Run<'_> {
     /// rows, and fails if the render does.
     fn render_point<'r>(&'r self, row: usize, point: &Point) -> Result<Rendered<'r>, String> {
         let (args, plan, probe) = (self.args, &self.plan, self.probe);
+        let spec = plan.spec_of(row);
         // `--repeat N`: N - 1 passes timed only, before the render that is
         // reported, each from the same state
         let mut timings: Vec<Timing> = Vec::new();
         for _ in 1..args.repeat.unwrap_or(1) {
             prime(probe, &plan.fixed, point)?;
-            timings.extend(probe.render(&plan.spec, |_, _| {}).timing);
+            timings.extend(probe.render(&spec, |_, _| {}).timing);
         }
         prime(probe, &plan.fixed, point)?;
 
@@ -504,7 +593,7 @@ impl Run<'_> {
         let mut segmenter = plan
             .segment
             .map(|len| Segmenter::new(len, probe.outputs(), args.compile.double));
-        let mut stats = probe.render(&plan.spec, |frame, samples| {
+        let mut stats = probe.render(&spec, |frame, samples| {
             if let Some(segmenter) = segmenter.as_mut() {
                 segmenter.push(frame, samples);
             }
@@ -549,7 +638,7 @@ impl Run<'_> {
                     by: written_by(
                         first.frame,
                         &written(probe.controls(), &plan.fixed, point),
-                        &plan.schedule,
+                        &spec.schedule,
                         probe.controls(),
                     ),
                 })
@@ -563,7 +652,7 @@ impl Run<'_> {
                 args.fail_above,
                 args.render,
                 &self.fmt,
-                |frame| self.context(point, frame),
+                |frame| self.context(point, &spec.schedule, frame),
             )
         {
             return Err(failure);
@@ -601,17 +690,22 @@ impl Run<'_> {
     }
 
     /// What a failure at `frame` of this point's render is explained with.
-    fn context(&self, point: &Point, frame: usize) -> String {
+    fn context(&self, point: &Point, schedule: &Schedule, frame: usize) -> String {
         failure_context(
             frame,
             &written(self.probe.controls(), &self.plan.fixed, point),
-            &self.plan.schedule,
+            schedule,
             self.probe.controls(),
         )
     }
 
-    /// `--compare`, `--ref`, `--check` on one render.
-    fn verify(&self, point: &Point, rendered: &Rendered<'_>) -> Result<Verdict, String> {
+    /// `--compare`, `--ref`, `--check` on one render, that of the point `row`.
+    fn verify(
+        &self,
+        row: usize,
+        point: &Point,
+        rendered: &Rendered<'_>,
+    ) -> Result<Verdict, String> {
         let plan = &self.plan;
         if !plan.verification.requested {
             return Ok(Verdict::default());
@@ -620,33 +714,45 @@ impl Run<'_> {
             start: plan.spec.skip,
             channels: rendered.collected.clone(),
         };
+        let spec = plan.spec_of(row);
         let subject = Subject {
             args: self.args,
             factory: &self.compiled.factory,
             probe: self.probe,
-            spec: &plan.spec,
+            spec: &spec,
             fixed: &plan.fixed,
+            point,
             fmt: &self.fmt,
         };
-        plan.verification
-            .judge(&subject, &render, |frame| self.context(point, frame))
+        plan.verification.judge(&subject, &render, |frame| {
+            self.context(point, &spec.schedule, frame)
+        })
     }
 
     /// One render, as an entry of the JSON document's `runs`.
     fn json_run(
         &self,
+        row: usize,
         point: &Point,
         rendered: &Rendered<'_>,
-        verdict: Verdict,
+        compared: serde_json::Map<String, serde_json::Value>,
     ) -> serde_json::Value {
         let stats = &rendered.stats;
         let mut entry = serde_json::Map::new();
-        let mut set = serde_json::Map::new();
         // the values the render used
-        for (path, value) in applied(self.probe.controls(), point) {
-            set.insert(path, json_number(value));
+        let values = |point: &Point| -> serde_json::Map<String, serde_json::Value> {
+            applied(self.probe.controls(), point)
+                .into_iter()
+                .map(|(path, value)| (path, json_number(value)))
+                .collect()
+        };
+        entry.insert("set".to_owned(), values(point).into());
+        if let Some((frame, next)) = self.plan.change(row) {
+            entry.insert(
+                "change".to_owned(),
+                serde_json::json!({ "frame": frame, "set": values(next) }),
+            );
         }
-        entry.insert("set".to_owned(), serde_json::Value::Object(set));
         if !rendered.clamps.is_empty() {
             entry.insert(
                 "clamped".to_owned(),
@@ -656,7 +762,7 @@ impl Run<'_> {
         if !rendered.notes.is_empty() {
             entry.insert("notes".to_owned(), serde_json::json!(rendered.notes));
         }
-        entry.extend(verdict.json);
+        entry.extend(compared);
         if self.args.non_finite == NonFinite::Report {
             entry.insert(
                 "non_finite".to_owned(),
@@ -705,7 +811,9 @@ impl Run<'_> {
             .into_iter()
             .map(|(_, value)| format!("{value}"))
             .collect();
-        row.extend(self.plan.measures.row(&rendered.measured, stats, fmt));
+        if self.measures_in_rows() {
+            row.extend(self.plan.measures.row(&rendered.measured, stats, fmt));
+        }
         if self.args.bargraphs {
             row.extend(rendered.bargraphs.iter().map(|(_, v)| fmt.sample(*v)));
         }

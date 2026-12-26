@@ -1,0 +1,7 @@
+$ faustprobe --double -n 8 --compare tests/output/dsp/half_gain.dsp --sweep gain=0.2,0.8 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --compare `tests/output/dsp/half_gain.dsp`: `gain`=0.8 is outside the range [0, 0.5] of /half_gain/gain (--clamp accepts it, clamped to the range)
+

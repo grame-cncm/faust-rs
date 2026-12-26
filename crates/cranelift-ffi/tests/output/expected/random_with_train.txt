@@ -1,0 +1,7 @@
+$ faustprobe --double --random 4 --train gain tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --random cannot be combined with --train / --fd-check
+

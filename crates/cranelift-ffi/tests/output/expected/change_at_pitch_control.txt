@@ -1,0 +1,7 @@
+$ faustprobe --double --change-at 4 --sweep freq=440,450 --describe pitch --describe-pitch freq tests/output/dsp/osc.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --change-at cannot be combined with a control as --describe-pitch: give a frequency
+

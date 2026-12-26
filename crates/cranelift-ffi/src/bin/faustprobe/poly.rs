@@ -49,6 +49,8 @@ fn refuse_scalar_only(args: &Args) -> Result<(), String> {
         &[
             ("--eval", !args.evals.is_empty()),
             ("--compare/--ref/--check", verification_requested(args)),
+            ("--random", args.random.is_some()),
+            ("--change-at", args.change_at.is_some()),
             ("--freqresp", args.freqresp.is_some()),
         ],
         |flag| format!("{flag} operates on the scalar Probe only; use --nvoices 0"),

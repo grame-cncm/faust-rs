@@ -120,6 +120,8 @@ fn refuse_flags(args: &Args) -> Result<(), String> {
             ("--reduce", args.reduce.is_some()),
             ("--describe", args.describe.is_some()),
             ("--points", args.points.is_some()),
+            ("--random", args.random.is_some()),
+            ("--change-at", args.change_at.is_some()),
             ("--at", !args.ats.is_empty()),
             ("--bargraphs", args.bargraphs),
             (

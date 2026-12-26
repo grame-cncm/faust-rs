@@ -1,0 +1,7 @@
+$ faustprobe --double -n 8 --random 3 --set gain=0.5 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --random: the program has no control left to draw
+

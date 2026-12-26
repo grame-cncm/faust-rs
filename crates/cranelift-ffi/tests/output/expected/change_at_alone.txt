@@ -1,0 +1,7 @@
+$ faustprobe --double --change-at 4 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --change-at goes from a point to the next: it needs two points or more, of --points, --sweep or --random
+

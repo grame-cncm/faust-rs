@@ -1,0 +1,10 @@
+$ faustprobe --double --quiet -n 64 --in dc --sweep g=0,1 --change-at 20 tests/output/dsp/nan_sqrt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: render produced non-finite samples
+  first: frame 20, out1 (NaN); 44 of 64 frames affected
+  controls written by then: /nan_sqrt/g=1
+  last scheduled write before it: frame 20, /nan_sqrt/g=1
+

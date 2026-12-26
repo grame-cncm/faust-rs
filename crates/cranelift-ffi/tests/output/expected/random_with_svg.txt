@@ -1,0 +1,11 @@
+$ faustprobe --random 4 --svg tests/output/dsp/never tests/output/dsp/gain.dsp
+exit=2
+--- stdout
+
+--- stderr
+error: the argument '--random <N[:SEED]>' cannot be used with '--svg <DIR>'
+
+Usage: faustprobe --random <N[:SEED]> <FILE>
+
+For more information, try '--help'.
+

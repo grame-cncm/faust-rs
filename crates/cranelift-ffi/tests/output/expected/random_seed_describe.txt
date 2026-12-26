@@ -1,0 +1,10 @@
+$ faustprobe --double -n 1024 --in dc --random 3:12 --set gain=0.5 --describe loudness tests/output/dsp/knobs.dsp
+exit=0
+--- stdout
+mute,pan,loudness
+0,0,-6.020599913279624
+0,-1,-6.020599913279624
+0,0,-6.020599913279624
+
+--- stderr
+

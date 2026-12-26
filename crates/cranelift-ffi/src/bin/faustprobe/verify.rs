@@ -4,21 +4,25 @@
 //! like the rest of the command line: the tolerance, the checks, the second
 //! program compiled and its own writes checked, the reference file read.
 //! [`Verification::judge`] then looks at one render's samples and returns
-//! what is said of them and whether the command fails.
+//! what is said of them and whether the command fails. `--compare` may do so at
+//! each point of a sweep: a row per point ([`Verification::row`]), then what is
+//! said of them all ([`Verification::summary`]).
 
 use std::rc::Rc;
 
 use cranelift_ffi::probe::audio_file::read_channels;
-use cranelift_ffi::probe::compare::{Comparison, Samples, Tolerance, compare};
+use cranelift_ffi::probe::compare::{ChannelDiff, Comparison, Samples, Tolerance, compare};
 use cranelift_ffi::probe::engine::{Factory, Probe, RenderSpec};
 use cranelift_ffi::probe::number::NumberFormat;
 use cranelift_ffi::probe::schedule::Schedule;
+use cranelift_ffi::probe::sweep::{Axis, Point};
 
 use crate::cli::{Args, Format, refuse, verification_requested};
 use crate::determinism;
+use crate::failure::failure_context;
 use crate::report::{json_number, non_finite_name};
 use crate::setup::{assignments, compile_program, compiler_args, sweep_flag};
-use crate::writes::{Clamped, check_value};
+use crate::writes::{Clamps, check_value, written};
 
 /// An invariant `--check` verifies on the render.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,9 +138,15 @@ fn render_as_it_is(
     let (stats, samples) = probe.collect(spec);
     if let Some((channel, located)) = stats.first_non_finite() {
         return Err(format!(
-            "{what} produced non-finite samples: first at frame {}, out{channel} ({})",
+            "{what} produced non-finite samples: first at frame {}, out{channel} ({}){}",
             located.frame,
-            non_finite_name(located.value)
+            non_finite_name(located.value),
+            failure_context(
+                located.frame,
+                &written(probe.controls(), sets, &Point::default()),
+                &spec.schedule,
+                probe.controls()
+            )
         ));
     }
     Ok(samples)
@@ -174,7 +184,11 @@ pub(crate) fn comparison_lines(
                 None => "within tolerance".to_owned(),
             };
             let db = if in_db {
-                format!(", max_db={}", fmt.computed(max_db(diff.max_rel)))
+                format!(
+                    ", max_db={}, rms_db={}",
+                    fmt.computed(decibels(diff.max_rel)),
+                    fmt.computed(decibels(diff.rms_rel))
+                )
             } else {
                 String::new()
             };
@@ -187,20 +201,21 @@ pub(crate) fn comparison_lines(
         .collect()
 }
 
-/// `max_rel` in decibels, rounded to 0.01 dB (half away from zero): the
-/// three faustprobes compute a logarithm with three math libraries, which
-/// may part in the last bit, never in the second decimal. Minus infinity
+/// `max_rel` or `rms_rel` in decibels, rounded to 0.01 dB (half away from
+/// zero): the three faustprobes compute a logarithm with three math libraries,
+/// which may part in the last bit, never in the second decimal. Minus infinity
 /// for identical renders, plus infinity against a silent reference.
-pub(crate) fn max_db(max_rel: f64) -> f64 {
-    if max_rel == 0.0 {
+pub(crate) fn decibels(relative: f64) -> f64 {
+    if relative == 0.0 {
         f64::NEG_INFINITY
     } else {
-        (20.0 * max_rel.log10() * 100.0).round() / 100.0
+        (20.0 * relative.log10() * 100.0).round() / 100.0
     }
 }
 
-/// One comparison, for the JSON document; `max_db` with each output when
-/// the tolerance was given in decibels (`null` when infinite).
+/// One comparison, for the JSON document; `max_db` and `rms_db` with each
+/// output when the tolerance was given in decibels, or at the points of a sweep
+/// (`null` when infinite).
 pub(crate) fn comparison_json(comparison: &Comparison, in_db: bool) -> serde_json::Value {
     let channels: Vec<serde_json::Value> = comparison
         .channels
@@ -219,7 +234,8 @@ pub(crate) fn comparison_json(comparison: &Comparison, in_db: bool) -> serde_jso
                 })),
             });
             if in_db {
-                json["max_db"] = json_number(max_db(diff.max_rel));
+                json["max_db"] = json_number(decibels(diff.max_rel));
+                json["rms_db"] = json_number(decibels(diff.rms_rel));
             }
             json
         })
@@ -244,6 +260,8 @@ pub(crate) struct Verification<'a> {
     other_sets: Vec<(&'a str, f64)>,
     /// `--ref`: the render saved earlier.
     reference: Option<(&'a str, Samples)>,
+    /// Whether the render is one of a sweep's.
+    sweeping: bool,
 }
 
 /// The render that is judged, and what rendering it again takes.
@@ -254,7 +272,32 @@ pub(crate) struct Subject<'a> {
     pub(crate) spec: &'a RenderSpec,
     /// The `--set` values of FILE.
     pub(crate) fixed: &'a [(&'a str, f64)],
+    /// The point of a sweep it renders, empty without one.
+    pub(crate) point: &'a Point,
     pub(crate) fmt: &'a NumberFormat,
+}
+
+/// A comparison or a check that failed: what did, and where first.
+#[derive(Debug, Clone)]
+pub(crate) struct Disagrees {
+    what: String,
+    first: String,
+}
+
+impl Disagrees {
+    /// The error of a render alone.
+    pub(crate) fn text(&self) -> String {
+        format!("{}\n  first: {}", self.what, self.first)
+    }
+
+    /// The error of a sweep of which `count` renders of `of` disagree, this one,
+    /// at `row`, being the first.
+    pub(crate) fn at_row(&self, row: usize, count: usize, of: usize) -> String {
+        format!(
+            "{count} of {of} points: {}\n  first: row {row}, {}",
+            self.what, self.first
+        )
+    }
 }
 
 /// What is said of a render that was verified.
@@ -266,7 +309,9 @@ pub(crate) struct Verdict {
     pub(crate) json: serde_json::Map<String, serde_json::Value>,
     /// The first comparison or check that failed: reported after the output,
     /// which carries its details.
-    pub(crate) failure: Option<String>,
+    pub(crate) failure: Option<Disagrees>,
+    /// The comparison with the second program or the saved render.
+    pub(crate) comparison: Option<Comparison>,
 }
 
 impl<'a> Verification<'a> {
@@ -276,22 +321,29 @@ impl<'a> Verification<'a> {
         args: &'a Args,
         probe: &Probe,
         schedule: &Schedule,
-        sweeping: bool,
-        clamped: &mut Vec<Clamped>,
+        axes: &[Axis],
+        clamps: &mut Clamps,
     ) -> Result<Self, String> {
         let requested = verification_requested(args);
-        if requested {
+        let sweeping = !axes.is_empty();
+        if sweeping {
             refuse(
                 &[
-                    (sweep_flag(args), sweeping),
-                    ("--format ir", args.format == Format::Ir),
+                    ("--ref", args.reference.is_some()),
+                    ("--check", !args.checks.is_empty()),
                 ],
                 |flag| {
                     format!(
-                        "{flag} cannot be combined with --compare, --ref or --check, which look at one render"
+                        "{} cannot be combined with {flag}, which looks at one render",
+                        sweep_flag(args)
                     )
                 },
             )?;
+        }
+        if requested && args.format == Format::Ir {
+            return Err(
+                "--format ir cannot be combined with --compare, --ref or --check".to_owned(),
+            );
         }
         if args.compare.is_some() && args.reference.is_some() {
             return Err("--compare and --ref both name the reference: give one".to_owned());
@@ -332,7 +384,7 @@ impl<'a> Verification<'a> {
         let other = match &args.compare {
             Some(path) => Some((
                 path.as_str(),
-                other_program(args, path, probe, &other_sets, schedule, clamped)?,
+                other_program(args, path, probe, &other_sets, schedule, axes, clamps)?,
             )),
             None => None,
         };
@@ -368,7 +420,94 @@ impl<'a> Verification<'a> {
             other,
             other_sets,
             reference,
+            sweeping,
         })
+    }
+
+    /// Whether `max_db` and `rms_db` go with a comparison.
+    fn in_db(&self) -> bool {
+        self.tolerance_db.is_some() || self.sweeping
+    }
+
+    /// The line that names the reference and the tolerance.
+    fn heading(&self, name: &str) -> String {
+        match self.tolerance_db {
+            Some(db) => format!(
+                "# compare: against {name}, tolerance abs={} db={db}",
+                self.tolerance.abs
+            ),
+            None => format!(
+                "# compare: against {name}, tolerance abs={} rel={}",
+                self.tolerance.abs, self.tolerance.rel
+            ),
+        }
+    }
+
+    /// What is said once, before the rows of a sweep that compares.
+    pub(crate) fn sweep_heading(&self) -> Option<String> {
+        self.other.as_ref().map(|(path, _)| self.heading(path))
+    }
+
+    /// The columns a comparison adds to a sweep's rows; none without one.
+    pub(crate) fn header(&self, outputs: usize) -> Vec<String> {
+        if self.other.is_none() {
+            return Vec::new();
+        }
+        let all: Vec<usize> = (0..outputs).collect();
+        self.compared_outputs
+            .unwrap_or(&all)
+            .iter()
+            .flat_map(|ch| {
+                ["max_abs", "max_db", "rms_db", "first_beyond"]
+                    .map(|name| format!("{name}_out{ch}"))
+            })
+            .collect()
+    }
+
+    /// The fields of [`Verification::header`] for one point.
+    pub(crate) fn row(verdict: &Verdict, fmt: &NumberFormat) -> Vec<String> {
+        verdict
+            .comparison
+            .iter()
+            .flat_map(|comparison| &comparison.channels)
+            .flat_map(|(_, diff)| {
+                [
+                    fmt.computed(diff.max_abs),
+                    fmt.computed(decibels(diff.max_rel)),
+                    fmt.computed(decibels(diff.rms_rel)),
+                    diff.first_beyond
+                        .map_or_else(String::new, |d| d.frame.to_string()),
+                ]
+            })
+            .collect()
+    }
+
+    /// What is said once, after the rows: the largest difference of all the
+    /// points, as a peak and as an RMS, and where each is.
+    pub(crate) fn summary(comparisons: &[Comparison], fmt: &NumberFormat) -> Option<String> {
+        if comparisons.is_empty() {
+            return None;
+        }
+        if comparisons.iter().all(Comparison::identical) {
+            return Some("# compare: identical at every point".to_owned());
+        }
+        let worst = |of: fn(&ChannelDiff) -> f64| {
+            let mut found = (f64::NEG_INFINITY, 0, 0);
+            for (row, comparison) in comparisons.iter().enumerate() {
+                for (ch, diff) in &comparison.channels {
+                    if of(diff) > found.0 {
+                        found = (of(diff), row + 1, *ch);
+                    }
+                }
+            }
+            let (relative, row, ch) = found;
+            format!("{} at row {row}, out{ch}", fmt.computed(decibels(relative)))
+        };
+        Some(format!(
+            "# compare: largest max_db={}; largest rms_db={}",
+            worst(|diff| diff.max_rel),
+            worst(|diff| diff.rms_rel)
+        ))
     }
 
     /// Judges one render. `context` explains a frame, as for a failed render.
@@ -383,42 +522,47 @@ impl<'a> Verification<'a> {
             return Ok(verdict);
         }
         let fmt = subject.fmt;
-        let mut failure: Option<String> = None;
+        let mut failure: Option<Disagrees> = None;
         let mut failed = |what: String, comparison: &Comparison| {
             if failure.is_none()
                 && let Some((channel, d)) = comparison.first_beyond()
             {
-                failure = Some(format!(
-                    "{what}\n  first: frame {}, out{channel}: {} vs {}{}",
-                    d.frame,
-                    fmt.sample(d.value),
-                    fmt.sample(d.reference),
-                    context(d.frame)
-                ));
+                failure = Some(Disagrees {
+                    what,
+                    first: format!(
+                        "frame {}, out{channel}: {} vs {}{}",
+                        d.frame,
+                        fmt.sample(d.value),
+                        fmt.sample(d.reference),
+                        context(d.frame)
+                    ),
+                });
             }
         };
         let reference = match (&self.other, &self.reference) {
-            (Some((path, other)), _) => Some((
-                *path,
-                render_for_comparison(other, subject.spec, &self.other_sets, &format!("`{path}`"))?,
-            )),
+            (Some((path, other)), _) => {
+                let mut sets = self.other_sets.clone();
+                sets.extend(
+                    subject
+                        .point
+                        .assignments
+                        .iter()
+                        .map(|(p, v)| (p.as_str(), *v)),
+                );
+                let what = format!("`{path}`");
+                Some((
+                    *path,
+                    render_for_comparison(other, subject.spec, &sets, &what)?,
+                ))
+            }
             (None, Some((path, samples))) => Some((*path, samples.clone())),
             (None, None) => None,
         };
         if let Some((name, reference)) = reference {
             let comparison = compare(render, &reference, self.tolerance, self.compared_outputs)
                 .map_err(|error| format!("cannot compare with `{name}`: {error}"))?;
-            verdict.lines.push(match self.tolerance_db {
-                Some(db) => format!(
-                    "# compare: against {name}, tolerance abs={} db={db}",
-                    self.tolerance.abs
-                ),
-                None => format!(
-                    "# compare: against {name}, tolerance abs={} rel={}",
-                    self.tolerance.abs, self.tolerance.rel
-                ),
-            });
-            let in_db = self.tolerance_db.is_some();
+            verdict.lines.push(self.heading(name));
+            let in_db = self.in_db();
             verdict
                 .lines
                 .extend(comparison_lines("compare", &comparison, true, in_db, fmt));
@@ -431,6 +575,7 @@ impl<'a> Verification<'a> {
                     &comparison,
                 );
             }
+            verdict.comparison = Some(comparison);
         }
         let mut checks_json = Vec::new();
         for check in &self.checks {
@@ -439,7 +584,7 @@ impl<'a> Verification<'a> {
                 self.render_again(*check, &tag, subject, &mut verdict.lines)?;
             let comparison = compare(render, &samples, limit, self.compared_outputs)
                 .map_err(|error| format!("{tag}: {error}"))?;
-            let in_db = self.tolerance_db.is_some();
+            let in_db = self.in_db();
             verdict
                 .lines
                 .extend(comparison_lines(&tag, &comparison, gate, in_db, fmt));
@@ -565,7 +710,8 @@ fn other_program(
     probe: &Probe,
     other_sets: &[(&str, f64)],
     schedule: &Schedule,
-    clamped: &mut Vec<Clamped>,
+    axes: &[Axis],
+    clamps: &mut Clamps,
 ) -> Result<Probe, String> {
     let other_factory = Factory::compile_with_args(
         path,
@@ -585,12 +731,27 @@ fn other_program(
         ));
     }
     for (query, value) in other_sets {
-        check_value(other.controls(), query, *value, args.clamp, clamped)
-            .map_err(|error| format!("--compare `{path}`: {error}"))?;
+        check_value(
+            other.controls(),
+            query,
+            *value,
+            args.clamp,
+            &mut clamps.fixed,
+        )
+        .map_err(|error| format!("--compare `{path}`: {error}"))?;
     }
     for (_, query, value) in schedule.param_writes() {
-        check_value(other.controls(), query, value, args.clamp, clamped)
-            .map_err(|error| format!("--compare `{path}`: {error}"))?;
+        check_value(
+            other.controls(),
+            query,
+            value,
+            args.clamp,
+            &mut clamps.fixed,
+        )
+        .map_err(|error| format!("--compare `{path}`: {error}"))?;
     }
+    clamps
+        .check_other_axes(other.controls(), axes, args.clamp)
+        .map_err(|error| format!("--compare `{path}`: {error}"))?;
     Ok(other)
 }

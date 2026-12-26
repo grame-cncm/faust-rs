@@ -103,6 +103,17 @@ fn refuse_flags(args: &Args) -> Result<(), String> {
                 args.points.is_some(),
             ),
             (
+                ("--random", "a family of curves is a --sweep"),
+                args.random.is_some(),
+            ),
+            (
+                (
+                    "--change-at",
+                    "a control that changes during the response makes the program time-varying",
+                ),
+                args.change_at.is_some(),
+            ),
+            (
                 (
                     "--at",
                     "a control that changes during the response makes the program time-varying",

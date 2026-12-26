@@ -4,7 +4,7 @@ exit=0
 # frames=64 sr=44100 window=0..64 (64 frames)
 # out0: peak=0.5 rms=0.0625 dc=0.0078125 finite=yes peak_at=0
 # compare: against tests/output/dsp/gain.dsp, tolerance abs=0 db=-60
-# compare out0: max_abs=0.0004999999999999449 at frame 0, max_rel=0.000999000999000889, max_db=-60.01, within tolerance
+# compare out0: max_abs=0.0004999999999999449 at frame 0, max_rel=0.000999000999000889, max_db=-60.01, rms_db=-60.01, within tolerance
 
 --- stderr
 

@@ -1,0 +1,7 @@
+$ faustprobe --double --time --repeat 3 --random 4 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --repeat cannot be combined with --random: it times the passes of one render
+

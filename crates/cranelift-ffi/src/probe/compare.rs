@@ -67,6 +67,13 @@ pub struct ChannelDiff {
     /// `max_abs` over the reference's peak on this output: infinite when the
     /// reference is silent and the render is not.
     pub max_rel: f64,
+    /// The RMS of `a - b` over the reference's own RMS on this output, both
+    /// over the finite pairs: infinite when the reference is silent and the
+    /// render is not.
+    ///
+    /// The peak says whether a sample is wrong, this how much of the sound is:
+    /// one click and a filter slightly off can have the same `max_rel`.
+    pub rms_rel: f64,
     /// The first pair beyond the tolerance.
     pub first_beyond: Option<Disagreement>,
 }
@@ -161,9 +168,15 @@ fn compare_channel(a: &[f64], b: &[f64], start: usize, tolerance: Tolerance) -> 
         max_abs: 0.0,
         max_abs_at: None,
         max_rel: 0.0,
+        rms_rel: 0.0,
         first_beyond: None,
     };
+    let (mut error, mut energy) = (0.0_f64, 0.0_f64);
     for (k, (&value, &reference)) in a.iter().zip(b).enumerate() {
+        if value.is_finite() && reference.is_finite() {
+            error += (value - reference) * (value - reference);
+            energy += reference * reference;
+        }
         if value.to_bits() == reference.to_bits() {
             continue;
         }
@@ -185,14 +198,21 @@ fn compare_channel(a: &[f64], b: &[f64], start: usize, tolerance: Tolerance) -> 
             });
         }
     }
-    diff.max_rel = if diff.max_abs == 0.0 {
+    diff.max_rel = ratio(diff.max_abs, peak);
+    diff.rms_rel = ratio(error.sqrt(), energy.sqrt());
+    diff
+}
+
+/// A difference over what it is relative to: zero without a difference,
+/// infinite against silence.
+fn ratio(difference: f64, reference: f64) -> f64 {
+    if difference == 0.0 {
         0.0
-    } else if peak > 0.0 {
-        diff.max_abs / peak
+    } else if reference > 0.0 {
+        difference / reference
     } else {
         f64::INFINITY
-    };
-    diff
+    }
 }
 
 #[cfg(test)]
@@ -249,6 +269,32 @@ mod tests {
         assert!((diff.max_abs - 0.5).abs() < 1e-15);
         // relative to the reference's peak, which is 1
         assert!((diff.max_rel - 0.5).abs() < 1e-15);
+    }
+
+    #[test]
+    fn the_rms_of_the_difference_tells_a_click_from_a_wrong_gain() {
+        // the same largest difference: on one sample of 100, and on all
+        let reference = vec![1.0; 100];
+        let mut click = reference.clone();
+        click[40] = 1.5;
+        let gain = vec![1.5; 100];
+        let b = samples(0, &[&reference, &reference, &[0.0; 100]]);
+        let a = samples(0, &[&click, &gain, &gain]);
+        let comparison = compare(&a, &b, Tolerance::default(), None).unwrap();
+        let of = |ch: usize| &comparison.channels[ch].1;
+        assert!((of(0).max_rel - 0.5).abs() < 1e-15 && (of(1).max_rel - 0.5).abs() < 1e-15);
+        assert!((of(0).rms_rel - 0.05).abs() < 1e-15);
+        assert!((of(1).rms_rel - 0.5).abs() < 1e-15);
+        // a silent reference has no RMS to be relative to
+        assert!(of(2).rms_rel.is_infinite());
+        // what is not finite is not in the sums
+        let a = samples(0, &[&[f64::NAN, 1.5, 1.0]]);
+        let b = samples(0, &[&[1.0, 1.0, 1.0]]);
+        let diff = &compare(&a, &b, Tolerance::default(), None)
+            .unwrap()
+            .channels[0]
+            .1;
+        assert!((diff.rms_rel - 0.125_f64.sqrt()).abs() < 1e-15);
     }
 
     #[test]

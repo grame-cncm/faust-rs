@@ -1,0 +1,7 @@
+$ faustprobe --double --change-at 0 --sweep gain=0.2,0.3 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --change-at 0: it takes a frame of the render after the first, 1 to 14999
+

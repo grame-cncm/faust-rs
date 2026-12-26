@@ -229,6 +229,16 @@ pub(crate) struct Args {
     /// preset against the adjustable program set to its values. `--set` applies
     /// to both programs (a trailing fragment resolves in each) and must resolve
     /// in both; `--set-a` and `--set-b` address FILE or OTHER alone.
+    ///
+    /// With `--points`, `--sweep` or `--random`, both programs are compiled
+    /// once and compared at every point. Each row then holds, per output, the
+    /// largest difference (`max_abs_out0`), the same in dB of the reference's
+    /// peak (`max_db_out0`), the RMS of the difference in dB of the
+    /// reference's RMS (`rms_db_out0`) and the first frame beyond the
+    /// tolerance (`first_beyond_out0`, empty within it), after the columns of
+    /// `--reduce` and `--describe` if they are given. The largest of all goes
+    /// to stderr, and the exit status is 1 when one point is beyond the
+    /// tolerance.
     #[arg(long = "compare", value_name = "OTHER")]
     pub(crate) compare: Option<String>,
 
@@ -257,8 +267,9 @@ pub(crate) struct Args {
 
     /// `--rel-tolerance` in decibels: `-60` accepts a difference of 1e-3
     /// times the reference's peak on each output. Every comparison then
-    /// reports its largest difference in dB of that peak, `max_db`, rounded
-    /// to 0.01 dB.
+    /// reports its largest difference in dB of that peak, `max_db`, and the
+    /// RMS of the difference in dB of the reference's RMS, `rms_db`, rounded
+    /// to 0.01 dB. The tolerance is that of the largest difference.
     ///
     /// The "largest error in dB of the reference's peak" of a port compared
     /// with its original, written in each project's scripts until now.
@@ -358,6 +369,28 @@ pub(crate) struct Args {
     /// gives a row headed by the controls, in the file's order.
     #[arg(long = "points", value_name = "FILE", conflicts_with = "sweeps")]
     pub(crate) points: Option<String>,
+
+    /// Sweep N points drawn at random from SEED (default 0): every control of
+    /// the program that `--set`, `--set-a`, `--set-b` or `--at` does not
+    /// write, each at a step of its range, a button or a checkbox at 0 or 1.
+    ///
+    /// The same seed gives the same points in every faustprobe, and the first
+    /// ones whatever N is. The rows hold the values drawn, under names that
+    /// `--set` takes: a point can be rendered again alone.
+    #[arg(
+        long = "random",
+        value_name = "N[:SEED]",
+        conflicts_with_all = ["sweeps", "points"]
+    )]
+    pub(crate) random: Option<String>,
+
+    /// At FRAME, each render of `--points`, `--sweep` or `--random` goes to
+    /// the values of the next point, the last one to those of the first.
+    ///
+    /// Whether two programs still agree when their settings change while they
+    /// sound. A row is named by the values its render starts with.
+    #[arg(long = "change-at", value_name = "FRAME")]
+    pub(crate) change_at: Option<usize>,
 
     /// Reduce each render to one number per channel: rms, peak, energy, dc, f0,
     /// `sfdr` or `thd`.
@@ -753,7 +786,8 @@ pub(crate) struct Args {
             "render", "sr", "block", "opt_level", "engine", "sets", "set_a", "set_b", "clamp",
             "input", "skip", "every", "list_params", "bargraphs", "quiet", "precision",
             "out", "compare", "reference", "tolerance", "rel_tolerance",
-            "compare_outputs", "checks", "fail_above", "sweeps", "points", "reduce", "f0",
+            "compare_outputs", "checks", "fail_above", "sweeps", "points", "random",
+            "change_at", "reduce", "f0",
             "describe", "describe_hop", "describe_fft", "describe_spl", "describe_pitch",
             "describe_every", "lufs_weights", "ats",
             "notes", "chords", "nvoices", "effect", "voice_stop_level", "train",
@@ -895,6 +929,8 @@ pub(crate) fn reject_protocol_conflicts(args: &Args) -> Result<(), String> {
         ("--format", args.format != Format::Ir),
         ("--sweep", !args.sweeps.is_empty()),
         ("--points", args.points.is_some()),
+        ("--random", args.random.is_some()),
+        ("--change-at", args.change_at.is_some()),
         ("--reduce", args.reduce.is_some()),
         ("--describe", args.describe.is_some()),
         ("--at", !args.ats.is_empty()),
@@ -962,6 +998,7 @@ pub(crate) fn reject_report_and_repeat_conflicts(args: &Args) -> Result<(), Stri
         let conflicts: Vec<(&str, bool)> = [
             ("--sweep", !args.sweeps.is_empty()),
             ("--points", args.points.is_some()),
+            ("--random", args.random.is_some()),
         ]
         .into_iter()
         .chain(other_modes)
@@ -974,6 +1011,7 @@ pub(crate) fn reject_report_and_repeat_conflicts(args: &Args) -> Result<(), Stri
         let conflicts: Vec<(&str, bool)> = [
             ("--sweep", !args.sweeps.is_empty()),
             ("--points", args.points.is_some()),
+            ("--random", args.random.is_some()),
             ("--format ir", args.format == Format::Ir),
         ]
         .into_iter()

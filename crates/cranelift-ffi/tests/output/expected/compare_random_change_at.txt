@@ -1,0 +1,16 @@
+$ faustprobe --double -n 8 --in dc --compare tests/output/dsp/knobs_latch.dsp --random 3:2 --change-at 4 --set-a mute=0 tests/output/dsp/knobs.dsp
+exit=1
+--- stdout
+gain,pan,max_abs_out0,max_db_out0,rms_db_out0,first_beyond_out0,max_abs_out1,max_db_out1,rms_db_out1,first_beyond_out1
+0.9,0,0.9000000000000001,-3.52,-5.12,4,0.30000000000000004,-9.54,-10.51,4
+0.3,-0.5,0.0,-inf,-inf,,0.57,0.0,-0.29,4
+0,1,0.9,inf,inf,4,0.9,inf,inf,4
+
+--- stderr
+# compare: against tests/output/dsp/knobs_latch.dsp, tolerance abs=0 rel=0
+# compare: largest max_db=inf at row 3, out0; largest rms_db=inf at row 3, out0
+faustprobe: 3 of 3 points: the render differs from `tests/output/dsp/knobs_latch.dsp` beyond the tolerance
+  first: row 1, frame 4, out0: 0.44999999999999996 vs 1.35
+  controls written by then: /knobs/mute=0 /knobs/gain=0.3 /knobs/pan=-0.5
+  last scheduled write before it: frame 4, /knobs/pan=-0.5
+

@@ -39,7 +39,8 @@ exit=1
             "max_abs_at": 0,
             "max_db": -58.43,
             "max_rel": 0.001198561725928975,
-            "output": 0
+            "output": 0,
+            "rms_db": -58.43
           }
         ],
         "reference": "tests/output/dsp/gain.dsp"

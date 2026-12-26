@@ -3,5 +3,5 @@ exit=1
 --- stdout
 
 --- stderr
-faustprobe: --points cannot be combined with --compare, --ref or --check, which look at one render
+faustprobe: --points cannot be combined with --check, which looks at one render
 

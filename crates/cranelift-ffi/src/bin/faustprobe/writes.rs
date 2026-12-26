@@ -124,6 +124,24 @@ impl Clamps {
         Ok(())
     }
 
+    /// [`Clamps::check_axes`] on the second program of `--compare`, whose
+    /// ranges may be others: a clamp is recorded once.
+    pub(crate) fn check_other_axes(
+        &mut self,
+        controls: &ControlMap,
+        axes: &[Axis],
+        clamp: bool,
+    ) -> Result<(), String> {
+        let mut other = Self::default();
+        other.check_axes(controls, axes, clamp)?;
+        for record in other.axes {
+            if !self.axes.contains(&record) {
+                self.axes.push(record);
+            }
+        }
+        Ok(())
+    }
+
     /// All of them, the fixed ones first: what is said once, before the rows
     /// of a sweep.
     pub(crate) fn all(&self) -> impl Iterator<Item = &Clamped> {

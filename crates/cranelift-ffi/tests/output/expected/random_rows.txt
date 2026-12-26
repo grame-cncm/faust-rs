@@ -1,0 +1,12 @@
+$ faustprobe --double -n 8 --in dc --random 5 --reduce peak tests/output/dsp/knobs.dsp
+exit=0
+--- stdout
+gain,mute,pan,peak_out0,peak_out1
+0,1,0,0.0,0.0
+1,1,-0.5,0.0,0.0
+0.1,0,-0.5,0.15000000000000002,0.05
+0.4,0,1,0.0,0.8
+0.2,0,-0.5,0.30000000000000004,0.1
+
+--- stderr
+

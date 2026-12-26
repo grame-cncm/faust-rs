@@ -9,9 +9,12 @@ use std::time::Instant;
 use cranelift_ffi::probe::engine::{Factory, Probe, RenderSpec};
 use cranelift_ffi::probe::eval::EvalProgram;
 use cranelift_ffi::probe::number::{NumberFormat, Precision};
+use cranelift_ffi::probe::params::{Control, ControlKind, ControlMap, Resolution};
 use cranelift_ffi::probe::render::InputMode;
 use cranelift_ffi::probe::schedule::{Schedule, parse_at, parse_chord, parse_note};
-use cranelift_ffi::probe::sweep::{Axis, Point, cartesian, parse_axis, parse_points};
+use cranelift_ffi::probe::sweep::{
+    Axis, Point, Range, cartesian, parse_axis, parse_points, parse_random, random_points,
+};
 
 use crate::cli::Args;
 
@@ -59,6 +62,8 @@ pub(crate) fn sweep_axes(args: &Args) -> Result<Vec<Axis>, String> {
 pub(crate) fn sweep_flag(args: &Args) -> &'static str {
     if args.points.is_some() {
         "--points"
+    } else if args.random.is_some() {
+        "--random"
     } else {
         "--sweep"
     }
@@ -81,6 +86,58 @@ pub(crate) fn sweep_points(args: &Args) -> Result<(Vec<Axis>, Vec<Point>), Strin
             Ok((axes, points))
         }
     }
+}
+
+/// The points of `--random N[:SEED]`: every control of the program that
+/// nothing else on the command line writes.
+pub(crate) fn drawn_points(
+    args: &Args,
+    spec: &str,
+    controls: &ControlMap,
+    schedule: &Schedule,
+) -> Result<(Vec<Axis>, Vec<Point>), String> {
+    let (count, seed) = parse_random(spec).map_err(|error| format!("--random {spec}: {error}"))?;
+    let sets = assignments(args.sets.iter().chain(&args.set_a).chain(&args.set_b))?;
+    let written: Vec<&str> = sets
+        .iter()
+        .map(|(query, _)| *query)
+        .chain(schedule.param_paths())
+        .filter_map(|query| match controls.resolve(query) {
+            Resolution::Unique(control) => Some(control.path.as_str()),
+            _ => None,
+        })
+        .collect();
+    // one value to draw from is none (and one compiler of two keeps such a control)
+    let ranges: Vec<Range> = controls
+        .iter()
+        .filter(|control| control.kind.is_writable() && control.max > control.min)
+        .filter(|control| !written.contains(&control.path.as_str()))
+        .map(|control| Range {
+            path: rootless(control, controls),
+            toggle: matches!(control.kind, ControlKind::Button | ControlKind::CheckButton),
+            min: control.min,
+            max: control.max,
+            step: control.step,
+        })
+        .collect();
+    if ranges.is_empty() {
+        return Err("--random: the program has no control left to draw".to_owned());
+    }
+    Ok(random_points(&ranges, count, seed))
+}
+
+/// A control's path without its first group, which is the program's own name
+/// when it declares none: two versions of a program differ there and nowhere
+/// else. The whole path when that would name two controls.
+fn rootless(control: &Control, controls: &ControlMap) -> String {
+    control
+        .path
+        .trim_start_matches('/')
+        .split_once('/')
+        .map(|(_, rest)| rest)
+        .filter(|rest| matches!(controls.resolve(rest), Resolution::Unique(_)))
+        .unwrap_or(&control.path)
+        .to_owned()
 }
 
 /// Parse an `--in` value into an excitation mode.

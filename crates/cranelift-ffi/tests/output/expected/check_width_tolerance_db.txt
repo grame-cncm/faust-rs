@@ -6,8 +6,8 @@ exit=0
 # out1: peak=0.9333942197498176 rms=0.04269702080296541 dc=1.2868006142024235e-19 finite=yes peak_at=0
 # bargraph /filt/level=0.006262907876874342
 # check width: this render in double precision against the single one
-# check width out0: max_abs=2.2145443637211493e-7 at frame 11, max_rel=2.8555765874326307e-6, max_db=-110.89, within tolerance
-# check width out1: max_abs=4.6661644340084685e-8 at frame 1, max_rel=4.999135912518549e-8, max_db=-146.02, within tolerance
+# check width out0: max_abs=2.2145443637211493e-7 at frame 11, max_rel=2.8555765874326307e-6, max_db=-110.89, rms_db=-109.72, within tolerance
+# check width out1: max_abs=4.6661644340084685e-8 at frame 1, max_rel=4.999135912518549e-8, max_db=-146.02, rms_db=-141.48, within tolerance
 
 --- stderr
 

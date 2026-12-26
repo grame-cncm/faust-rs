@@ -17,6 +17,8 @@
 
 use std::fmt;
 
+use super::render::unit;
+
 /// One swept control and the values it takes.
 #[derive(Debug, Clone)]
 pub struct Axis {
@@ -63,7 +65,7 @@ impl fmt::Display for Reduction {
 }
 
 /// One point of a sweep: the concrete values assigned to each axis.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Point {
     /// `(path, value)` in axis order.
     pub assignments: Vec<(String, f64)>,
@@ -184,6 +186,96 @@ pub fn parse_points(text: &str) -> Result<(Vec<Axis>, Vec<Point>), String> {
     Ok((axes, points))
 }
 
+/// A control `--random` draws: what it is called in the points, and what it
+/// can hold.
+#[derive(Debug, Clone)]
+pub struct Range {
+    /// Control query, as a point writes it.
+    pub path: String,
+    /// A button or a checkbox: 0 or 1.
+    pub toggle: bool,
+    /// Declared bounds and step.
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+}
+
+impl Range {
+    /// The value at `u`, in `[0, 1)`: every step of the range is as likely.
+    fn at(&self, u: f64) -> f64 {
+        if self.toggle {
+            return f64::from(u8::from(u >= 0.5));
+        }
+        let (min, max, step) = (declared(self.min), declared(self.max), declared(self.step));
+        let steps = ((max - min) / step + 1e-6).floor();
+        if !(step > 0.0 && steps >= 1.0) {
+            return min + u * (max - min);
+        }
+        let value = min + (u * (steps + 1.0)).floor() * step;
+        // without the last digits of a product: 0.3, not 0.30000000000000004
+        let value = if step >= 1e-6 {
+            (value * 1e9).round() / 1e9
+        } else {
+            declared(value)
+        };
+        value.min(max)
+    }
+}
+
+/// A bound as the program declares it: it reaches the host in single
+/// precision, and 0.1 is then 0.10000000149011612. A setting drawn from it
+/// must read, and be typed again, as a user would.
+fn declared(bound: f64) -> f64 {
+    (bound as f32).to_string().parse().unwrap_or(bound)
+}
+
+/// Parse `N[:SEED]`, the points `--random` draws and their seed (default 0).
+///
+/// # Errors
+/// Returns a message when either is not a whole number, or N is 0.
+pub fn parse_random(text: &str) -> Result<(usize, u64), String> {
+    let (count, seed) = text
+        .split_once(':')
+        .map_or((text, None), |(count, seed)| (count, Some(seed)));
+    let count = match count.parse::<usize>() {
+        Ok(count) if count > 0 => count,
+        _ => return Err(format!("`{count}` is not a number of points")),
+    };
+    let seed = match seed {
+        Some(seed) => seed
+            .parse()
+            .map_err(|_| format!("`{seed}` is not a seed"))?,
+        None => 0,
+    };
+    Ok((count, seed))
+}
+
+/// `count` points drawn from `seed`, every control of `ranges` at a random
+/// step of its range. The same seed gives the same points, and the first ones
+/// do not depend on how many are drawn.
+#[must_use]
+pub fn random_points(ranges: &[Range], count: usize, seed: u64) -> (Vec<Axis>, Vec<Point>) {
+    let axes: Vec<Axis> = ranges
+        .iter()
+        .enumerate()
+        .map(|(control, range)| Axis {
+            path: range.path.clone(),
+            values: (0..count)
+                .map(|point| range.at(unit(seed, control, point)))
+                .collect(),
+        })
+        .collect();
+    let points = (0..count)
+        .map(|point| Point {
+            assignments: axes
+                .iter()
+                .map(|axis| (axis.path.clone(), axis.values[point]))
+                .collect(),
+        })
+        .collect();
+    (axes, points)
+}
+
 /// Parse a reduction name.
 ///
 /// # Errors
@@ -278,6 +370,63 @@ mod tests {
             parse_points("a,b\n1,2\n3").unwrap_err(),
             "line 3: 1 field(s) for 2 control(s)"
         );
+    }
+
+    fn range(path: &str, min: f64, max: f64, step: f64) -> Range {
+        Range {
+            path: path.to_owned(),
+            toggle: false,
+            min,
+            max,
+            step,
+        }
+    }
+
+    #[test]
+    fn random_points_are_steps_of_the_ranges_and_come_from_the_seed() {
+        let single = |v: f32| f64::from(v);
+        let ranges = [
+            range("gain", 0.0, 1.0, single(0.1)),
+            range("pan", -1.0, 1.0, single(0.5)),
+            range("free", single(0.1), single(0.7), 0.0),
+            range("tiny", 0.0, single(1e-5), single(1e-7)),
+            Range {
+                toggle: true,
+                ..range("gate", 0.0, 1.0, 1.0)
+            },
+        ];
+        let (axes, points) = random_points(&ranges, 200, 7);
+        assert_eq!((axes.len(), points.len()), (5, 200));
+        for point in &points {
+            let value = |k: usize| point.assignments[k].1;
+            // typed as a user types them, on the step, the bounds included
+            let text = value(0).to_string();
+            assert!(text.len() <= 3, "{text}");
+            assert!([-1.0, -0.5, 0.0, 0.5, 1.0].contains(&value(1)));
+            assert!((0.1..0.7).contains(&value(2)));
+            assert!(value(3).to_string().len() <= 9, "{}", value(3));
+            assert!([0.0, 1.0].contains(&value(4)));
+        }
+        for (k, expected) in [(0, 11), (1, 5), (4, 2)] {
+            let mut seen = axes[k].values.clone();
+            seen.sort_by(f64::total_cmp);
+            seen.dedup();
+            assert_eq!(seen.len(), expected, "{}", axes[k].path);
+        }
+        // the first points are the same however many are drawn
+        let (_, fewer) = random_points(&ranges, 3, 7);
+        assert_eq!(fewer[2].assignments, points[2].assignments);
+        let (_, other) = random_points(&ranges, 3, 8);
+        assert_ne!(other[2].assignments, points[2].assignments);
+    }
+
+    #[test]
+    fn a_number_of_random_points_has_a_seed() {
+        assert_eq!(parse_random("24").unwrap(), (24, 0));
+        assert_eq!(parse_random("24:7").unwrap(), (24, 7));
+        for text in ["", "0", "-3", "x", "3:", "3:-1", "3:x", "2.5"] {
+            assert!(parse_random(text).is_err(), "`{text}` accepted");
+        }
     }
 
     #[test]

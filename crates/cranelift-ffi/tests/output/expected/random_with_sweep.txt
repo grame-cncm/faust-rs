@@ -1,0 +1,11 @@
+$ faustprobe --double --random 4 --sweep gain=0.1 tests/output/dsp/gain.dsp
+exit=2
+--- stdout
+
+--- stderr
+error: the argument '--random <N[:SEED]>' cannot be used with '--sweep <PATH=V1,V2,...>'
+
+Usage: faustprobe --double --random <N[:SEED]> <FILE>
+
+For more information, try '--help'.
+

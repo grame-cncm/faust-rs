@@ -1,0 +1,7 @@
+$ faustprobe --protocol impulse-test --change-at 4 --random 2 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --protocol impulse-test fixes the rendering conditions; remove --random, --change-at
+

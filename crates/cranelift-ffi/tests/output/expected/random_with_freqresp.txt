@@ -1,0 +1,7 @@
+$ faustprobe --double --random 4 --freqresp 4 tests/output/dsp/filt.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --random cannot be combined with --freqresp: a family of curves is a --sweep
+

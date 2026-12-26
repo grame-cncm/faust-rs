@@ -1,0 +1,10 @@
+$ faustprobe --double -n 8 --in dc --sweep gain=0.2,0.8,1 --change-at 4 tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+gain,peak_out0,rms_out0,dc_out0
+0.2,0.8,0.5830951894845301,0.5
+0.8,1.0,0.9055385138137417,0.9
+1,1.0,0.7211102550927979,0.6000000000000001
+
+--- stderr
+

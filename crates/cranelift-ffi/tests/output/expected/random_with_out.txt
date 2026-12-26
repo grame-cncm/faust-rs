@@ -1,0 +1,7 @@
+$ faustprobe --double --random 4 --out tests/output/dsp/never.npy tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --random cannot be combined with --out, which writes every frame of one render
+

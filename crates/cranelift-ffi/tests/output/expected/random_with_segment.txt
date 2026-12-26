@@ -1,0 +1,7 @@
+$ faustprobe --double --segment 0.1 --random 4 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --segment cannot be combined with --random: it measures one render
+

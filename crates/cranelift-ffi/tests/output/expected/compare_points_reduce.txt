@@ -1,0 +1,15 @@
+$ faustprobe --double -n 8 --in dc --compare-outputs 1 --compare tests/output/dsp/knobs_latch.dsp --points tests/output/dsp/knobs_points.csv --reduce peak tests/output/dsp/knobs.dsp
+exit=1
+--- stdout
+gain,pan,peak_out0,peak_out1,max_abs_out1,max_db_out1,rms_db_out1,first_beyond_out1
+0.2,0,0.2,0.2,0.0,-inf,-inf,
+0.8,1,0.0,1.6,0.08000000000000007,-25.58,-25.58,0
+0.4,-0.5,0.6000000000000001,0.2,0.0,-inf,-inf,
+
+--- stderr
+# compare: against tests/output/dsp/knobs_latch.dsp, tolerance abs=0 rel=0
+# compare: largest max_db=-25.58 at row 2, out1; largest rms_db=-25.58 at row 2, out1
+faustprobe: 1 of 3 points: the render differs from `tests/output/dsp/knobs_latch.dsp` beyond the tolerance
+  first: row 2, frame 0, out1: 1.6 vs 1.52
+  controls written by then: /knobs/gain=0.8 /knobs/pan=1
+

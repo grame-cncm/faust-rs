@@ -1,7 +1,10 @@
 $ faustprobe --double --quiet --compare tests/output/dsp/gain.dsp --sweep gain=0.1,0.2 tests/output/dsp/gain.dsp
-exit=1
+exit=0
 --- stdout
+0.1,0.0,-inf,-inf,
+0.2,0.0,-inf,-inf,
 
 --- stderr
-faustprobe: --sweep cannot be combined with --compare, --ref or --check, which look at one render
+# compare: against tests/output/dsp/gain.dsp, tolerance abs=0 rel=0
+# compare: identical at every point
 

@@ -60,7 +60,7 @@ Options:
       --rel-tolerance <REL>
           Tolerance relative to the reference's peak on each output, added to `--tolerance`
       --tolerance-db <DB>
-          `--rel-tolerance` in decibels: `-60` accepts a difference of 1e-3 times the reference's peak on each output. Every comparison then reports its largest difference in dB of that peak, `max_db`, rounded to 0.01 dB
+          `--rel-tolerance` in decibels: `-60` accepts a difference of 1e-3 times the reference's peak on each output. Every comparison then reports its largest difference in dB of that peak, `max_db`, and the RMS of the difference in dB of the reference's RMS, `rms_db`, rounded to 0.01 dB. The tolerance is that of the largest difference
       --compare-outputs <N,...>
           Outputs a comparison or a check looks at (default: all), e.g. `0` for the loss lane of a `rad` program, whose gradient lanes are defined per block and do move with the block size
       --check <CHECK>
@@ -77,6 +77,10 @@ Options:
           Sweep a control over several values, as `PATH=V1,V2,...` (repeatable)
       --points <FILE>
           Sweep the points of a CSV file rather than a cartesian product
+      --random <N[:SEED]>
+          Sweep N points drawn at random from SEED (default 0): every control of the program that `--set`, `--set-a`, `--set-b` or `--at` does not write, each at a step of its range, a button or a checkbox at 0 or 1
+      --change-at <FRAME>
+          At FRAME, each render of `--points`, `--sweep` or `--random` goes to the values of the next point, the last one to those of the first
       --reduce <R>
           Reduce each render to one number per channel: rms, peak, energy, dc, f0, `sfdr` or `thd`
       --f0 <HZ>

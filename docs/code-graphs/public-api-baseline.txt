@@ -1056,7 +1056,9 @@ fn parse_chord
 fn parse_descriptors
 fn parse_note
 fn parse_points
+fn parse_random
 fn parse_reduction
+fn random_points
 fn read_channels
 fn response
 fn set_compile_timeout

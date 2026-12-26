@@ -603,7 +603,7 @@ reductions and descriptors of a non-finite render are computed on what it
 holds (a NaN peak reads `NaN`); read them with its `non_finite`. The exit
 status is still 1 when a render was non-finite, after the whole output. A
 runaway that `--fail-above` sees first stops the command as before. A plain
-render, `--sweep` and `--points` only: `--nvoices`, `--freqresp`, `--train`,
+render, `--sweep`, `--points` and `--random` only: `--nvoices`, `--freqresp`, `--train`,
 `--fd-check`, `--compare`, `--ref`, `--check` and `--format ir` refuse it.
 
 ### A long render, part by part: `--segment SECONDS`
@@ -632,7 +632,7 @@ each run gets a `segments` array: `start`, `frames`, `non_finite_frames`, and
 per output the fields of `channels` with `first_non_finite` (a frame or
 `null`).
 
-One plain render: `--sweep`, `--points`, `--format ir`, `--nvoices`,
+One plain render: `--sweep`, `--points`, `--random`, `--format ir`, `--nvoices`,
 `--freqresp`, `--train`, `--fd-check` and `--protocol impulse-test` refuse it.
 A length shorter than a frame is refused.
 
@@ -717,6 +717,53 @@ cutoff,q,rms_out0,rms_out1
 500,1,0.19702361563033663,0.6323246724172475
 2000,4,0.9274345242605067,0.3146324951847318
 ```
+
+### Points drawn at random: `--random N[:SEED]`
+
+A list written by hand holds the settings one thought of. `--random N[:SEED]` draws N
+points: every control of the program that `--set`, `--set-a`, `--set-b` or `--at` does
+not write, each at a step of its range (anywhere in it when it has no step), a button
+or a checkbox at 0 or 1.
+
+```
+$ faustprobe --double --in dc -n 8 --random 5 --reduce peak knobs.dsp
+gain,mute,pan,peak_out0,peak_out1
+0,1,0,0.0,0.0
+1,1,-0.5,0.0,0.0
+0.1,0,-0.5,0.15000000000000002,0.05
+0.4,0,1,0.0,0.8
+0.2,0,-0.5,0.30000000000000004,0.1
+```
+
+- The same seed (0 by default) gives the same points, in every faustprobe, and the first
+  ones whatever N is: a longer run continues a shorter one.
+- The rows hold the values as `--set` takes them, under the path of the control without
+  the name of the program: a point that fails can be rendered again alone.
+- A button drawn at 1 is held from the first frame. Give the `gate` of an instrument with
+  `--set gate=1` or `--at`, or half of the points are silent.
+- The scale of a control does not count: a `cutoff` from 20 to 20000 is drawn under 2000
+  once in ten.
+- Not with `--sweep`, `--points`, `--nvoices`, `--freqresp`, `--train`, `--repeat`,
+  `--segment` or `--out`.
+
+### A change during each render: `--change-at FRAME`
+
+Every point of a sweep holds its settings from the first frame to the last. With
+`--change-at FRAME` each render goes, at that frame, to the values of the next point, the
+last one to those of the first. The row is named by the values its render starts with;
+JSON runs hold both (`set`, and `change` with `frame` and `set`):
+
+```
+$ faustprobe --double --in dc -n 8 --sweep gain=0.2,0.8,1 --change-at 4 gain.dsp
+gain,peak_out0,rms_out0,dc_out0
+0.2,0.8,0.5830951894845301,0.5
+0.8,1.0,0.9055385138137417,0.9
+1,1.0,0.7211102550927979,0.6000000000000001
+```
+
+It takes two points or more, and a frame after the first. The writes land on their exact
+frame, as those of `--at`, which can still write other controls. `--describe-pitch` takes
+a frequency there, not a control.
 
 ### Describing a render: `--describe`
 
@@ -1693,7 +1740,8 @@ that frame and the last `--at` before it, which is what names the control event
 two programs respond to differently. The exit status is 1 beyond the tolerance;
 the lines above are printed first, and `--format json` prints its document
 first too, with a `compare` object in the run (`agrees`, and per output
-`identical`, `max_abs`, `max_abs_at`, `max_rel`, `first_beyond`).
+`identical`, `max_abs`, `max_abs_at`, `max_rel`, `first_beyond`). A second program
+that produces a non-finite sample stops the command, with the frame and its own controls.
 
 **Tolerance.** A pair of samples agrees when `|a - b| <= ABS + REL * peak`,
 `peak` being the reference's largest magnitude on that output: `--tolerance ABS`,
@@ -1702,13 +1750,19 @@ equality**, which is what a refactoring, another block size or a second
 compilation owe. A non-finite sample agrees only with the very same bits.
 `--tolerance-db DB` gives the relative tolerance in decibels instead
 (`-60` is `1e-3` of the peak; not with `--rel-tolerance`), and every
-comparison line then gives the largest gap in decibels too, `max_db`, rounded
-to 0.01 dB (`max_db` in JSON, `null` for an identical output):
+comparison line then gives two gaps in decibels, rounded to 0.01 dB (in JSON
+too, `null` for an identical output):
+
+- `max_db`, the largest difference against the reference's peak: what the
+  tolerance judges;
+- `rms_db`, the RMS of the difference against the RMS of the reference: how much of
+  the sound it is. A click and a gain slightly off can have the same `max_db`; the
+  click has a much lower `rms_db`.
 
 ```
 $ faustprobe --double --quiet -n 64 --compare gain.dsp --set-a gain=0.5 --set-b gain=0.5006 --tolerance-db -60 gain.dsp
 # compare: against gain.dsp, tolerance abs=0 db=-60
-# compare out0: max_abs=0.0006000000000000449 at frame 0, max_rel=0.001198561725928975, max_db=-58.43, first beyond tolerance: frame 0 (0.5 vs 0.5006)
+# compare out0: max_abs=0.0006000000000000449 at frame 0, max_rel=0.001198561725928975, max_db=-58.43, rms_db=-58.43, first beyond tolerance: frame 0 (0.5 vs 0.5006)
 ```
 `--compare-outputs 0,2` restricts a comparison, and the checks below, to some
 outputs.
@@ -1730,6 +1784,57 @@ faustprobe --double -n 44100 --quiet --set dry=0 --set wet=1 --set-a preset=4 \
 The two programs must have the same number of outputs; their inputs may differ,
 each being fed the excitation. `--eval` applies to FILE, so an expression can be
 compared with a program.
+
+### At many settings: `--compare` with `--random`, `--points` or `--sweep`
+
+Two programs that agree at their initial values may part at others. With a sweep,
+both are compiled once and compared at every point, each from a cleared instance: 24
+settings cost two compilations, not 48. `knobs_latch.dsp` is `knobs.dsp` rewritten with
+two faults, one of which shows at one setting only:
+
+```
+$ faustprobe --double --in white:1 -n 4096 --random 6:7 --set mute=0 --tolerance-db -60 --compare knobs_latch.dsp knobs.dsp
+gain,pan,max_abs_out0,max_db_out0,rms_db_out0,first_beyond_out0,max_abs_out1,max_db_out1,rms_db_out1,first_beyond_out1
+0,-0.5,0.0,-inf,-inf,,0.0,-inf,-inf,
+1,-0.5,0.0,-inf,-inf,,0.0,-inf,-inf,
+0.1,0.5,0.0,-inf,-inf,,2.7755575615628914e-17,-314.65,-318.18,
+0,0.5,0.0,-inf,-inf,,0.0,-inf,-inf,
+0.5,1,0.0,-inf,-inf,,0.04999845128067959,-25.58,-25.58,0
+0.3,-1,0.0,-inf,-inf,,0.0,-inf,-inf,
+# compare: against knobs_latch.dsp, tolerance abs=0 db=-60
+# compare: largest max_db=-25.58 at row 5, out1; largest rms_db=-25.58 at row 5, out1
+faustprobe: 1 of 6 points: the render differs from `knobs_latch.dsp` beyond the tolerance
+  first: row 5, frame 0, out1: -0.32366679745602056 vs -0.30748345758321954
+  controls written by then: /knobs/mute=0 /knobs/gain=0.5 /knobs/pan=1
+```
+
+A row holds, per output compared, `max_abs`, `max_db`, `rms_db` and `first_beyond`, the
+first frame beyond the tolerance, empty when there is none. `--reduce` and `--describe`
+add their columns before them; the three statistics of a sweep are left out. Every point
+has its row, and the exit status is 1 when one of them is beyond the tolerance. The
+error is that of the first. In JSON each run has its `compare` object, with `max_db` and
+`rms_db`.
+
+The second fault, a gain read at the first sample only, shows at no setting as long as it
+does not change. `--change-at` finds it:
+
+```
+$ faustprobe --double --in white:1 -n 4096 --random 3:7 --change-at 2048 --set mute=0 --tolerance-db -60 --compare-outputs 0 --compare knobs_latch.dsp knobs.dsp
+gain,pan,max_abs_out0,max_db_out0,rms_db_out0,first_beyond_out0
+0,-0.5,1.498265890137168,inf,inf,2048
+1,-0.5,0.4494797670411504,-10.47,-10.96,2048
+0.1,0.5,0.14982658901371682,0.0,-0.46,2048
+# compare: against knobs_latch.dsp, tolerance abs=0 db=-60
+# compare: largest max_db=inf at row 1, out0; largest rms_db=inf at row 1, out0
+faustprobe: 3 of 3 points: the render differs from `knobs_latch.dsp` beyond the tolerance
+  first: row 1, frame 2048, out0: 0.2221613852073061 vs 0.0
+  controls written by then: /knobs/mute=0 /knobs/gain=1 /knobs/pan=-0.5
+  last scheduled write before it: frame 2048, /knobs/pan=-0.5
+```
+
+A gap of `inf` is one against a silent reference. A control of a point must exist in both
+programs, and its value be in the range of each (`--clamp` to accept and report). One that
+only one of them has is not swept: `--set-a` and `--set-b` fix it.
 
 ### `--check`
 
@@ -1775,9 +1880,9 @@ per block (the block reverse sweep), so they do move with `--block` and
 `tests/corpus/ddsp_rad_host_block_resonator.dsp`, `--check block=256` reads
 `out0: identical` and reports `out1` and `out2` from frames 1 and 2.
 
-`--compare`, `--ref` and `--check` look at one render: they do not combine with
-`--sweep`, `--train`, `--nvoices`, `--format ir` or the impulse-test protocol.
-JSON carries the checks as a `checks` array in the run.
+`--ref` and `--check` look at one render: they do not combine with `--sweep`,
+`--points` or `--random`. None of the three combines with `--train`, `--nvoices`,
+`--format ir` or the impulse-test protocol. JSON carries the checks as a `checks` array in the run.
 
 ## 15. What a run cost: `--time`
 
@@ -1830,7 +1935,7 @@ The samples, statistics and measures are those of the last pass, the same as
 without the flag; the first N - 1 are timed only. JSON adds `timing.passes`
 (`count`, `min_s`, `median_s`, `max_s`, `spread`, the median of an even count
 being the mean of the two middle times). One render: a sweep, `--points`,
-`--nvoices`, `--freqresp` and `--train` refuse it, and it needs `--time`.
+`--random`, `--nvoices`, `--freqresp` and `--train` refuse it, and it needs `--time`.
 
 These are the only numbers of the tool that differ from one run to the next,
 which is why they are behind a flag: the default output being the same twice

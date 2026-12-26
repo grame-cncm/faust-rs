@@ -35,7 +35,8 @@ exit=0
             "max_abs_at": null,
             "max_db": null,
             "max_rel": 0.0,
-            "output": 0
+            "output": 0,
+            "rms_db": null
           }
         ],
         "reference": "tests/output/dsp/gain.dsp"

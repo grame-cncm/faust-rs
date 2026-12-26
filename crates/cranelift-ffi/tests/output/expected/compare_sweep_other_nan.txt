@@ -1,0 +1,10 @@
+$ faustprobe --double -n 8 --compare tests/output/dsp/nan_sqrt.dsp --set-b g=1 --sweep h=0.5,1 tests/output/dsp/nan_sqrt.dsp
+exit=1
+--- stdout
+h,max_abs_out0,max_db_out0,rms_db_out0,first_beyond_out0,max_abs_out1,max_db_out1,rms_db_out1,first_beyond_out1
+
+--- stderr
+# compare: against tests/output/dsp/nan_sqrt.dsp, tolerance abs=0 rel=0
+faustprobe: `tests/output/dsp/nan_sqrt.dsp` produced non-finite samples: first at frame 0, out1 (NaN)
+  controls written by then: /nan_sqrt/g=1 /nan_sqrt/h=0.5
+

@@ -1,0 +1,10 @@
+$ faustprobe --double -n 8 --random 3 --reduce rms tests/output/dsp/filt.dsp
+exit=0
+--- stdout
+cutoff,q,rms_out0,rms_out1
+20,17.73,3.395779298472788e-5,0.3530602144651122
+18985,17.93,0.4300939686925774,0.15054980241790852
+3316,0.91,0.16030846122380915,0.31737645635418743
+
+--- stderr
+

@@ -1,0 +1,7 @@
+$ faustprobe --double --random 4 --nvoices 2 tests/output/dsp/synth.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --random operates on the scalar Probe only; use --nvoices 0
+

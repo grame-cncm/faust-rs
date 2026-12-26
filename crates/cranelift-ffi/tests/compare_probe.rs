@@ -261,6 +261,52 @@ fn a_failed_comparison_names_the_scheduled_write_before_it() {
     );
 }
 
+/// The gain against its square: the same samples at 0 and at 1; at 0.5, 0.5
+/// against 0.25, a gap as large as the reference (0 dB).
+#[test]
+fn a_sweep_compares_at_every_point_and_fails_at_the_end() {
+    let fixtures = Fixtures::new("compare_sweep");
+    let gain = fixtures.write("g.dsp", GAIN);
+    let squared = fixtures.write("s.dsp", GAIN_SQUARED);
+    let compare = |more: &[&str]| {
+        let mut args = vec!["--double", "--in", "dc", "-n", "64", "--compare", &squared];
+        args.extend(more);
+        args.push(&gain);
+        probe(&args)
+    };
+    let (ok, stdout, stderr) = compare(&["--sweep", "gain=0,0.5,1"]);
+    assert!(!ok, "{stdout}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            "gain,max_abs_out0,max_db_out0,rms_db_out0,first_beyond_out0",
+            "0,0.0,-inf,-inf,",
+            "0.5,0.25,0.0,0.0,0",
+            "1,0.0,-inf,-inf,",
+        ]
+    );
+    assert!(
+        stderr.contains("1 of 3 points: the render differs from")
+            && stderr.contains("first: row 2, frame 0, out0: 0.5 vs 0.25"),
+        "{stderr}"
+    );
+    let (ok, stdout, stderr) = compare(&["--sweep", "gain=0,1"]);
+    assert!(ok, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("# compare: identical at every point"),
+        "{stderr}"
+    );
+    // from 1 to 0.5 at frame 48: a quarter of 1 on 16 frames of 64, against
+    // a reference of 1 on 48 frames and a quarter on 16
+    let (ok, stdout, _) = compare(&["--sweep", "gain=1,0.5", "--change-at", "48"]);
+    assert!(!ok);
+    let rms = ((16.0 * 0.0625) / (48.0 + 16.0 * 0.0625_f64)).sqrt();
+    assert_eq!(
+        stdout.lines().nth(1),
+        Some(format!("1,0.25,-12.04,{:.1},48", 20.0 * rms.log10()).as_str())
+    );
+}
+
 #[test]
 fn programs_that_cannot_be_compared_are_refused() {
     let fixtures = Fixtures::new("arity");
@@ -625,14 +671,12 @@ fn what_looks_at_one_render_refuses_what_makes_several_or_none() {
     let gain = fixtures.write("g.dsp", GAIN);
     for (args, expected) in [
         (
-            vec![
-                "--compare",
-                halved.as_str(),
-                "--sweep",
-                "gain=0,1",
-                gain.as_str(),
-            ],
-            "--sweep cannot be combined",
+            vec!["--check", "reset", "--sweep", "gain=0,1", gain.as_str()],
+            "--sweep cannot be combined with --check, which looks at one render",
+        ),
+        (
+            vec!["--ref", "x.npy", "--sweep", "gain=0,1", gain.as_str()],
+            "--sweep cannot be combined with --ref, which looks at one render",
         ),
         (
             vec![

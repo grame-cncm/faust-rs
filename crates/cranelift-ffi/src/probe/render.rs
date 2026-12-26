@@ -106,6 +106,12 @@ impl InputMode {
 /// the value at a frame does not depend on how the render was blocked. A probe
 /// whose noise changes with `--block` could not be compared across runs.
 fn white(seed: u64, channel: usize, frame: usize) -> f64 {
+    unit(seed, channel, frame).mul_add(2.0, -1.0)
+}
+
+/// The same noise in `[0, 1)`: what `--random` draws its settings from, one
+/// `channel` per control and one `frame` per point.
+pub(crate) fn unit(seed: u64, channel: usize, frame: usize) -> f64 {
     // SplitMix64 finalizer: cheap, and good enough for excitation.
     let mut z = seed
         .wrapping_add((channel as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
@@ -113,9 +119,8 @@ fn white(seed: u64, channel: usize, frame: usize) -> f64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^= z >> 31;
-    // Map the top 53 bits to [0,1), then to [-1,1).
-    let unit = (z >> 11) as f64 / (1u64 << 53) as f64;
-    unit.mul_add(2.0, -1.0)
+    // Map the top 53 bits to [0,1).
+    (z >> 11) as f64 / (1u64 << 53) as f64
 }
 
 /// Per-channel statistics over the measured window.
