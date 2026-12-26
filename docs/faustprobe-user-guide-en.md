@@ -669,7 +669,9 @@ freq,gain,peak_out0
 ```
 
 Every point renders from a cleared instance, so one configuration cannot
-contaminate the next.
+contaminate the next: the controls at their defaults, the state at zero, and
+the `rwtable`s filled again with their initial content (`instanceInit`;
+`instanceClear` alone leaves them as the point before wrote them).
 
 `--sweep` combines with `--at`, which is what measuring a *triggered* instrument
 against a swept parameter requires — attack level against pitch, for example.

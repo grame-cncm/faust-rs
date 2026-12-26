@@ -2,7 +2,7 @@
 //!
 //! faustprobe drives a compiled program through a narrow set of C API calls:
 //! create a factory, create instances from it, `init`, the arities,
-//! `buildUserInterface`, reset and clear, `compute`, and delete. Both JIT
+//! `buildUserInterface`, `instanceInit`, `compute`, and delete. Both JIT
 //! backends export that set: Cranelift as `*CCraneliftDSP*`, and LLVM under
 //! the libfaust names of `llvm-dsp-c.h` (`crates/llvm-ffi`, plan
 //! `porting/llvm-jit-backend-onda-analysis-and-plan-2026-11-23-en.md` §7.9).
@@ -23,7 +23,7 @@ use crate::instance::{
     buildUserInterfaceCCraneliftDSPInstance, computeCCraneliftDSPInstance,
     createCCraneliftDSPInstance, deleteCCraneliftDSPInstance, getNumInputsCCraneliftDSPInstance,
     getNumOutputsCCraneliftDSPInstance, initCCraneliftDSPInstance,
-    instanceClearCCraneliftDSPInstance, instanceResetUserInterfaceCCraneliftDSPInstance,
+    instanceInitCCraneliftDSPInstance,
 };
 use crate::types::{CraneliftDspFactory, CraneliftDspInstance, FaustFloat};
 use ffi_common::UIGlue;
@@ -247,23 +247,24 @@ impl InstanceHandle {
         }
     }
 
-    /// `instanceResetUserInterface` then `instanceClear`.
+    /// `instanceInit(sample_rate)`: `instanceConstants`,
+    /// `instanceResetUserInterface`, `instanceClear`.
+    ///
+    /// `instanceClear` alone leaves the `rwtable`s as the last render wrote
+    /// them: a Faust program fills them in `instanceConstants`. The tables
+    /// `classInit` fills are read only, and are not filled again.
     ///
     /// # Safety
     ///
     /// `self` must be a live instance.
-    pub(super) unsafe fn reset(&self) {
+    pub(super) unsafe fn reset(&self, sample_rate: i32) {
         // SAFETY: the caller's contract.
         unsafe {
             match *self {
-                Self::Cranelift(dsp) => {
-                    instanceResetUserInterfaceCCraneliftDSPInstance(dsp);
-                    instanceClearCCraneliftDSPInstance(dsp);
-                }
+                Self::Cranelift(dsp) => instanceInitCCraneliftDSPInstance(dsp, sample_rate),
                 #[cfg(feature = "llvm")]
                 Self::Llvm(dsp) => {
-                    llvm_ffi::capi::instance::instanceResetUserInterfaceCDSPInstance(dsp);
-                    llvm_ffi::capi::instance::instanceClearCDSPInstance(dsp);
+                    llvm_ffi::capi::instance::instanceInitCDSPInstance(dsp, sample_rate);
                 }
             }
         }

@@ -236,9 +236,13 @@ impl Probe {
     /// filter carries its ringing into the next configuration, and every
     /// measurement after the first silently describes the previous one as much
     /// as its own.
+    ///
+    /// The `rwtable`s get their initial content back too. `instanceClear`
+    /// leaves them as the last render wrote them, so this runs
+    /// `instanceInit`, at the instance's own rate.
     pub fn reset(&self) {
         // SAFETY: `self.dsp` is a live instance owned by this `Probe`.
-        unsafe { self.dsp.reset() };
+        unsafe { self.dsp.reset(self.sample_rate) };
     }
 
     /// Initialize the instance again, at `sample_rate`, as a host does when

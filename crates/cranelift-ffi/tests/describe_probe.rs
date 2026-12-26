@@ -155,6 +155,43 @@ fn a_decay_not_reached_is_nan_and_said() {
     assert!(json(&stdout)["runs"][0]["describe"]["decay:30"].is_null());
 }
 
+/// A delay line in an `rwtable` that starts at 0.25. A program fills its
+/// tables in `instanceConstants`, not in `instanceClear`.
+const TABLE: &str = r#"
+delay = hslider("delay", 100, 1, 255, 1) : int;
+count = +(1) ~ _;
+process = rwtable(256, 0.25, count & 255, _, (count - delay) & 255);
+"#;
+
+#[test]
+fn a_point_does_not_read_the_table_the_one_before_it_wrote() {
+    let fixtures = Fixtures::new("written_table");
+    let table = fixtures.write("table.dsp", TABLE);
+    let points = fixtures.write("points.csv", "delay\n100\n200\n100\n");
+    let common = ["--double", "--quiet", "--in", "white:1", "-n", "400"];
+    let run = |more: &[&str]| {
+        let (ok, stdout, stderr) = probe(&[&common[..], more, &[&table]].concat());
+        assert!(ok, "{stderr}");
+        stdout
+    };
+    let swept: Vec<String> = run(&["--points", &points, "--reduce", "rms"])
+        .lines()
+        .map(|line| line.split_once(',').unwrap().1.to_owned())
+        .collect();
+    for (point, delay) in swept.iter().zip(["delay=100", "delay=200", "delay=100"]) {
+        let alone = run(&["--set", delay]);
+        assert!(
+            alone.contains(&format!(" rms={point} ")),
+            "{delay}: {point}, {alone}"
+        );
+    }
+    let checked = run(&["--check", "reset"]);
+    assert!(
+        checked.contains("# check reset out0: identical"),
+        "{checked}"
+    );
+}
+
 #[test]
 fn points_render_what_the_same_sweep_renders() {
     let fixtures = Fixtures::new("points_vs_sweep");

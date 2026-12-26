@@ -1,0 +1,10 @@
+$ faustprobe --double --nvoices 2 --note 60@0 --in white:1 -n 400 --points tests/output/dsp/table_points.csv --reduce rms tests/output/dsp/table.dsp
+exit=0
+--- stdout
+delay,rms_out0
+100,0.5131036515547972
+200,0.42907236003892213
+100,0.5131036515547972
+
+--- stderr
+

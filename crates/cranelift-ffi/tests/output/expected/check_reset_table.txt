@@ -1,0 +1,9 @@
+$ faustprobe --double --quiet --in white:1 -n 400 --check reset tests/output/dsp/table.dsp
+exit=0
+--- stdout
+# frames=400 sr=44100 window=0..400 (400 frames)
+# out0: peak=0.9964139998445929 rms=0.5131036515547972 dc=0.06329227672345719 finite=yes peak_at=185
+# check reset out0: identical
+
+--- stderr
+
