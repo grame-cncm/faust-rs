@@ -1,0 +1,12 @@
+$ faustprobe --double --in zero -n 8820 --quiet --describe-outputs each tests/output/dsp/pair.dsp
+exit=2
+--- stdout
+
+--- stderr
+error: the following required arguments were not provided:
+  --describe <LIST>
+
+Usage: faustprobe --describe <LIST> --double --in <MODE> --render <RENDER> --quiet --describe-outputs <DESCRIBE_OUTPUTS> <FILE>
+
+For more information, try '--help'.
+

@@ -1,0 +1,109 @@
+$ faustprobe --double --in zero -n 8820 --quiet --format json --describe band:3150,decay,sample-peak --describe-outputs each --describe-every 0.1 tests/output/dsp/pair.dsp
+exit=0
+--- stdout
+{
+  "dsp": "tests/output/dsp/pair.dsp",
+  "frames": 8820,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "reduce": null,
+  "runs": [
+    {
+      "channels": [
+        {
+          "dc": -2.6836683543093354e-17,
+          "peak": 0.4999968282268047,
+          "peak_at": 8368,
+          "rms": 0.35355339059327456,
+          "subnormal": 0,
+          "subnormal_at": null
+        },
+        {
+          "dc": -1.3124107494895735e-17,
+          "peak": 0.24998572714134096,
+          "peak_at": 7045,
+          "rms": 0.17677669529663803,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "describe": {
+        "sample-peak": -6.020655012798251
+      },
+      "describe_every": {
+        "at": [
+          0.0,
+          0.1
+        ],
+        "descriptors": {
+          "sample-peak": {
+            "max": -6.020655012798251,
+            "max_at": 0.0,
+            "min": -6.020655012798257,
+            "min_at": 0.0,
+            "missing": 0,
+            "values": [
+              -6.020655012798257,
+              -6.020655012798251
+            ]
+          }
+        },
+        "outputs": [
+          {
+            "band:3150": {
+              "max": -84.43867837462614,
+              "max_at": 0.0,
+              "min": -84.43867837462797,
+              "min_at": 0.0,
+              "missing": 0,
+              "values": [
+                -84.43867837462797,
+                -84.43867837462614
+              ]
+            }
+          },
+          {
+            "band:3150": {
+              "max": -15.172446587809388,
+              "max_at": 0.0,
+              "min": -15.17244658780939,
+              "min_at": 0.0,
+              "missing": 0,
+              "values": [
+                -15.17244658780939,
+                -15.172446587809388
+              ]
+            }
+          }
+        ],
+        "seconds": 0.1
+      },
+      "describe_outputs": [
+        {
+          "band:3150": -84.41181148600519,
+          "decay:30": null
+        },
+        {
+          "band:3150": -15.172446391175637,
+          "decay:30": null
+        }
+      ],
+      "set": {},
+      "window": {
+        "frames": 8820,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 44100
+}
+
+--- stderr
+

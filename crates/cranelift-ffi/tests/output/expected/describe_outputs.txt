@@ -1,0 +1,14 @@
+$ faustprobe --double --in zero -n 8820 --quiet --describe loudness,decay,centroid,width,sample-peak --describe-outputs each tests/output/dsp/pair.dsp
+exit=0
+--- stdout
+# frames=8820 sr=44100 window=0..8820 (8820 frames)
+# out0: peak=0.4999968282268047 rms=0.35355339059327456 dc=-2.6836683543093354e-17 finite=yes peak_at=8368
+# out1: peak=0.24998572714134096 rms=0.17677669529663803 dc=-1.3124107494895735e-17 finite=yes peak_at=7045
+# describe out0: loudness=-9.030899869919429 decay:30=NaN centroid=1000.000000049072
+# describe out1: loudness=-15.051499783199045 decay:30=NaN centroid=3000.0000000002638
+# describe width=2.4868995751603507e-14 sample-peak=-6.020655012798251
+# note: decay:30 of out0 is NaN: not reached before the window ends (or the window is silent)
+# note: decay:30 of out1 is NaN: not reached before the window ends (or the window is silent)
+
+--- stderr
+

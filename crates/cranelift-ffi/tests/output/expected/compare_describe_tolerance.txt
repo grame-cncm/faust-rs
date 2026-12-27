@@ -1,0 +1,23 @@
+$ faustprobe --double --in zero -n 8820 --quiet --compare tests/output/dsp/pair.dsp --set-b turn=1 --describe band:1000,centroid,width --describe-outputs each --describe-tolerance 0.2 tests/output/dsp/pair.dsp
+exit=1
+--- stdout
+# frames=8820 sr=44100 window=0..8820 (8820 frames)
+# out0: peak=0.4999968282268047 rms=0.35355339059327456 dc=-2.6836683543093354e-17 finite=yes peak_at=8368
+# out1: peak=0.24998572714134096 rms=0.17677669529663803 dc=-1.3124107494895735e-17 finite=yes peak_at=7045
+# describe out0: band:1000=-9.03158618761655 centroid=1000.000000049072
+# describe out1: band:1000=-120.30144438145825 centroid=3000.0000000002638
+# describe width=2.4868995751603507e-14
+# compare: against tests/output/dsp/pair.dsp (a report: --describe-tolerance judges the descriptors)
+# compare out0: identical
+# compare out1: max_abs=0.7499825553681453 at frame 4840, max_rel=1.4999746258949147, first difference: frame 1
+# compare describe: tolerance 0.2 dB, levels read down to -69.03089986991941 dB
+# compare describe out0: band:1000=-9.03158618761655, identical
+# compare describe out0: centroid=1000.000000049072, identical
+# compare describe out1: band:1000=-120.30144438145825 vs -9.03158618761655, diff=-59.999313682302855 dB, beyond tolerance
+# compare describe out1: centroid=3000.0000000002638 vs 1000.000000049072, diff=1999.9999999511917 Hz, no tolerance given
+# compare describe: width=2.4868995751603507e-14 vs -inf, diff=inf dB, beyond tolerance
+
+--- stderr
+faustprobe: the descriptors differ from `tests/output/dsp/pair.dsp` beyond the tolerance
+  first: band:1000, out1: -120.30144438145825 vs -9.03158618761655
+

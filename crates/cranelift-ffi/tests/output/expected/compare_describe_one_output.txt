@@ -1,0 +1,17 @@
+$ faustprobe --double --in zero -n 8820 --quiet --compare tests/output/dsp/pair.dsp --set-b turn=1 --compare-outputs 0 --describe loudness,sample-peak --describe-outputs each --describe-tolerance 0.2 tests/output/dsp/pair.dsp
+exit=0
+--- stdout
+# frames=8820 sr=44100 window=0..8820 (8820 frames)
+# out0: peak=0.4999968282268047 rms=0.35355339059327456 dc=-2.6836683543093354e-17 finite=yes peak_at=8368
+# out1: peak=0.24998572714134096 rms=0.17677669529663803 dc=-1.3124107494895735e-17 finite=yes peak_at=7045
+# describe out0: loudness=-9.030899869919429
+# describe out1: loudness=-15.051499783199045
+# describe sample-peak=-6.020655012798251
+# compare: against tests/output/dsp/pair.dsp (a report: --describe-tolerance judges the descriptors)
+# compare out0: identical
+# compare describe: tolerance 0.2 dB, levels read down to -69.03089986991941 dB
+# compare describe out0: loudness=-9.030899869919429, identical
+# compare describe: sample-peak=-6.020655012798251, identical
+
+--- stderr
+

@@ -19,7 +19,7 @@
 //! - `noise`: the noise over the whole sound, dB: -20 for a noise 20 dB below
 //!   the rest, 0 for a sound that has no partials there, `NaN` for a silence
 //!   (under -120 dBFS, but for a constant).
-//! - `noise-band:HZ`: the level of that noise in a third-octave band, dB as
+//! - `noise-band:HZ` (or `LO-HI`): the level of that noise in a band, dB as
 //!   `band:HZ` counts it: the difference of the two is what the partials rise
 //!   above it.
 //!
@@ -29,7 +29,7 @@
 //! under -75 dB, and white noise alone 0 dB within 0.5. A lone tone between two
 //! partials reads up to 5 dB high: what is under them is guessed from it.
 
-use super::bands;
+use super::bands::{self, Band};
 use super::pitch;
 use super::spectrum::fft;
 
@@ -45,16 +45,16 @@ pub(crate) const SILENT: f64 = 1e-12;
 const CONSTANT: usize = 4;
 
 /// The transform for the pitch `asked`, and for `band`.
-fn transform(asked: f64, band: Option<f64>, sr: f64) -> usize {
+fn transform(asked: f64, band: Option<Band>, sr: f64) -> usize {
     let periods = (PERIODS * sr / asked).ceil() as usize;
     let pitched = pitch::shortest(&[asked], sr).unwrap_or(1);
     let n = periods.max(pitched).next_power_of_two();
-    band.map_or(n, |hz| n.max(bands::transform(hz, sr)))
+    band.map_or(n, |band| n.max(bands::transform(band, sr)))
 }
 
 /// The fewest samples a stretch needs for one spectrum at every pitch of
 /// `asked`; `None` when none of them is followed.
-pub(crate) fn shortest(asked: &[f64], band: Option<f64>, sr: f64) -> Option<usize> {
+pub(crate) fn shortest(asked: &[f64], band: Option<Band>, sr: f64) -> Option<usize> {
     let mut longest = None;
     let mut last = f64::NAN;
     for hz in asked {
@@ -110,7 +110,7 @@ pub(crate) struct Noise {
 
 /// The noise of `signal` against `asked`, the pitch asked at each of its
 /// samples, over it or in `band`; `None` when nothing could be read.
-pub(crate) fn split(signal: &[f64], asked: &[f64], sr: f64, band: Option<f64>) -> Option<Noise> {
+pub(crate) fn split(signal: &[f64], asked: &[f64], sr: f64, band: Option<Band>) -> Option<Noise> {
     let mut window: Vec<f64> = Vec::new();
     let mut squares = 0.0;
     let (mut noise, mut whole, mut frames) = (0.0, 0.0, 0.0);
@@ -240,11 +240,15 @@ mod tests {
         let x = tone(|_| 440.0, 4.0);
         let mixed = with_noise(&x, 20.0);
         let noise: Vec<f64> = mixed.iter().zip(&x).map(|(a, b)| a - b).collect();
-        for hz in [400.0, 1000.0, 5000.0, 12_500.0] {
-            let got = split(&mixed, &vec![440.0; x.len()], SR, Some(hz)).unwrap();
-            let expected = bands::power(&noise, SR, hz);
+        let third_octaves = [400.0, 1000.0, 5000.0, 12_500.0].map(Band::Nominal);
+        for band in third_octaves
+            .into_iter()
+            .chain([Band::Between(2000.0, 5000.0)])
+        {
+            let got = split(&mixed, &vec![440.0; x.len()], SR, Some(band)).unwrap();
+            let expected = bands::power(&noise, SR, band);
             let off = 10.0 * (got.noise / expected).log10();
-            assert!(off.abs() < 0.6, "{hz}: {off}");
+            assert!(off.abs() < 0.6, "{band}: {off}");
         }
     }
 

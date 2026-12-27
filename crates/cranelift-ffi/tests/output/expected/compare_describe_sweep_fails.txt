@@ -1,0 +1,18 @@
+$ faustprobe --double --clamp --in dc -n 882 --compare tests/output/dsp/half_gain.dsp --sweep gain=0.2,0.6,1 --describe loudness --describe-tolerance 0.2 tests/output/dsp/gain.dsp
+exit=1
+--- stdout
+gain,loudness,max_abs_out0,max_db_out0,rms_db_out0,first_beyond_out0,loudness_diff
+0.2,-13.979400086720426,0.0,-inf,-inf,,0.0
+0.6,-4.4369749923271,0.09999999999999998,-13.98,-13.98,0,1.5836249209525244
+1,0.0,0.5,0.0,0.0,0,6.020599913279624
+
+--- stderr
+# clamped /half_gain/gain: 0.6 -> 0.5
+# clamped /half_gain/gain: 1 -> 0.5
+# compare: against tests/output/dsp/half_gain.dsp (a report: --describe-tolerance judges the descriptors)
+# compare describe: tolerance 0.2 dB, levels read down to 60 dB below the reference
+# compare: largest max_db=0.0 at row 3, out0; largest rms_db=0.0 at row 3, out0
+# compare describe: largest diff of loudness=6.020599913279624 dB at row 3
+faustprobe: 2 of 3 points: the descriptors differ from `tests/output/dsp/half_gain.dsp` beyond the tolerance
+  first: row 2, loudness: -4.4369749923271 vs -6.020599913279624
+

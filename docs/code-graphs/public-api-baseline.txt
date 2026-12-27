@@ -884,6 +884,7 @@ const RINGING
 const SAMPLE_RATE
 const fn
 enum Allocation
+enum Band
 enum Bound
 enum ControlKind
 enum Descriptor
@@ -892,12 +893,14 @@ enum Event
 enum FdScheme
 enum InputMode
 enum KeyConversion
+enum Limit
 enum Optimizer
 enum PolyTarget
 enum Precision
 enum Property
 enum Reduction
 enum Resolution
+enum Unit
 enum VelConversion
 enum VoiceWrite
 fn BlockTimer::finish
@@ -917,7 +920,10 @@ fn ControlMap::len
 fn ControlMap::resolve
 fn ControlMap::writable
 fn Descriptor::is_followed
+fn Descriptor::is_level
 fn Descriptor::needs_pitch
+fn Descriptor::reads_the_mid
+fn Descriptor::unit
 fn EvalProgram::arity_source
 fn EvalProgram::explain
 fn EvalProgram::expr_line
@@ -942,6 +948,7 @@ fn Grid::parse
 fn InputMode::from_file
 fn InputMode::sample
 fn KeyConversion::convert
+fn Limit::around
 fn NumberFormat::computed
 fn NumberFormat::loss
 fn NumberFormat::sample
@@ -1017,6 +1024,9 @@ fn Timing::audio_seconds
 fn Timing::budget_seconds
 fn Timing::realtime_factor
 fn Timing::worst_budget_fraction
+fn Tolerances::of
+fn Tolerances::parse
+fn Unit::symbol
 fn VelConversion::convert
 fn Write::in_range
 fn Write::range_error
@@ -1028,6 +1038,7 @@ fn check_pitch
 fn compare
 fn csv_field
 fn describe
+fn difference
 fn dominant_frequency
 fn draw_program
 fn engine
@@ -1036,6 +1047,7 @@ fn factory_status
 fn fade_in
 fn fade_out
 fn fd_check
+fn floor_of
 fn follow
 fn frame_line
 fn get_free_voice
@@ -1044,9 +1056,11 @@ fn grid
 fn header
 fn human_seconds
 fn instance_status
+fn largest
 fn last_compile_failure
 fn last_error_diagnostics_json
 fn long_shifts_for
+fn mid_cancels
 fn midi_to_freq
 fn mix_check_voice
 fn normalize
@@ -1076,6 +1090,7 @@ mod audio_out
 mod cache
 mod compare
 mod describe
+mod describe_diff
 mod diagram
 mod engine
 mod eval
@@ -1132,6 +1147,7 @@ struct Schedule
 struct Segmenter
 struct Timing
 struct Tolerance
+struct Tolerances
 struct TrainSpec
 struct TrainStep
 struct Trained
@@ -1151,6 +1167,7 @@ use ffi_common::soundfile
 use limit::set_compile_timeout
 use poly_probe
 use probe::Probe
+use super::bands::Band
 
 ## diagnostics
 const CODEGEN_EMISSION_FAILED

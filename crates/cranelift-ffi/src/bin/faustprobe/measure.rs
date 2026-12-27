@@ -5,7 +5,7 @@
 
 use cranelift_ffi::probe::describe::{
     DescribeSettings, Descriptor, Followed, check, check_every, check_pitch, describe, follow,
-    parse_descriptors, stretches,
+    mid_cancels, parse_descriptors, stretches,
 };
 use cranelift_ffi::probe::number::NumberFormat;
 use cranelift_ffi::probe::params::ControlMap;
@@ -14,13 +14,24 @@ use cranelift_ffi::probe::schedule::Schedule;
 use cranelift_ffi::probe::spectrum::{dominant_frequency, sfdr_db, thd_db};
 use cranelift_ffi::probe::sweep::{Point, Reduction, parse_reduction};
 
-use crate::cli::Args;
+use crate::cli::{Args, DescribeOutputs};
 use crate::report::json_number;
+
+mod likeness;
+
+use likeness::Judgement;
+pub(crate) use likeness::Likeness;
 
 /// `--reduce` and `--describe`, validated before any render.
 pub(crate) struct Measures {
     pub(crate) reduction: Option<Reduction>,
     descriptors: Vec<Descriptor>,
+    /// What is read of a render, in the order of a sweep's columns: the
+    /// descriptors, each on every output under `--describe-outputs each`.
+    readings: Vec<Reading>,
+    /// The outputs `--describe-outputs each` reads by themselves; `None`
+    /// for `mid`.
+    each: Option<usize>,
     settings: DescribeSettings,
     f0: Option<f64>,
     sr: f64,
@@ -31,6 +42,43 @@ pub(crate) struct Measures {
     asked: Option<Asked>,
     /// `--describe-every`, seconds.
     every: Option<f64>,
+    /// `--describe-tolerance` and `--describe-floor`.
+    judgement: Judgement,
+}
+
+/// A descriptor, and the output it is read on alone; `None` for one that reads
+/// the mid, or every output.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Reading {
+    descriptor: Descriptor,
+    output: Option<usize>,
+}
+
+impl Reading {
+    /// Its column in a sweep's rows.
+    fn column(&self) -> String {
+        match self.output {
+            Some(ch) => format!("{}_out{ch}", self.descriptor),
+            None => self.descriptor.to_string(),
+        }
+    }
+
+    /// Whether it is read on one of `outputs` (`--compare-outputs`), or on more
+    /// than one output.
+    fn is_compared(&self, outputs: Option<&[usize]>) -> bool {
+        match (self.output, outputs) {
+            (Some(ch), Some(outputs)) => outputs.contains(&ch),
+            _ => true,
+        }
+    }
+}
+
+/// What a note or an extreme is about.
+impl std::fmt::Display for Reading {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.descriptor)?;
+        self.output.map_or(Ok(()), |ch| write!(f, " of out{ch}"))
+    }
 }
 
 /// The pitch a run asks, Hz.
@@ -89,10 +137,12 @@ pub(crate) struct Writes<'a> {
 pub(crate) struct Measured {
     /// The reduction of each output, under `--reduce`.
     reduced: Option<Vec<f64>>,
-    /// The descriptors' values, in their order.
+    /// The values of the readings, in their order.
     described: Vec<f64>,
-    /// Those that `--describe-every` follows.
-    followed: Vec<Followed>,
+    /// Those that `--describe-every` follows, with the output of each.
+    followed: Vec<(Option<usize>, Followed)>,
+    /// Whether the outputs cancel in the mid that a descriptor reads.
+    cancels: bool,
 }
 
 impl Measures {
@@ -124,9 +174,25 @@ impl Measures {
             }
             None => Vec::new(),
         };
+        let each = (args.describe_outputs == DescribeOutputs::Each).then_some(outputs);
+        let readings: Vec<Reading> = descriptors
+            .iter()
+            .flat_map(|&descriptor| {
+                let outputs: Vec<Option<usize>> = match each {
+                    Some(outputs) if descriptor.reads_the_mid() => (0..outputs).map(Some).collect(),
+                    _ => vec![None],
+                };
+                outputs
+                    .into_iter()
+                    .map(move |output| Reading { descriptor, output })
+            })
+            .collect();
         Ok(Self {
             reduction,
+            judgement: Judgement::prepare(args, &readings)?,
             descriptors,
+            readings,
+            each,
             settings,
             f0: args.f0,
             sr,
@@ -178,7 +244,7 @@ impl Measures {
 
     /// The columns of a sweep's row after the swept controls: per output the
     /// reduction, or without one (and without descriptors) the three
-    /// statistics; then one column per descriptor.
+    /// statistics; then one column per reading.
     pub(crate) fn header(&self, outputs: usize) -> Vec<String> {
         let mut header = Vec::new();
         for ch in 0..outputs {
@@ -192,14 +258,26 @@ impl Measures {
                 None => {}
             }
         }
-        header.extend(self.descriptors.iter().map(ToString::to_string));
+        header.extend(self.readings.iter().map(Reading::column));
         if self.every.is_some() {
-            for descriptor in self.descriptors.iter().filter(|d| d.is_followed()) {
-                header.extend(EXTREMES.map(|of| format!("{descriptor}_{of}")));
-                header.push(format!("{descriptor}_missing"));
+            for reading in self.followed_readings() {
+                let column = reading.column();
+                header.extend(EXTREMES.map(|of| format!("{column}_{of}")));
+                header.push(format!("{column}_missing"));
             }
         }
         header
+    }
+
+    /// The readings that `--describe-every` follows.
+    fn followed_readings(&self) -> impl Iterator<Item = &Reading> {
+        self.readings.iter().filter(|r| r.descriptor.is_followed())
+    }
+
+    /// What is read together, in the order it is printed: each output under
+    /// `--describe-outputs each`, then the mid or every output.
+    fn groups(&self) -> impl Iterator<Item = Option<usize>> {
+        (0..self.each.unwrap_or(0)).map(Some).chain([None])
     }
 
     /// Measures one render, that of the point `point` of a sweep: `collected`
@@ -220,21 +298,63 @@ impl Measures {
                 reduced,
                 described: Vec::new(),
                 followed: Vec::new(),
+                cancels: false,
             };
         }
-        let (sr, list, settings) = (self.sr, &self.descriptors, &self.settings);
+        let (described, followed) = self.read(collected, point);
+        Measured {
+            reduced,
+            described,
+            followed,
+            cancels: self.each.is_none()
+                && self.descriptors.iter().any(|d| d.reads_the_mid())
+                && mid_cancels(collected),
+        }
+    }
+
+    /// The values of the readings on the window `collected`, at the point `point`
+    /// of a sweep, and those that `--describe-every` follows, in the order of
+    /// the columns.
+    fn read(
+        &self,
+        collected: &[Vec<f64>],
+        point: usize,
+    ) -> (Vec<f64>, Vec<(Option<usize>, Followed)>) {
+        let (sr, settings) = (self.sr, &self.settings);
         let asked = self
             .asked
             .as_ref()
             .map(|asked| asked.track(point, self.skip, self.window))
             .unwrap_or_default();
-        Measured {
-            reduced,
-            described: describe(collected, sr, list, settings, &asked),
-            followed: self.every.map_or_else(Vec::new, |every| {
-                follow(collected, sr, list, settings, &asked, every)
-            }),
+        let mut described = vec![f64::NAN; self.readings.len()];
+        let mut followed = Vec::new();
+        for output in self.groups() {
+            let read = |reading: &Reading| reading.output == output;
+            let list: Vec<Descriptor> = self
+                .readings
+                .iter()
+                .filter(|r| read(r))
+                .map(|r| r.descriptor)
+                .collect();
+            if list.is_empty() {
+                continue;
+            }
+            let channels = output.map_or(collected, |ch| std::slice::from_ref(&collected[ch]));
+            let places = (0..self.readings.len()).filter(|i| read(&self.readings[*i]));
+            for (place, value) in places.zip(describe(channels, sr, &list, settings, &asked)) {
+                described[place] = value;
+            }
+            if let Some(every) = self.every {
+                let all = follow(channels, sr, &list, settings, &asked, every);
+                followed.extend(all.into_iter().map(|f| (output, f)));
+            }
         }
+        followed.sort_by_key(|(output, f)| {
+            self.readings
+                .iter()
+                .position(|r| r.output == *output && r.descriptor == f.descriptor)
+        });
+        (described, followed)
     }
 
     /// The columns of a sweep's row after the swept controls, as
@@ -267,7 +387,7 @@ impl Measures {
             _ => {}
         }
         row.extend(measured.described.iter().map(|v| fmt.computed(*v)));
-        for followed in &measured.followed {
+        for (_, followed) in &measured.followed {
             row.extend(self.extremes(followed).map(|v| fmt.computed(v)));
             row.push(followed.missing().to_string());
         }
@@ -300,14 +420,20 @@ impl Measures {
     }
 
     /// Adds to a render's JSON entry what `--describe` and `--describe-every`
-    /// measured; nothing without them.
+    /// measured; nothing without them. `--describe-outputs each` puts what is
+    /// read of each output in an array of its own.
     pub(crate) fn describe_into(
         &self,
         entry: &mut serde_json::Map<String, serde_json::Value>,
         measured: &Measured,
     ) {
-        if let Some(described) = self.described_json(measured) {
-            entry.insert("describe".to_owned(), described);
+        if self.descriptors.is_empty() {
+            return;
+        }
+        entry.insert("describe".to_owned(), self.described_json(measured, None));
+        if let Some(outputs) = self.each {
+            let outputs = (0..outputs).map(|ch| self.described_json(measured, Some(ch)));
+            entry.insert("describe_outputs".to_owned(), outputs.collect());
         }
         if let Some(followed) = self.followed_json(measured) {
             entry.insert("describe_every".to_owned(), followed);
@@ -321,8 +447,28 @@ impl Measures {
         let starts: Vec<serde_json::Value> = (0..stretches(self.window, every, self.sr))
             .map(|k| json_number(self.start_of(k)))
             .collect();
+        let mut document = serde_json::Map::new();
+        document.insert("seconds".to_owned(), json_number(every));
+        document.insert("at".to_owned(), starts.into());
+        document.insert(
+            "descriptors".to_owned(),
+            self.followed_of(measured, None).into(),
+        );
+        if let Some(outputs) = self.each {
+            let outputs = (0..outputs).map(|ch| self.followed_of(measured, Some(ch)));
+            document.insert("outputs".to_owned(), outputs.collect());
+        }
+        Some(document.into())
+    }
+
+    /// The followed descriptors read on `output`, in JSON.
+    fn followed_of(
+        &self,
+        measured: &Measured,
+        output: Option<usize>,
+    ) -> serde_json::Map<String, serde_json::Value> {
         let mut descriptors = serde_json::Map::new();
-        for followed in &measured.followed {
+        for (_, followed) in measured.followed.iter().filter(|(of, _)| *of == output) {
             let mut object = serde_json::Map::new();
             let values = followed
                 .values
@@ -336,43 +482,58 @@ impl Measures {
             object.insert("missing".to_owned(), followed.missing().into());
             descriptors.insert(followed.descriptor.to_string(), object.into());
         }
-        Some(serde_json::json!({
-            "seconds": json_number(every),
-            "at": starts,
-            "descriptors": descriptors,
-        }))
+        descriptors
     }
 
-    /// The `describe` object of a render's JSON entry, a non-finite value
-    /// being `null`; `None` without `--describe`.
-    fn described_json(&self, measured: &Measured) -> Option<serde_json::Value> {
-        if self.descriptors.is_empty() {
-            return None;
-        }
-        let mut object = serde_json::Map::new();
-        for (descriptor, value) in self.descriptors.iter().zip(&measured.described) {
-            object.insert(descriptor.to_string(), json_number(*value));
-        }
-        Some(serde_json::Value::Object(object))
+    /// The descriptors read on `output` and their values, a non-finite one
+    /// being `null`.
+    fn described_json(&self, measured: &Measured, output: Option<usize>) -> serde_json::Value {
+        self.read_on(measured, output)
+            .map(|(reading, value)| (reading.descriptor.to_string(), json_number(value)))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
     }
 
-    /// The `# describe NAME=VALUE ...` line of a single render, and the notes
-    /// that say why a value is `NaN`.
+    /// The readings of `output`, with their values.
+    fn read_on<'a>(
+        &'a self,
+        measured: &'a Measured,
+        output: Option<usize>,
+    ) -> impl Iterator<Item = (&'a Reading, f64)> {
+        self.readings
+            .iter()
+            .zip(measured.described.iter().copied())
+            .filter(move |(reading, _)| reading.output == output)
+    }
+
+    /// The `# describe NAME=VALUE ...` line of a single render, one per output
+    /// before it under `--describe-outputs each`, and the notes that say why a
+    /// value is `NaN`, or why those of the mid say little.
     pub(crate) fn lines(&self, measured: &Measured, fmt: &NumberFormat) -> Vec<String> {
         if self.descriptors.is_empty() {
             return Vec::new();
         }
-        let pairs: Vec<String> = self
-            .descriptors
-            .iter()
-            .zip(&measured.described)
-            .map(|(descriptor, value)| format!("{descriptor}={}", fmt.computed(*value)))
-            .collect();
-        let mut lines = vec![format!("# describe {}", pairs.join(" "))];
-        for (descriptor, value) in self.descriptors.iter().zip(&measured.described) {
-            if let Some((what, why)) = why_no_value(*descriptor, *value) {
-                lines.push(format!("# note: {descriptor} is {what}: {why}"));
+        let mut lines = Vec::new();
+        for output in self.groups() {
+            let pairs: Vec<String> = self
+                .read_on(measured, output)
+                .map(|(reading, value)| format!("{}={}", reading.descriptor, fmt.computed(value)))
+                .collect();
+            if !pairs.is_empty() {
+                lines.push(format!(
+                    "# describe {}{}",
+                    of_output(output),
+                    pairs.join(" ")
+                ));
             }
+        }
+        for (reading, value) in self.readings.iter().zip(&measured.described) {
+            if let Some((what, why)) = why_no_value(reading.descriptor, *value) {
+                lines.push(format!("# note: {reading} is {what}: {why}"));
+            }
+        }
+        if measured.cancels {
+            lines.push(format!("# note: {CANCELS}{CANCELS_WHY}"));
         }
         if let Some(every) = self.every {
             lines.extend(self.every_lines(every, &measured.followed, fmt));
@@ -383,21 +544,33 @@ impl Measures {
     /// The `# every` lines: the values of each stretch, then the extremes of
     /// each descriptor and where they are, and on how many stretches it has
     /// no value.
-    fn every_lines(&self, every: f64, followed: &[Followed], fmt: &NumberFormat) -> Vec<String> {
+    fn every_lines(
+        &self,
+        every: f64,
+        followed: &[(Option<usize>, Followed)],
+        fmt: &NumberFormat,
+    ) -> Vec<String> {
         let mut lines = Vec::new();
         for k in 0..stretches(self.window, every, self.sr) {
-            let pairs: Vec<String> = followed
-                .iter()
-                .filter_map(|f| Some((f, f.values[k]?)))
-                .map(|(f, value)| format!("{}={}", f.descriptor, fmt.computed(value)))
-                .collect();
-            if !pairs.is_empty() {
-                let (from, to) = (self.start_of(k), self.start_of(k + 1));
-                lines.push(format!("# every {k} {from}..{to} {}", pairs.join(" ")));
+            for output in self.groups() {
+                let pairs: Vec<String> = followed
+                    .iter()
+                    .filter(|(of, _)| *of == output)
+                    .filter_map(|(_, f)| Some((f, f.values[k]?)))
+                    .map(|(f, value)| format!("{}={}", f.descriptor, fmt.computed(value)))
+                    .collect();
+                if !pairs.is_empty() {
+                    let (from, to) = (self.start_of(k), self.start_of(k + 1));
+                    let of = of_output(output);
+                    lines.push(format!("# every {k} {from}..{to} {of}{}", pairs.join(" ")));
+                }
             }
         }
-        for f in followed {
-            let name = f.descriptor;
+        for (output, f) in followed {
+            let name = Reading {
+                descriptor: f.descriptor,
+                output: *output,
+            };
             if f.extremes().is_some() {
                 let [min, min_at, max, max_at] = self.extremes(f);
                 lines.push(format!(
@@ -408,7 +581,7 @@ impl Measures {
             }
             let missing = f.missing();
             if missing > 0
-                && let Some((what, why)) = why_no_value(name, f64::NAN)
+                && let Some((what, why)) = why_no_value(f.descriptor, f64::NAN)
             {
                 lines.push(format!(
                     "# note: {name} is {what} on {missing} of {} stretch(es): {why}",
@@ -419,25 +592,41 @@ impl Measures {
         lines
     }
 
-    /// After a sweep's rows: for each descriptor that was `NaN` somewhere, at
-    /// how many of the points and why.
+    /// After a sweep's rows: for each reading that was `NaN` somewhere, at how
+    /// many of the points and why; and at how many the outputs cancel.
     pub(crate) fn sweep_notes(&self, all: &[Measured]) -> Vec<String> {
         let mut notes = Vec::new();
-        for (index, descriptor) in self.descriptors.iter().enumerate() {
+        for (index, reading) in self.readings.iter().enumerate() {
             let missing: Vec<_> = all
                 .iter()
-                .filter_map(|m| why_no_value(*descriptor, m.described[index]))
+                .filter_map(|m| why_no_value(reading.descriptor, m.described[index]))
                 .collect();
             if let Some((what, why)) = missing.first() {
                 notes.push(format!(
-                    "# note: {descriptor} is {what} at {} of {} point(s): {why}",
+                    "# note: {reading} is {what} at {} of {} point(s): {why}",
                     missing.len(),
                     all.len(),
                 ));
             }
         }
+        let cancelled = all.iter().filter(|m| m.cancels).count();
+        if cancelled > 0 {
+            notes.push(format!(
+                "# note: {CANCELS} at {cancelled} of {} point(s){CANCELS_WHY}",
+                all.len(),
+            ));
+        }
         notes
     }
+}
+
+/// What is said of a mid in which the outputs cancel, and why it matters.
+const CANCELS: &str = "the mid of the outputs is more than 60 dB below them";
+const CANCELS_WHY: &str = ": they cancel (see --describe-outputs each)";
+
+/// What comes before the values read on `output` in a line.
+fn of_output(output: Option<usize>) -> String {
+    output.map_or_else(String::new, |ch| format!("out{ch}: "))
 }
 
 /// What a sweep's row says of a followed descriptor, after its name, before

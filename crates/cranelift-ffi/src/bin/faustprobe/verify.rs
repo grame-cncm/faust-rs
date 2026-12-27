@@ -20,6 +20,7 @@ use cranelift_ffi::probe::sweep::{Axis, Point};
 use crate::cli::{Args, Format, refuse, verification_requested};
 use crate::determinism;
 use crate::failure::failure_context;
+use crate::measure::{Likeness, Measured, Measures};
 use crate::report::{json_number, non_finite_name};
 use crate::setup::{assignments, compile_program, compiler_args, sweep_flag};
 use crate::writes::{Clamps, check_value, written};
@@ -262,6 +263,9 @@ pub(crate) struct Verification<'a> {
     reference: Option<(&'a str, Samples)>,
     /// Whether the render is one of a sweep's.
     sweeping: bool,
+    /// Whether a sample beyond the tolerance fails the command, or is only
+    /// reported: `--describe-tolerance` alone judges the descriptors instead.
+    judges_samples: bool,
 }
 
 /// The render that is judged, and what rendering it again takes.
@@ -274,6 +278,11 @@ pub(crate) struct Subject<'a> {
     pub(crate) fixed: &'a [(&'a str, f64)],
     /// The point of a sweep it renders, empty without one.
     pub(crate) point: &'a Point,
+    /// Its place among them.
+    pub(crate) row: usize,
+    /// What the render is measured by, and what it measured.
+    pub(crate) measures: &'a Measures,
+    pub(crate) measured: &'a Measured,
     pub(crate) fmt: &'a NumberFormat,
 }
 
@@ -312,6 +321,8 @@ pub(crate) struct Verdict {
     pub(crate) failure: Option<Disagrees>,
     /// The comparison with the second program or the saved render.
     pub(crate) comparison: Option<Comparison>,
+    /// The same of the descriptors, under `--describe`.
+    pub(crate) likeness: Option<Likeness>,
 }
 
 impl<'a> Verification<'a> {
@@ -401,6 +412,8 @@ impl<'a> Verification<'a> {
             }
             None => None,
         };
+        let explicit_tolerance =
+            args.tolerance.is_some() || args.rel_tolerance.is_some() || args.tolerance_db.is_some();
         Ok(Self {
             requested,
             tolerance: Tolerance {
@@ -410,9 +423,8 @@ impl<'a> Verification<'a> {
                     .or_else(|| args.tolerance_db.map(|db| 10f64.powf(db / 20.0)))
                     .unwrap_or(0.0),
             },
-            explicit_tolerance: args.tolerance.is_some()
-                || args.rel_tolerance.is_some()
-                || args.tolerance_db.is_some(),
+            explicit_tolerance,
+            judges_samples: explicit_tolerance || args.describe_tolerance.is_none(),
             tolerance_db: args.tolerance_db,
             compared_outputs: (!args.compare_outputs.is_empty())
                 .then_some(args.compare_outputs.as_slice()),
@@ -431,6 +443,11 @@ impl<'a> Verification<'a> {
 
     /// The line that names the reference and the tolerance.
     fn heading(&self, name: &str) -> String {
+        if !self.judges_samples {
+            return format!(
+                "# compare: against {name} (a report: --describe-tolerance judges the descriptors)"
+            );
+        }
         match self.tolerance_db {
             Some(db) => format!(
                 "# compare: against {name}, tolerance abs={} db={db}",
@@ -441,6 +458,16 @@ impl<'a> Verification<'a> {
                 self.tolerance.abs, self.tolerance.rel
             ),
         }
+    }
+
+    /// Whether the points of a sweep are compared with a second program.
+    pub(crate) fn compares(&self) -> bool {
+        self.other.is_some()
+    }
+
+    /// `--compare-outputs`.
+    pub(crate) fn outputs(&self) -> Option<&[usize]> {
+        self.compared_outputs
     }
 
     /// What is said once, before the rows of a sweep that compares.
@@ -523,6 +550,8 @@ impl<'a> Verification<'a> {
         }
         let fmt = subject.fmt;
         let mut failure: Option<Disagrees> = None;
+        // the descriptors beyond their tolerance: said when no sample is
+        let mut unlike: Option<Disagrees> = None;
         let mut failed = |what: String, comparison: &Comparison| {
             if failure.is_none()
                 && let Some((channel, d)) = comparison.first_beyond()
@@ -563,19 +592,43 @@ impl<'a> Verification<'a> {
                 .map_err(|error| format!("cannot compare with `{name}`: {error}"))?;
             verdict.lines.push(self.heading(name));
             let in_db = self.in_db();
-            verdict
-                .lines
-                .extend(comparison_lines("compare", &comparison, true, in_db, fmt));
+            verdict.lines.extend(comparison_lines(
+                "compare",
+                &comparison,
+                self.judges_samples,
+                in_db,
+                fmt,
+            ));
             let mut json = comparison_json(&comparison, in_db);
             json["reference"] = serde_json::json!(name);
-            verdict.json.insert("compare".to_owned(), json);
-            if !comparison.agrees() {
+            if subject.measures.judges() {
+                json["gate"] = serde_json::json!(self.judges_samples);
+            }
+            if self.judges_samples {
                 failed(
                     format!("the render differs from `{name}` beyond the tolerance"),
                     &comparison,
                 );
             }
             verdict.comparison = Some(comparison);
+            let Subject { measures, .. } = subject;
+            verdict.likeness = measures.against(
+                subject.measured,
+                &reference.channels,
+                subject.row,
+                self.compared_outputs,
+            );
+            if let Some(likeness) = &verdict.likeness {
+                verdict.lines.extend(measures.likeness_lines(likeness, fmt));
+                likeness.json_into(&mut json);
+                if let Some(first) = likeness.first_beyond(fmt) {
+                    unlike = Some(Disagrees {
+                        what: format!("the descriptors differ from `{name}` beyond the tolerance"),
+                        first,
+                    });
+                }
+            }
+            verdict.json.insert("compare".to_owned(), json);
         }
         let mut checks_json = Vec::new();
         for check in &self.checks {
@@ -604,7 +657,7 @@ impl<'a> Verification<'a> {
                 .json
                 .insert("checks".to_owned(), serde_json::Value::Array(checks_json));
         }
-        verdict.failure = failure;
+        verdict.failure = failure.or(unlike);
         Ok(verdict)
     }
 

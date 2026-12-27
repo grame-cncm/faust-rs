@@ -1,0 +1,16 @@
+$ faustprobe --double --in zero -n 8820 --compare tests/output/dsp/pair.dsp --set-b turn=0 --sweep turn=-1,0,1 --describe loudness,centroid --describe-tolerance 0.2 tests/output/dsp/pair.dsp
+exit=0
+--- stdout
+turn,loudness,centroid,max_abs_out0,max_db_out0,rms_db_out0,first_beyond_out0,max_abs_out1,max_db_out1,rms_db_out1,first_beyond_out1,loudness_diff,centroid_diff
+-1,-inf,NaN,0.0,-inf,-inf,,0.0,-inf,-inf,,0.0,0.0
+0,-14.082399653118479,1400.0000000463644,0.0,-inf,-inf,,0.0,-inf,-inf,,0.0,0.0
+1,-9.030899869919429,1000.000000049072,0.0,-inf,-inf,,0.0,-inf,-inf,,0.0,0.0
+
+--- stderr
+# compare: against tests/output/dsp/pair.dsp (a report: --describe-tolerance judges the descriptors)
+# compare describe: tolerance 0.2 dB, levels read down to 60 dB below the reference
+# note: centroid is NaN at 1 of 3 point(s): its stretch holds no energy above the second bin
+# note: the mid of the outputs is more than 60 dB below them at 1 of 3 point(s): they cancel (see --describe-outputs each)
+# compare: identical at every point
+# compare describe: identical at every point
+

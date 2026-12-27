@@ -1,0 +1,7 @@
+$ faustprobe --double --describe band:5000-2000 tests/output/dsp/fall.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `5000-2000` is not a band LO-HI in `band:5000-2000`: it takes 0 < LO < HI, in Hz
+

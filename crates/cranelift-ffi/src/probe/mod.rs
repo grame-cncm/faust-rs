@@ -53,6 +53,8 @@
 //!   centroid, width, roughness, sharpness, pitch, third-octave bands, clicks,
 //!   noise beside the partials, vibrato and tremolo (`--describe`), over the
 //!   window or followed in time (`--describe-every`); FFI-free.
+//! - [`describe_diff`] — the descriptors of two renders compared, each in its
+//!   unit, within a tolerance (`--describe-tolerance`); FFI-free.
 //! - [`number`] — the text of a number: round-trip at the program's width.
 //! - [`eval`] — `--eval`: expressions evaluated in a file's scope.
 //! - [`compare`] — two renders compared, first differing frame first; FFI-free.
@@ -73,6 +75,7 @@ pub(crate) mod bs1770;
 pub(crate) mod clicks;
 pub mod compare;
 pub mod describe;
+pub mod describe_diff;
 pub mod diagram;
 pub mod engine;
 pub mod eval;

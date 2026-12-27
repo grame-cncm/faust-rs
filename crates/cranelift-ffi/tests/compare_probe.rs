@@ -730,3 +730,211 @@ fn what_looks_at_one_render_refuses_what_makes_several_or_none() {
         assert!(stderr.contains(expected), "{args:?}: {stderr}");
     }
 }
+
+// ------------------------------------------- --describe with --compare, --ref
+
+/// Noise through two gains; and the same with its second output cut.
+const NOISES: &str =
+    "g = hslider(\"gain\", 0.5, 0, 1, 0.0001);\nprocess = _ <: _ * g, _ * g * 0.5;\n";
+const CUT: &str = "process = _ <: _ * 0.5, _ * 0;\n";
+
+/// The `compare.describe` entries of a JSON run.
+fn described(stdout: &str) -> Vec<serde_json::Value> {
+    let document: serde_json::Value = serde_json::from_str(stdout).expect("JSON");
+    let compared = &document["runs"][0]["compare"]["describe"];
+    compared.as_array().expect("an array").clone()
+}
+
+#[test]
+fn a_gain_of_a_tenth_of_a_decibel_is_one_on_every_band() {
+    let fixtures = Fixtures::new("describe_gain");
+    let file = fixtures.write("a.dsp", NOISES);
+    // 0.5 against 0.1 dB less
+    let gain = format!("gain={}", 0.5 * 10f64.powf(-0.005));
+    let base = [
+        "--double",
+        "--in",
+        "white:1",
+        "-n",
+        "44100",
+        "--format",
+        "json",
+        "--describe",
+        "bands,loudness,centroid",
+        "--describe-outputs",
+        "each",
+        "--compare",
+        &file,
+        "--set-b",
+        &gain,
+    ];
+    let (_, stdout, _) = probe(&[&base[..], &[&file]].concat());
+    let all = described(&stdout);
+    assert_eq!(all.len(), 2 * 23);
+    for entry in &all {
+        let diff = entry["diff"].as_f64().unwrap();
+        let expected = if entry["unit"] == "dB" { 0.1 } else { 0.0 };
+        assert!((diff - expected).abs() < 1e-6, "{entry}");
+        assert!(entry["agrees"].is_null(), "{entry}");
+    }
+    for (tolerance, agrees) in [
+        ("0.11", true),
+        ("0.09", false),
+        ("0.09,band=0.2,loudness=0.2", true),
+    ] {
+        let judged = [&base[..], &["--describe-tolerance", tolerance, &file]].concat();
+        let (ok, _, stderr) = probe(&judged);
+        assert_eq!(ok, agrees, "{tolerance}: {stderr}");
+    }
+}
+
+#[test]
+fn what_is_judged_depends_on_the_tolerances_given() {
+    let fixtures = Fixtures::new("describe_judged");
+    let file = fixtures.write("a.dsp", NOISES);
+    let run = |more: &[&str]| {
+        let base = [
+            "--double",
+            "--in",
+            "white:1",
+            "-n",
+            "4410",
+            "--quiet",
+            "--describe",
+            "loudness",
+            "--compare",
+            &file,
+            "--set-b",
+            "gain=0.49",
+        ];
+        probe(&[&base[..], more, &[&file]].concat())
+    };
+    // 0.5 against 0.49 is 0.175 dB; the samples are up to 0.01 apart
+    for (more, failure) in [
+        (&[][..], Some("the render differs")),
+        (&["--tolerance", "0.02"][..], None),
+        (&["--describe-tolerance", "0.2"][..], None),
+        (
+            &["--describe-tolerance", "0.1"][..],
+            Some("the descriptors differ"),
+        ),
+        (
+            &["--describe-tolerance", "0.2", "--tolerance", "0"][..],
+            Some("the render differs"),
+        ),
+        (
+            &["--describe-tolerance", "0.1", "--tolerance", "0.02"][..],
+            Some("the descriptors differ"),
+        ),
+        (
+            &["--describe-tolerance", "0.2", "--tolerance", "0.02"][..],
+            None,
+        ),
+    ] {
+        let (ok, stdout, stderr) = run(more);
+        assert_eq!(ok, failure.is_none(), "{more:?}: {stderr}");
+        assert!(stderr.contains(failure.unwrap_or("")), "{more:?}: {stderr}");
+        assert!(stdout.contains("# compare describe: loudness="), "{stdout}");
+    }
+}
+
+#[test]
+fn a_silent_reference_has_no_floor_and_a_lone_nan_agrees_with_nothing() {
+    let fixtures = Fixtures::new("describe_silent");
+    let file = fixtures.write("a.dsp", NOISES);
+    let cut = fixtures.write("b.dsp", CUT);
+    let run = |reference: &str, set: &str| {
+        let (ok, stdout, _) = probe(&[
+            "--double",
+            "--in",
+            "white:1",
+            "-n",
+            "4410",
+            "--format",
+            "json",
+            "--describe",
+            "loudness,centroid",
+            "--describe-outputs",
+            "each",
+            "--describe-tolerance",
+            "1000,centroid=1e9",
+            "--compare",
+            reference,
+            "--set-b",
+            set,
+            &file,
+        ]);
+        (ok, stdout)
+    };
+    // every output of the reference is silent
+    let (ok, stdout) = run(&file, "gain=0");
+    assert!(!ok);
+    for entry in described(&stdout) {
+        assert!(
+            entry["diff"].is_null() && entry["agrees"] == false,
+            "{entry}"
+        );
+    }
+    // one is: the other gives the floor its level, and none to the centroid
+    let (ok, stdout) = {
+        let (ok, stdout, _) = probe(&[
+            "--double",
+            "--in",
+            "white:1",
+            "-n",
+            "4410",
+            "--format",
+            "json",
+            "--describe",
+            "loudness,centroid",
+            "--describe-outputs",
+            "each",
+            "--describe-tolerance",
+            "1000,centroid=1e9",
+            "--compare",
+            &cut,
+            &file,
+        ]);
+        (ok, stdout)
+    };
+    assert!(!ok);
+    let all = described(&stdout);
+    assert!(
+        all[0]["agrees"] == true && all[1]["agrees"] == true,
+        "{all:?}"
+    );
+    assert!(
+        (all[1]["diff"].as_f64().unwrap() - 54.0).abs() < 1.0,
+        "{all:?}"
+    );
+    assert!(
+        all[2]["agrees"] == true && all[3]["agrees"] == false,
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_saved_render_describes_as_the_program_it_came_from() {
+    let fixtures = Fixtures::new("describe_ref");
+    let file = fixtures.write("a.dsp", NOISES);
+    let saved = fixtures.path("saved.npy");
+    let common = ["--double", "--in", "white:1", "-n", "8820", "--skip", "100"];
+    let (ok, _, stderr) = probe(&[&common[..], &["--out", &saved, &file]].concat());
+    assert!(ok, "{stderr}");
+    let compared = [
+        "--quiet",
+        "--describe",
+        "bands:0..0.19,true-peak",
+        "--ref",
+        &saved,
+        &file,
+    ];
+    let (ok, stdout, stderr) = probe(&[&common[..], &compared].concat());
+    assert!(ok, "{stderr}");
+    let lines = lines_of(&stdout, "compare describe: ");
+    assert_eq!(lines.len(), 1 + 22, "{stdout}");
+    assert!(
+        lines[1..].iter().all(|l| l.ends_with(", identical")),
+        "{stdout}"
+    );
+}

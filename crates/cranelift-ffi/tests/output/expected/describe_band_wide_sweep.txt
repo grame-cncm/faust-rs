@@ -1,0 +1,11 @@
+$ faustprobe --double -n 44100 --sweep two=0,1 --describe band:200-1000,band:2000-8000,t60:200-1000,t60:2000-8000 --describe-every 0.5 tests/output/dsp/fall.dsp
+exit=0
+--- stdout
+two,band:200-1000,band:2000-8000,t60:200-1000,t60:2000-8000,band:200-1000_min,band:200-1000_min_at,band:200-1000_max,band:200-1000_max_at,band:200-1000_missing,band:2000-8000_min,band:2000-8000_min_at,band:2000-8000_max,band:2000-8000_max_at,band:2000-8000_missing
+0,-14.620941164776863,-105.23141113283626,NaN,NaN,-19.643318675118483,0.5,-12.14331867511848,0.0,0,-110.41151037485115,0.5,-102.91151037484448,0.0,0
+1,-14.620941164777204,-28.264118194973427,NaN,0.23404329265122564,-19.643318675118483,0.5,-12.143318675118916,0.0,0,-110.41150895962916,0.5,-25.228346361462762,0.0,0
+
+--- stderr
+# note: t60:200-1000 is NaN at 2 of 2 point(s): it does not fall by 50 dB, or still rings when its stretch ends (or is silent)
+# note: t60:2000-8000 is NaN at 1 of 2 point(s): it does not fall by 50 dB, or still rings when its stretch ends (or is silent)
+

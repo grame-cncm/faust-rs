@@ -208,7 +208,7 @@ Options:
           
           `pitch` is how far the mid plays from the pitch `--describe-pitch` asks, in cents: the period at which it repeats best within 120 cents of the one asked, every 5 ms, and the median of those that are clear. An octave above reads +1200. `clarity` is how well it repeats there, 1 for a periodic sound and 0 for one without that pitch, the mean.
           
-          `band:HZ` is the level (dB) in a third-octave band of IEC 61260, by its nominal frequency (`band:1000`, 20 to 20000), `t60` the time to fall by 60 dB (s, the T30 of ISO 3382) of the mid, `t60:HZ` of a band of it; `NaN` when it still rings at the end. `bands` and `t60-bands` stand for the 21 bands from 100 Hz to 10 kHz.
+          `band:HZ` is the level (dB) in a third-octave band of IEC 61260, by its nominal frequency (`band:1000`, 20 to 20000), `t60` the time to fall by 60 dB (s, the T30 of ISO 3382) of the mid, `t60:HZ` of a band of it; `NaN` when it still rings at the end. `bands` and `t60-bands` stand for the 21 bands from 100 Hz to 10 kHz. Wherever a band is, `LO-HI` is any other: `band:2000-5000`.
           
           `click` is the largest jump of an output against those from 2 to 50 ms around it (dB): about 0 for a sound that repeats, tens of dB for a cut or a step; `click-at` when it is (s), `NaN` under 6 dB.
           
@@ -217,6 +217,17 @@ Options:
           `vibrato` is the depth (cents, half of what it moves from end to end) of the regular modulation of the pitch, from 0.5 to 20 Hz, `vibrato-rate` its rate (Hz); `tremolo` (dB) and `tremolo-rate` those of the level.
           
           `loudness` is not BS.1770 loudness. The ITU-R BS.1770 / EBU R 128 measures read every output, K-weighted from the window's first frame, summed with `--lufs-weights`: `lufs` the integrated loudness (400 ms blocks every 100 ms, gates -70 LUFS and -10 LU), `lufs-momentary` and `lufs-short` the largest 400 ms and 3 s loudness at any frame (LUFS), `lra` the loudness range of EBU Tech 3342 (LU), `sample-peak` the largest sample of any output (dBFS), `true-peak` the same oversampled 4x below 96 kHz (dBTP).
+
+      --describe-outputs <DESCRIBE_OUTPUTS>
+          What `--describe` reads: the mid (the mean of the outputs), or each output by itself.
+          
+          The mid hides what differs from an output to another, and is silent when they cancel. With `each`, a descriptor of the mid gets a value per output: a `# describe out0:` line for each, a sweep's columns named `centroid_out0`, a JSON `describe_outputs` array of one object per output. `width`, `click`, `click-at`, `lufs`, `lufs-momentary`, `lufs-short`, `lra`, `sample-peak` and `true-peak` read every output already: they are given once, as without it.
+
+          Possible values:
+          - mid:  The mean of the outputs
+          - each: Each output, by itself
+          
+          [default: mid]
 
       --lufs-weights <G0,G1,...>
           BS.1770 weight of each output for `lufs`, `lufs-momentary`, `lufs-short` and `lra`, one per output, separated by commas.
@@ -245,6 +256,16 @@ Options:
           Also follow `--describe` in time: its values on consecutive stretches of SECONDS of the window, and when each is the lowest and the highest.
           
           What a figure over a whole note hides: where a note loses its pitch, or when it is rough. Each value is the descriptor's on that stretch alone, or over the shortest it can be read on, centred there (200 ms for `roughness` and `sharpness`, one transform for `centroid`, `band` and `noise`, half a second for `vibrato` and `tremolo`, 400 ms and 3 s for `lufs-momentary` and `lufs-short`). `attack`, `decay`, `t60`, `sustain`, `lufs`, `lra` and `true-peak` are not followed. A single render prints an `# every` line per stretch, then one per descriptor with its `min` and `max`; a sweep's rows get `_min`, `_min_at`, `_max`, `_max_at` and `_missing` columns, times in seconds from the window's start, `_missing` the number of stretches without a value; JSON a `describe_every` object.
+
+      --describe-tolerance <LIST>
+          How far the descriptors may be from those of the reference, with `--compare` or `--ref`: VALUE for all those in dB, `NAME=VALUE` for one (`centroid=20`, in its unit) or for those of a name (`band=0.2`), `NAME=VALUE%` relative to the reference's value, separated by commas.
+          
+          Without it `--compare` and `--ref` report the difference of each descriptor and judge the samples. With it the descriptors are judged, and the samples only reported, unless `--tolerance`, `--rel-tolerance` or `--tolerance-db` is given too: two programs that drift apart may sound the same. The most precise item wins; a descriptor without a tolerance is reported as such. One beyond its tolerance fails the command, as a sample does.
+
+      --describe-floor <DB>
+          How far under the loudest output of the reference (its RMS over the window) the levels of two renders are told apart, dB; default 60.
+          
+          What is under it counts as being there: a band that holds nearly nothing moves by decibels that nobody hears. For `band`, `noise-band`, `loudness`, `lufs`, `lufs-momentary`, `lufs-short`, `sample-peak` and `true-peak`; ratios and other units are compared as they are.
 
       --at <FRAME> <PATH=VALUE>
           Set a control at an exact frame: `--at FRAME PATH=VALUE` (repeatable).

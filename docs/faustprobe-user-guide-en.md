@@ -784,7 +784,7 @@ render with a few descriptors, separated by commas:
 | `sharpness[:A..B]` | how much of its loudness lies high, acum; see [below](#roughness-and-sharpness) |
 | `pitch[:A..B]` | how far it plays from the pitch asked, cents; see [below](#the-pitch-played-against-the-pitch-asked) |
 | `clarity[:A..B]` | how clear that pitch is, 0 to 1; see [below](#the-pitch-played-against-the-pitch-asked) |
-| `band:HZ[:A..B]` | level in a third-octave band, dB; see [below](#third-octave-bands-where-the-sound-is-and-how-long-it-rings) |
+| `band:HZ[:A..B]` | level in a third-octave band, or in any other as `LO-HI` (`band:2000-5000`), here and below, dB; see [below](#third-octave-bands-where-the-sound-is-and-how-long-it-rings) |
 | `t60[:HZ][:A..B]` | time to fall by 60 dB, of the whole or of a band, s; see [below](#third-octave-bands-where-the-sound-is-and-how-long-it-rings) |
 | `click[:A..B]`, `click-at[:A..B]` | the largest jump against those around it, dB, and when, s; see [below](#clicks) |
 | `noise[:A..B]`, `noise-band:HZ[:A..B]` | what is beside the partials of the pitch asked: against the whole, and its level in a band, dB; see [below](#noise-beside-the-partials) |
@@ -799,7 +799,9 @@ The definitions, which every number depends on:
 
 - Everything reads the **window** (the frames after `--skip`), and every time
   is in seconds from its first frame: start the note there.
-- The signal is the **mid**, the mean of the outputs, except for `width` and the loudness descriptors below.
+- The signal is the **mid**, the mean of the outputs, except for `width`, `click` and the loudness
+  descriptors below, which read every output. `--describe-outputs each` reads
+  [each output](#each-output---describe-outputs) instead of the mid.
 - The **envelope** is the mean of `mid²` over frames of `--describe-hop`
   seconds (default 0.01, rounded to whole samples) from the window's start; a
   last partial frame is left out. Times are whole frames: resolution one hop,
@@ -975,6 +977,12 @@ Hz (20, 25, 31.5, 40, 50, 63, 80, 100, ...); `bands` stands for the 21 from 100 
   It is read by power spectra under a Hann window, of the shortest power of two
   with 4 bins in the band: 43 ms at 1 kHz, 0.34 s at 100 Hz, 1.4 s at 25 Hz at 48
   kHz. A shorter stretch is refused.
+- **`LO-HI`** in the place of `HZ`, wherever a band is, is the band between two
+  frequencies: `band:2000-5000` for a presence, `band:100-10000` for what a small
+  speaker plays, `t60:4000-4200` for one partial. The edges are taken as given. Its
+  transform puts the 4 bins in the narrower of the band and of the third octave that
+  starts at `LO`, for a lower edge as sharp: a 60 Hz tone reads -66 dB in
+  `band:100-10000`. The centre of the band-pass of a decay is `sqrt(LO HI)`.
 - **`t60`** is the reverberation time of ISO 3382 (T30): from the loudest frame of
   `--describe-hop` on, the energy still to come (Schroeder's backward integral), a
   line fitted to its level from -5 to -35 dB, and the time that line takes to
@@ -992,6 +1000,26 @@ $ faustprobe --double --sr 48000 -n 192000 --quiet --describe t60,t60:125,t60:10
 band-pass rings too: a time under about `16 / (0.23 HZ)` s, 70 ms at 1 kHz and 0.7 s at
 100 Hz, is the filter's as much as the sound's. A tone that is not in the band
 leaks into it, and the leak falls with the tone: read `t60:HZ` with `band:HZ`.
+The loudest frame of a reverberation can be its direct sound, whose time is then the one
+read: start after it, `t60:1000:0.1..4`.
+
+### A decay whose end is not heard
+
+`t60` needs the end of the sound, 50 dB down: 17 s of a string that takes 20 s to fall by
+60 dB. Render it that long, or read the level of its band at two instants:
+
+```
+$ faustprobe --double -n 44100 --quiet --set two=1 --set t60=20 --describe t60:300-600,band:300-600:0..0.2,band:300-600:0.6..0.8 fall.dsp
+# frames=44100 sr=44100 window=0..44100 (44100 frames)
+# out0: peak=0.9872183151830283 rms=0.30343490518710764 dc=7.215594407875063e-5 finite=yes peak_at=25
+# describe t60:300-600=NaN band:300-600:0..0.2=-9.307870882195212 band:300-600:0.6..0.8=-11.107870882195058
+# note: t60:300-600 is NaN: it does not fall by 50 dB, or still rings when its stretch ends (or is silent)
+```
+
+(`fall.dsp` is 440 Hz that takes 20 s to fall and 4 kHz that takes 0.2 s, heard 1 s.)
+It falls by 1.8 dB in 0.6 s: 60 dB take `60 * 0.6 / 1.8` = 20 s. The two stretches have the
+same length, and the band holds one partial, or partials that fall together. Nothing here
+says that the level falls along a line: a third instant does, by giving the same time.
 
 ### Clicks
 
@@ -1055,6 +1083,32 @@ A gain of `1 + m sin` moves the level by `17.37 (1 - sqrt(1 - m²)) / m` dB: 0.8
 least (and one comparison of the pitch), two cycles of the slowest rate. The depth is
 that of one sinusoid: a sound that wanders has one too, small and with a rate that means
 nothing. Under 1 cent or 0.1 dB there is no rate.
+
+### Each output: `--describe-outputs`
+
+The mid hides what differs from one output to another: two outputs exchanged have the same
+mid, two opposite ones have none. `--describe-outputs each` reads every descriptor of
+the mid on each output by itself, as a program of that output alone would be read:
+
+```
+$ faustprobe --double -n 8820 --in zero --quiet --describe loudness,centroid,width --describe-outputs each pair.dsp
+# frames=8820 sr=44100 window=0..8820 (8820 frames)
+# out0: peak=0.4999968282268047 rms=0.35355339059327456 dc=-2.6836683543093354e-17 finite=yes peak_at=8368
+# out1: peak=0.24998572714134096 rms=0.17677669529663803 dc=-1.3124107494895735e-17 finite=yes peak_at=7045
+# describe out0: loudness=-9.030899869919429 centroid=1000.000000049072
+# describe out1: loudness=-15.051499783199045 centroid=3000.0000000002638
+# describe width=2.4868995751603507e-14
+```
+
+- `width`, `click`, `click-at`, `lufs`, `lufs-momentary`, `lufs-short`, `lra`, `sample-peak`
+  and `true-peak` read every output already: they are given once, after the outputs.
+- A sweep's rows get a column per output, `loudness_out0`, `loudness_out1`, in the place of
+  the descriptor's; so do the columns of `--describe-every`, whose lines say `out0:` too.
+- JSON runs get a `describe_outputs` array, an object per output, beside a `describe`
+  object that keeps what is given once, and `describe_every` an `outputs` array.
+- `mid`, the default, says when the outputs cancel, their mean being more than 60 dB below
+  the strongest: `# note: the mid of the outputs is more than 60 dB below them: they cancel
+  (see --describe-outputs each)`.
 
 ### In time: `--describe-every`
 
@@ -1246,8 +1300,8 @@ of them across a parameter sweep.
 
 `--describe` (§7) adds a few numbers per render that are not per channel:
 level, envelope times, brightness, width, pitch, the measures of what a sound is
-rather than of what a channel holds; `--describe-every` gives the same few
-numbers in time.
+rather than of what a channel holds; `--describe-outputs each` gives them for each
+output, `--describe-every` in time.
 
 What it does not cover is anything needing a *vector*. Comparing a hundred
 partials against a predicted curve, or tracking each of their decay slopes over
@@ -1784,6 +1838,46 @@ faustprobe --double -n 44100 --quiet --set dry=0 --set wet=1 --set-a preset=4 \
 The two programs must have the same number of outputs; their inputs may differ,
 each being fed the excitation. `--eval` applies to FILE, so an expression can be
 compared with a program.
+
+### What it sounds like: `--describe` with `--compare` or `--ref`
+
+Two renders may differ by their samples and sound the same: single against double
+precision, a port that orders its operations differently, a chaotic feedback. With
+`--describe`, the descriptors are read on both, and `--describe-tolerance` judges them in
+the place of the samples:
+
+```
+$ faustprobe --double -n 44100 --quiet --compare fall.dsp --set-a t60=1 --set-b t60=1.01 --describe t60,band:300-600 --describe-tolerance 0.2,t60=2% fall.dsp
+# frames=44100 sr=44100 window=0..44100 (44100 frames)
+# out0: peak=0.4980426887902298 rms=0.09511958878921703 dc=0.0001806167290156587 finite=yes peak_at=25
+# describe t60=0.999717731106393 band:300-600=-21.509765033902042
+# compare: against fall.dsp (a report: --describe-tolerance judges the descriptors)
+# compare out0: max_abs=0.001829842307894708 at frame 6490, max_rel=0.0036739247538543672, first difference: frame 1
+# compare describe: tolerance 0.2 dB, t60=2%, levels read down to -80.39138708214226 dB
+# compare describe: t60=0.999717731106393 vs 1.0096726288185793, diff=-0.009954897712186384 s, within tolerance
+# compare describe: band:300-600=-21.509765033902042 vs -21.45270762588146, diff=-0.05705740802058301 dB, within tolerance
+```
+
+- `--describe-tolerance` is a list: `VALUE`, for every descriptor in dB; `NAME=VALUE`, in
+  the unit of the descriptor, for all those of that name (`band=0.5`) or for one
+  (`band:1000=2`); `NAME=VALUE%`, of the reference's value, for what is in Hz or in
+  seconds. The most precise wins. What has no tolerance is given and not judged; a name
+  that is not asked is refused.
+- The samples are then a report. Give `--tolerance`, `--rel-tolerance` or
+  `--tolerance-db` too, and both are judged. Without `--describe-tolerance`, the
+  descriptors are the report and the samples are judged, as ever.
+- A level is read down to a **floor**, 60 dB under the loudest output of the reference
+  (`--describe-floor DB`): two bands at -110 and -140 dB hold rounding, and are as
+  silent. Under it, a level counts as the floor.
+- A band is not read on less than its transform: the attack of a note has no `band:63`, which
+  needs 0.34 s at 48 kHz.
+- A value that one of the two has not (`NaN`) is beyond every tolerance; two that have
+  none agree.
+- `--describe-every` adds, for each descriptor, the RMS and the largest of the differences
+  over the stretches, and when; they are not judged. A sweep adds the columns `NAME_diff`,
+  and says which row has the largest.
+- In JSON, `compare` gets a `describe` array (`name`, `output`, `unit`, `value`,
+  `reference`, `diff`, `tolerance`, `agrees`) and `describe_floor`.
 
 ### At many settings: `--compare` with `--random`, `--points` or `--sweep`
 

@@ -3,5 +3,5 @@ exit=1
 --- stdout
 
 --- stderr
-faustprobe: `noise-band` needs the third-octave band it reads, in Hz: `noise-band:1000`, or `noise-bands` for those from 100 Hz to 10 kHz
+faustprobe: `noise-band` needs the band it reads, in Hz: a third octave (`noise-band:1000`), any other (`noise-band:2000-5000`), or `noise-bands` for the third octaves from 100 Hz to 10 kHz
 

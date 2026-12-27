@@ -1,0 +1,10 @@
+$ faustprobe --double --in zero -n 8820 --quiet --set turn=-1 --describe sample-peak tests/output/dsp/pair.dsp
+exit=0
+--- stdout
+# frames=8820 sr=44100 window=0..8820 (8820 frames)
+# out0: peak=0.4999968282268047 rms=0.35355339059327456 dc=-2.6836683543093354e-17 finite=yes peak_at=8368
+# out1: peak=0.4999968282268047 rms=0.35355339059327456 dc=2.6836683543093354e-17 finite=yes peak_at=8368
+# describe sample-peak=-6.020655012798251
+
+--- stderr
+

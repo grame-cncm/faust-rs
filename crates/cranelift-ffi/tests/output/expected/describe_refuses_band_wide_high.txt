@@ -1,0 +1,7 @@
+$ faustprobe --double -n 44100 --describe band:1000-22051 tests/output/dsp/fall.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `band:1000-22051`: the band ends at 22051 Hz, above half the sample rate (44100 Hz)
+

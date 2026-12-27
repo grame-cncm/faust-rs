@@ -1,0 +1,10 @@
+$ faustprobe --double --in zero -n 8820 --quiet --sweep turn=-1,0,1 --describe loudness tests/output/dsp/pair.dsp
+exit=0
+--- stdout
+-1,-inf
+0,-14.082399653118479
+1,-9.030899869919429
+
+--- stderr
+# note: the mid of the outputs is more than 60 dB below them at 1 of 3 point(s): they cancel (see --describe-outputs each)
+

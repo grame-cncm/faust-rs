@@ -1,0 +1,7 @@
+$ faustprobe --double --in zero -n 8820 --quiet --compare tests/output/dsp/pair.dsp --set-b turn=1 --describe loudness --describe-floor -1 tests/output/dsp/pair.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --describe-floor must be a non-negative number of dB
+

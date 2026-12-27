@@ -1,0 +1,183 @@
+$ faustprobe --double --in zero -n 8820 --quiet --compare tests/output/dsp/pair.dsp --set-b turn=1 --format json --describe loudness,centroid,width --describe-every 0.1 --describe-tolerance centroid=1%,loudness=6 tests/output/dsp/pair.dsp
+exit=1
+--- stdout
+{
+  "dsp": "tests/output/dsp/pair.dsp",
+  "frames": 8820,
+  "provenance": {
+    "commit": "<COMMIT>",
+    "engine": "cranelift",
+    "implementation": "rust",
+    "libfaust": null,
+    "modified": <MODIFIED>,
+    "version": "<VERSION>"
+  },
+  "reduce": null,
+  "runs": [
+    {
+      "channels": [
+        {
+          "dc": -2.6836683543093354e-17,
+          "peak": 0.4999968282268047,
+          "peak_at": 8368,
+          "rms": 0.35355339059327456,
+          "subnormal": 0,
+          "subnormal_at": null
+        },
+        {
+          "dc": -1.3124107494895735e-17,
+          "peak": 0.24998572714134096,
+          "peak_at": 7045,
+          "rms": 0.17677669529663803,
+          "subnormal": 0,
+          "subnormal_at": null
+        }
+      ],
+      "compare": {
+        "agrees": false,
+        "channels": [
+          {
+            "first_beyond": null,
+            "identical": true,
+            "max_abs": 0.0,
+            "max_abs_at": null,
+            "max_rel": 0.0,
+            "output": 0
+          },
+          {
+            "first_beyond": {
+              "frame": 1,
+              "reference": 0.07099715897881338,
+              "value": 0.10363279417257384
+            },
+            "identical": false,
+            "max_abs": 0.7499825553681453,
+            "max_abs_at": 4840,
+            "max_rel": 1.4999746258949147,
+            "output": 1
+          }
+        ],
+        "describe": [
+          {
+            "agrees": true,
+            "diff": -5.05149978319905,
+            "name": "loudness",
+            "output": null,
+            "reference": -9.030899869919429,
+            "tolerance": 6.0,
+            "unit": "dB",
+            "value": -14.082399653118479
+          },
+          {
+            "agrees": false,
+            "diff": 399.99999999729243,
+            "name": "centroid",
+            "output": null,
+            "reference": 1000.000000049072,
+            "tolerance": 10.00000000049072,
+            "unit": "Hz",
+            "value": 1400.0000000463644
+          },
+          {
+            "agrees": null,
+            "diff": null,
+            "name": "width",
+            "output": null,
+            "reference": null,
+            "tolerance": null,
+            "unit": "dB",
+            "value": 2.4868995751603507e-14
+          }
+        ],
+        "describe_every": [
+          {
+            "max": 5.051499783199063,
+            "max_at": 0.0,
+            "name": "loudness",
+            "output": null,
+            "rms": 5.0514997831990565,
+            "unit": "dB"
+          },
+          {
+            "max": 399.99999999503314,
+            "max_at": 0.0,
+            "name": "centroid",
+            "output": null,
+            "rms": 399.999999995033,
+            "unit": "Hz"
+          },
+          {
+            "max": null,
+            "max_at": 0.0,
+            "name": "width",
+            "output": null,
+            "rms": null,
+            "unit": "dB"
+          }
+        ],
+        "describe_floor": -69.03089986991941,
+        "gate": false,
+        "reference": "tests/output/dsp/pair.dsp"
+      },
+      "describe": {
+        "centroid": 1400.0000000463644,
+        "loudness": -14.082399653118479,
+        "width": 2.4868995751603507e-14
+      },
+      "describe_every": {
+        "at": [
+          0.0,
+          0.1
+        ],
+        "descriptors": {
+          "centroid": {
+            "max": 1400.0000000029083,
+            "max_at": 0.0,
+            "min": 1400.0000000029083,
+            "min_at": 0.0,
+            "missing": 0,
+            "values": [
+              1400.0000000029083,
+              1400.0000000029083
+            ]
+          },
+          "loudness": {
+            "max": -14.082399653118479,
+            "max_at": 0.0,
+            "min": -14.082399653118491,
+            "min_at": 0.0,
+            "missing": 0,
+            "values": [
+              -14.082399653118491,
+              -14.082399653118479
+            ]
+          },
+          "width": {
+            "max": -1.0658141036401503e-14,
+            "max_at": 0.0,
+            "min": -1.7763568394002505e-14,
+            "min_at": 0.0,
+            "missing": 0,
+            "values": [
+              -1.0658141036401503e-14,
+              -1.7763568394002505e-14
+            ]
+          }
+        },
+        "seconds": 0.1
+      },
+      "set": {},
+      "window": {
+        "frames": 8820,
+        "start": 0
+      }
+    }
+  ],
+  "schema_version": 1,
+  "sr": 44100
+}
+
+--- stderr
+faustprobe: the descriptors differ from `tests/output/dsp/pair.dsp` beyond the tolerance
+  first: centroid: 1400.0000000463644 vs 1000.000000049072
+

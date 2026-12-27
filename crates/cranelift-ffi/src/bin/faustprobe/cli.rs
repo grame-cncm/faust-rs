@@ -58,6 +58,15 @@ pub(crate) enum NonFinite {
     Report,
 }
 
+/// What the descriptors of the mid are read on (`--describe-outputs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum DescribeOutputs {
+    /// The mean of the outputs.
+    Mid,
+    /// Each output, by itself.
+    Each,
+}
+
 /// Which rendering protocol to follow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Protocol {
@@ -449,7 +458,7 @@ pub(crate) struct Args {
     /// nominal frequency (`band:1000`, 20 to 20000), `t60` the time to fall by 60
     /// dB (s, the T30 of ISO 3382) of the mid, `t60:HZ` of a band of it; `NaN` when it
     /// still rings at the end. `bands` and `t60-bands` stand for the 21 bands from
-    /// 100 Hz to 10 kHz.
+    /// 100 Hz to 10 kHz. Wherever a band is, `LO-HI` is any other: `band:2000-5000`.
     ///
     /// `click` is the largest jump of an output against those from 2 to 50 ms
     /// around it (dB): about 0 for a sound that repeats, tens of dB for a cut or
@@ -474,6 +483,24 @@ pub(crate) struct Args {
     /// 4x below 96 kHz (dBTP).
     #[arg(long = "describe", value_name = "LIST")]
     pub(crate) describe: Option<String>,
+
+    /// What `--describe` reads: the mid (the mean of the outputs), or each
+    /// output by itself.
+    ///
+    /// The mid hides what differs from an output to another, and is silent when
+    /// they cancel. With `each`, a descriptor of the mid gets a value per
+    /// output: a `# describe out0:` line for each, a sweep's columns named
+    /// `centroid_out0`, a JSON `describe_outputs` array of one object per
+    /// output. `width`, `click`, `click-at`, `lufs`, `lufs-momentary`,
+    /// `lufs-short`, `lra`, `sample-peak` and `true-peak` read every output
+    /// already: they are given once, as without it.
+    #[arg(
+        long = "describe-outputs",
+        value_enum,
+        default_value_t = DescribeOutputs::Mid,
+        requires = "describe"
+    )]
+    pub(crate) describe_outputs: DescribeOutputs,
 
     /// BS.1770 weight of each output for `lufs`, `lufs-momentary`,
     /// `lufs-short` and `lra`, one per output, separated by commas.
@@ -547,6 +574,41 @@ pub(crate) struct Args {
     /// the number of stretches without a value; JSON a `describe_every` object.
     #[arg(long = "describe-every", value_name = "SECONDS", requires = "describe")]
     pub(crate) describe_every: Option<f64>,
+
+    /// How far the descriptors may be from those of the reference, with
+    /// `--compare` or `--ref`: VALUE for all those in dB, `NAME=VALUE` for one
+    /// (`centroid=20`, in its unit) or for those of a name (`band=0.2`),
+    /// `NAME=VALUE%` relative to the reference's value, separated by commas.
+    ///
+    /// Without it `--compare` and `--ref` report the difference of each
+    /// descriptor and judge the samples. With it the descriptors are judged,
+    /// and the samples only reported, unless `--tolerance`, `--rel-tolerance` or
+    /// `--tolerance-db` is given too: two programs that drift apart may sound
+    /// the same. The most precise item wins; a descriptor without a tolerance
+    /// is reported as such. One beyond its tolerance fails the command, as a
+    /// sample does.
+    #[arg(
+        long = "describe-tolerance",
+        value_name = "LIST",
+        allow_hyphen_values = true,
+        requires = "describe"
+    )]
+    pub(crate) describe_tolerance: Option<String>,
+
+    /// How far under the loudest output of the reference (its RMS over the
+    /// window) the levels of two renders are told apart, dB; default 60.
+    ///
+    /// What is under it counts as being there: a band that holds nearly nothing
+    /// moves by decibels that nobody hears. For `band`, `noise-band`, `loudness`,
+    /// `lufs`, `lufs-momentary`, `lufs-short`, `sample-peak` and `true-peak`;
+    /// ratios and other units are compared as they are.
+    #[arg(
+        long = "describe-floor",
+        value_name = "DB",
+        allow_negative_numbers = true,
+        requires = "describe"
+    )]
+    pub(crate) describe_floor: Option<f64>,
 
     /// Set a control at an exact frame: `--at FRAME PATH=VALUE` (repeatable).
     ///
@@ -789,7 +851,8 @@ pub(crate) struct Args {
             "compare_outputs", "checks", "fail_above", "sweeps", "points", "random",
             "change_at", "reduce", "f0",
             "describe", "describe_hop", "describe_fft", "describe_spl", "describe_pitch",
-            "describe_every", "lufs_weights", "ats",
+            "describe_every", "describe_outputs", "describe_tolerance", "describe_floor",
+            "lufs_weights", "ats",
             "notes", "chords", "nvoices", "effect", "voice_stop_level", "train",
             "loss_lane", "grad_lane", "optimizer", "lr", "blocks", "reset_per_block",
             "fd_check", "fd_step", "fd_tolerance", "train_verbose", "time", "freqresp",

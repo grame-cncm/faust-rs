@@ -1,0 +1,13 @@
+$ faustprobe --double --quiet -n 64 --ref tests/output/dsp/ref_same.f64 --describe-hop 0.001 --describe loudness tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+# frames=64 sr=44100 window=0..64 (64 frames)
+# out0: peak=0.5 rms=0.0625 dc=0.0078125 finite=yes peak_at=0
+# describe loudness=-22.4551266781415
+# compare: against tests/output/dsp/ref_same.f64, tolerance abs=0 rel=0
+# compare out0: identical
+# compare describe: no tolerance given, levels read down to -84.0823996531185 dB
+# compare describe: loudness=-22.4551266781415, identical
+
+--- stderr
+

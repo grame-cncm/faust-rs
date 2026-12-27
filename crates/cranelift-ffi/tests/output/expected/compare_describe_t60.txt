@@ -1,0 +1,16 @@
+$ faustprobe --double -n 44100 --quiet --compare tests/output/dsp/fall.dsp --set-a t60=1 --set-b t60=1.01 --describe t60,band:300-600 --describe-tolerance t60=2%,band:300-600=0.01 tests/output/dsp/fall.dsp
+exit=1
+--- stdout
+# frames=44100 sr=44100 window=0..44100 (44100 frames)
+# out0: peak=0.4980426887902298 rms=0.09511958878921703 dc=0.0001806167290156587 finite=yes peak_at=25
+# describe t60=0.999717731106393 band:300-600=-21.509765033902042
+# compare: against tests/output/dsp/fall.dsp (a report: --describe-tolerance judges the descriptors)
+# compare out0: max_abs=0.001829842307894708 at frame 6490, max_rel=0.0036739247538543672, first difference: frame 1
+# compare describe: tolerance t60=2%, band:300-600=0.01 dB, levels read down to -80.39138708214226 dB
+# compare describe: t60=0.999717731106393 vs 1.0096726288185793, diff=-0.009954897712186384 s, within tolerance
+# compare describe: band:300-600=-21.509765033902042 vs -21.45270762588146, diff=-0.05705740802058301 dB, beyond tolerance
+
+--- stderr
+faustprobe: the descriptors differ from `tests/output/dsp/fall.dsp` beyond the tolerance
+  first: band:300-600: -21.509765033902042 vs -21.45270762588146
+

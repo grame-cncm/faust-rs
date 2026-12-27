@@ -1,0 +1,18 @@
+$ faustprobe --double --in zero -n 8820 --quiet --compare tests/output/dsp/pair.dsp --set-b turn=0.001 --describe band:1000 --describe-tolerance band=0.2 --tolerance-db -60 tests/output/dsp/pair.dsp
+exit=1
+--- stdout
+# frames=8820 sr=44100 window=0..8820 (8820 frames)
+# out0: peak=0.4999968282268047 rms=0.35355339059327456 dc=-2.6836683543093354e-17 finite=yes peak_at=8368
+# out1: peak=0.24998572714134096 rms=0.17677669529663803 dc=-1.3124107494895735e-17 finite=yes peak_at=7045
+# describe band:1000=-15.052186105366731
+# compare: against tests/output/dsp/pair.dsp, tolerance abs=0 db=-60
+# compare out0: identical
+# compare out1: max_abs=0.0007499825553681227 at frame 11, max_rel=0.0030000828396292553, max_db=-50.46, rms_db=-53.0, first beyond tolerance: frame 7 (0.03726056654404357 vs 0.03764331893907491)
+# compare describe: tolerance band=0.2 dB, levels read down to -69.03089986991941 dB
+# compare describe: band:1000=-15.052186105366731 vs -15.043504555771491, diff=-0.008681549595239701 dB, within tolerance
+
+--- stderr
+faustprobe: the render differs from `tests/output/dsp/pair.dsp` beyond the tolerance
+  first: frame 7, out1: 0.03726056654404357 vs 0.03764331893907491
+  controls then: all at their initial values
+

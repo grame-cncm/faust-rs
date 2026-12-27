@@ -1,0 +1,7 @@
+$ faustprobe --double --in zero -n 8820 --quiet --compare tests/output/dsp/pair.dsp --set-b turn=1 --describe centroid --describe-tolerance 0.2 tests/output/dsp/pair.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --describe-tolerance `0.2` is for the descriptors in dB; none is asked: NAME=VALUE gives that of another
+

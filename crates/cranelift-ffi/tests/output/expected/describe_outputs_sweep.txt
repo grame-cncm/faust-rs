@@ -1,0 +1,11 @@
+$ faustprobe --double --in zero -n 8820 --quiet --sweep turn=-1,0,1 --describe loudness,decay,width --describe-outputs each --describe-every 0.1 tests/output/dsp/pair.dsp
+exit=0
+--- stdout
+-1,-9.030899869919429,-9.030899869919429,NaN,NaN,inf,-9.030899869919429,0.0,-9.030899869919429,0.0,0,-9.030899869919429,0.0,-9.030899869919429,0.0,0,inf,0.0,inf,0.0,0
+0,-9.030899869919429,-15.051499783199045,NaN,NaN,2.4868995751603507e-14,-9.030899869919429,0.0,-9.030899869919429,0.0,0,-15.051499783199054,0.0,-15.051499783199045,0.0,0,-1.7763568394002505e-14,0.0,-1.0658141036401503e-14,0.0,0
+1,-9.030899869919429,-9.030899869919429,NaN,NaN,-inf,-9.030899869919429,0.0,-9.030899869919429,0.0,0,-9.030899869919429,0.0,-9.030899869919429,0.0,0,-inf,0.0,-inf,0.0,0
+
+--- stderr
+# note: decay:30 of out0 is NaN at 3 of 3 point(s): not reached before the window ends (or the window is silent)
+# note: decay:30 of out1 is NaN at 3 of 3 point(s): not reached before the window ends (or the window is silent)
+

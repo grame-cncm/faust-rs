@@ -1,0 +1,44 @@
+$ faustprobe --double --in zero -n 8820 --quiet --compare tests/output/dsp/pair.dsp --set-b turn=1 --describe band:1000,centroid,decay,sample-peak --describe-outputs each --describe-every 0.1 tests/output/dsp/pair.dsp
+exit=1
+--- stdout
+# frames=8820 sr=44100 window=0..8820 (8820 frames)
+# out0: peak=0.4999968282268047 rms=0.35355339059327456 dc=-2.6836683543093354e-17 finite=yes peak_at=8368
+# out1: peak=0.24998572714134096 rms=0.17677669529663803 dc=-1.3124107494895735e-17 finite=yes peak_at=7045
+# describe out0: band:1000=-9.03158618761655 centroid=1000.000000049072 decay:30=NaN
+# describe out1: band:1000=-120.30144438145825 centroid=3000.0000000002638 decay:30=NaN
+# describe sample-peak=-6.020655012798251
+# note: decay:30 of out0 is NaN: not reached before the window ends (or the window is silent)
+# note: decay:30 of out1 is NaN: not reached before the window ends (or the window is silent)
+# every 0 0..0.1 out0: band:1000=-9.03158620175003 centroid=1000.0000000078752
+# every 0 0..0.1 out1: band:1000=-120.25817980555523 centroid=3000.000000000221
+# every 0 0..0.1 sample-peak=-6.020655012798257
+# every 1 0.1..0.2 out0: band:1000=-9.03158620175003 centroid=1000.0000000078754
+# every 1 0.1..0.2 out1: band:1000=-120.25817980569663 centroid=3000.000000000221
+# every 1 0.1..0.2 sample-peak=-6.020655012798251
+# every band:1000 of out0: min=-9.03158620175003 at 0, max=-9.03158620175003 at 0
+# every band:1000 of out1: min=-120.25817980569663 at 0, max=-120.25817980555523 at 0
+# every centroid of out0: min=1000.0000000078752 at 0, max=1000.0000000078754 at 0
+# every centroid of out1: min=3000.000000000221 at 0, max=3000.000000000221 at 0
+# every sample-peak: min=-6.020655012798257 at 0, max=-6.020655012798251 at 0
+# compare: against tests/output/dsp/pair.dsp, tolerance abs=0 rel=0
+# compare out0: identical
+# compare out1: max_abs=0.7499825553681453 at frame 4840, max_rel=1.4999746258949147, first beyond tolerance: frame 1 (0.10363279417257384 vs 0.07099715897881338)
+# compare describe: no tolerance given, levels read down to -69.03089986991941 dB
+# compare describe out0: band:1000=-9.03158618761655, identical
+# compare describe out0: centroid=1000.000000049072, identical
+# compare describe out0: decay:30=NaN, identical
+# compare describe out1: band:1000=-120.30144438145825 vs -9.03158618761655, diff=-59.999313682302855 dB
+# compare describe out1: centroid=3000.0000000002638 vs 1000.000000049072, diff=1999.9999999511917 Hz
+# compare describe out1: decay:30=NaN, identical
+# compare describe: sample-peak=-6.020655012798251, identical
+# compare every band:1000 of out0: identical
+# compare every band:1000 of out1: rms=59.99931366816938 dB, max=59.99931366816938 dB at 0
+# compare every centroid of out0: identical
+# compare every centroid of out1: rms=1999.9999999923457 Hz, max=1999.9999999923457 Hz at 0
+# compare every sample-peak: identical
+
+--- stderr
+faustprobe: the render differs from `tests/output/dsp/pair.dsp` beyond the tolerance
+  first: frame 1, out1: 0.10363279417257384 vs 0.07099715897881338
+  controls then: all at their initial values
+

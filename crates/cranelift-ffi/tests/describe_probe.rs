@@ -20,6 +20,16 @@ process = sin(6.283185307179586 * 1000 * n / SR) <: _, *(0.5);
 /// sample.
 const DECAY: &str = "process = + ~ *(0.999);\n";
 
+/// Two outputs that differ, or the one `OUT` keeps.
+const TWO: &str = r#"
+SR = fconstant(int fSamplingFreq, <math.h>);
+time = (+(1) ~ _) - 1;
+osc(f) = sin(6.283185307179586 * f * time / SR);
+env(r) = 1 - 1' : + ~ *(r);
+left = osc(1000) * env(0.9995);
+right = osc(3000) * env(0.999) * 0.3;
+"#;
+
 /// A gated, decaying sine voice with a brightness control the sweep moves.
 const VOICE: &str = r#"
 SR = fconstant(int fSamplingFreq, <math.h>);
@@ -111,6 +121,45 @@ fn a_one_pole_decay_takes_its_whole_frames() {
     let mean = (50..60).map(|k| q.powi(k)).sum::<f64>() / 10.0;
     let sustain = number(&described["sustain:0.5..0.6"]);
     assert!((sustain - 10.0 * mean.log10()).abs() < 1e-6, "{sustain}");
+}
+
+#[test]
+fn each_output_is_described_as_a_program_of_that_output_alone() {
+    const MID: &str =
+        "loudness,attack,decay,sustain:0.1..0.2,centroid,sharpness,bands,t60,t60:1000,tremolo";
+    let run = |name: &str, out: &str, describe: &str, more: &[&str]| {
+        let mut args = vec![
+            "--double", "-n", "24000", "--in", "zero", "--format", "json",
+        ];
+        args.extend(["--describe-every", "0.1", "--describe", describe]);
+        args.extend(more);
+        let (ok, stdout, stderr) = probe_source(name, &format!("{TWO}process = {out};\n"), &args);
+        assert!(ok, "{stderr}");
+        json(&stdout)["runs"][0].clone()
+    };
+    let both = run(
+        "each_both",
+        "left, right",
+        &format!("{MID},sample-peak"),
+        &["--describe-outputs", "each"],
+    );
+    for (ch, out) in ["left", "right"].into_iter().enumerate() {
+        let alone = run(&format!("each_{out}"), out, MID, &[]);
+        assert_eq!(both["describe_outputs"][ch], alone["describe"], "{out}");
+        assert_eq!(
+            both["describe_every"]["outputs"][ch], alone["describe_every"]["descriptors"],
+            "{out}"
+        );
+    }
+    // what reads every output is given once
+    let common: Vec<&String> = both["describe"].as_object().unwrap().keys().collect();
+    assert_eq!(common, ["sample-peak"]);
+    // and nothing changes without the option
+    let mean = run("each_mean", "(left + right) / 2", MID, &[]);
+    let mid = run("each_mid", "left, right", MID, &[]);
+    assert!(mid.get("describe_outputs").is_none());
+    let loudness = |run: &serde_json::Value| number(&run["describe"]["loudness"]);
+    assert!((loudness(&mean) - loudness(&mid)).abs() < 1e-9);
 }
 
 #[test]

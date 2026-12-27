@@ -1,0 +1,9 @@
+$ faustprobe --double -n 44100 --quiet --in white:1 --describe band:2000-5000,band:100-10000,band:1000-1010,noise-band:100-8000:0..0.9 --describe-pitch 440 tests/output/dsp/gain.dsp
+exit=0
+--- stdout
+# frames=44100 sr=44100 window=0..44100 (44100 frames)
+# out0: peak=0.49998451280679523 rms=0.28887415325316274 dc=-0.0015037865253624532 finite=yes peak_at=1471
+# describe band:2000-5000=-19.501246382286684 band:100-10000=-14.314149978119218 band:1000-1010=-45.39619924102827 noise-band:100-8000:0..0.9=-15.40696919158448
+
+--- stderr
+

@@ -1,0 +1,23 @@
+$ faustprobe --double --in zero -n 8820 --quiet --describe band:1000,centroid,width --describe-outputs each --describe-every 0.1 tests/output/dsp/pair.dsp
+exit=0
+--- stdout
+# frames=8820 sr=44100 window=0..8820 (8820 frames)
+# out0: peak=0.4999968282268047 rms=0.35355339059327456 dc=-2.6836683543093354e-17 finite=yes peak_at=8368
+# out1: peak=0.24998572714134096 rms=0.17677669529663803 dc=-1.3124107494895735e-17 finite=yes peak_at=7045
+# describe out0: band:1000=-9.03158618761655 centroid=1000.000000049072
+# describe out1: band:1000=-120.30144438145825 centroid=3000.0000000002638
+# describe width=2.4868995751603507e-14
+# every 0 0..0.1 out0: band:1000=-9.03158620175003 centroid=1000.0000000078752
+# every 0 0..0.1 out1: band:1000=-120.25817980555523 centroid=3000.000000000221
+# every 0 0..0.1 width=-1.0658141036401503e-14
+# every 1 0.1..0.2 out0: band:1000=-9.03158620175003 centroid=1000.0000000078754
+# every 1 0.1..0.2 out1: band:1000=-120.25817980569663 centroid=3000.000000000221
+# every 1 0.1..0.2 width=-1.7763568394002505e-14
+# every band:1000 of out0: min=-9.03158620175003 at 0, max=-9.03158620175003 at 0
+# every band:1000 of out1: min=-120.25817980569663 at 0, max=-120.25817980555523 at 0
+# every centroid of out0: min=1000.0000000078752 at 0, max=1000.0000000078754 at 0
+# every centroid of out1: min=3000.000000000221 at 0, max=3000.000000000221 at 0
+# every width: min=-1.7763568394002505e-14 at 0, max=-1.0658141036401503e-14 at 0
+
+--- stderr
+

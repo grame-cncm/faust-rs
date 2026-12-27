@@ -1,0 +1,7 @@
+$ faustprobe --double --in zero -n 8820 --quiet --describe loudness --describe-tolerance 0.2 tests/output/dsp/pair.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: --describe-tolerance is for the descriptors of two renders: it needs --compare or --ref
+

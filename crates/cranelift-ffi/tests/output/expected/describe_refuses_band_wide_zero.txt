@@ -1,0 +1,7 @@
+$ faustprobe --double --describe t60:0-100 tests/output/dsp/fall.dsp
+exit=1
+--- stdout
+
+--- stderr
+faustprobe: `0-100` is not a band LO-HI in `t60:0-100`: it takes 0 < LO < HI, in Hz
+

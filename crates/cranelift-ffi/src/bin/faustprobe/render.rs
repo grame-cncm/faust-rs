@@ -27,7 +27,7 @@ use cranelift_ffi::probe::timing::{Passes, Timing};
 
 use crate::cli::{Args, Format, NonFinite, refuse};
 use crate::failure::{NonFiniteRender, failure_context, render_failure, written_by};
-use crate::measure::{Measured, Measures, Writes};
+use crate::measure::{Likeness, Measured, Measures, Writes};
 use crate::report::{
     Sink, TotalTiming, channel_lines, channels_json, controls_json, describe_program, document,
     json_number, passes_json, passes_line, print_controls, print_json, render_time_lines,
@@ -366,6 +366,9 @@ impl Run<'_> {
         if plan.sweep_csv {
             annotate.say_all(&plan.legend);
             annotate.say_all(plan.verification.sweep_heading());
+            if plan.verification.compares() {
+                annotate.say_all(plan.measures.likeness_heading(None, &self.fmt));
+            }
         }
 
         let mut runs: Vec<serde_json::Value> = Vec::new();
@@ -380,6 +383,7 @@ impl Run<'_> {
         let mut verification_failure: Option<(usize, Disagrees)> = None;
         let mut disagreeing = 0usize;
         let mut comparisons: Vec<Comparison> = Vec::new();
+        let mut likenesses: Vec<Likeness> = Vec::new();
         // the renders that turned non-finite, under `--non-finite report`
         let mut non_finite_renders = 0usize;
 
@@ -410,6 +414,7 @@ impl Run<'_> {
                 Format::Csv if plan.sweep_csv => {
                     let mut fields = self.sweep_row(point, &rendered);
                     fields.extend(Verification::row(&verdict, &self.fmt));
+                    fields.extend(verdict.likeness.iter().flat_map(|l| l.row(&self.fmt)));
                     println!("{}", fields.join(","));
                     if let Some(non_finite) = &rendered.non_finite {
                         annotate.say_all(non_finite.lines(&format!("row {}: ", row + 1)));
@@ -419,6 +424,7 @@ impl Run<'_> {
             }
             measured.push(rendered.measured);
             comparisons.extend(verdict.comparison);
+            likenesses.extend(verdict.likeness);
         }
 
         // A sweep's rows and an `.ir` text: one account for all the renders.
@@ -435,6 +441,7 @@ impl Run<'_> {
         if plan.sweep_csv {
             annotate.say_all(plan.measures.sweep_notes(&measured));
             annotate.say_all(Verification::summary(&comparisons, &self.fmt));
+            annotate.say_all(plan.measures.likeness_summary(&likenesses, &self.fmt));
         }
         if args.format == Format::Json {
             let mut document = document(args);
@@ -500,6 +507,9 @@ impl Run<'_> {
             header.extend(["non_finite_frame".to_owned(), "non_finite_out".to_owned()]);
         }
         header.extend(plan.verification.header(self.probe.outputs()));
+        if plan.verification.compares() {
+            header.extend(plan.measures.likeness_header(plan.verification.outputs()));
+        }
         header
     }
 
@@ -722,6 +732,9 @@ impl Run<'_> {
             spec: &spec,
             fixed: &plan.fixed,
             point,
+            row,
+            measures: &plan.measures,
+            measured: &rendered.measured,
             fmt: &self.fmt,
         };
         plan.verification.judge(&subject, &render, |frame| {

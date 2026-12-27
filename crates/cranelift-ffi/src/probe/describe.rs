@@ -11,6 +11,8 @@
 //! note meant to be measured starts there.
 //!
 //! - The **mid** signal is the mean of the outputs, `m = (x0 + ... + xN-1) / N`.
+//!   Under `--describe-outputs each`, what is said below of the mid is read on
+//!   each output alone, which is its own mid ([`Descriptor::reads_the_mid`]).
 //! - Its **envelope** is the mean of `m²` over consecutive frames of `hop`
 //!   seconds (rounded to whole samples), from the window's start; a last
 //!   partial frame is left out. The loudest frame is the first largest one.
@@ -47,6 +49,7 @@
 //!
 //! - `band:HZ[:A..B]`: the level of the mid in a third-octave band, dB,
 //!   defined in [`super::bands`]; a full-scale sine reads -3.01 in its band.
+//!   Here and below, `LO-HI` in the place of `HZ` is any other band.
 //! - `t60[:HZ][:A..B]`: how long the mid, or a band of it, takes to fall by
 //!   60 dB, seconds: the T30 of ISO 3382, given there. `NaN` when it does
 //!   not fall by 50 dB before the end.
@@ -115,6 +118,8 @@ use super::psychoacoustics::{DEFAULT_SPL, FRAME_SECONDS, frame_samples};
 use super::roughness::roughness;
 use super::sharpness::sharpness;
 use super::spectrum::fft;
+
+pub use super::bands::Band;
 
 /// Envelope hop, transform length and loudness weights: the parameters the
 /// descriptors share.
@@ -198,10 +203,10 @@ pub enum Descriptor {
     Pitch(Option<Range>),
     /// How clear that pitch is, 0 to 1.
     Clarity(Option<Range>),
-    /// Level in the third-octave band of this nominal frequency, dB.
-    Band(f64, Option<Range>),
+    /// Level in a band, dB.
+    Band(Band, Option<Range>),
     /// Time to fall by 60 dB, in a band when one is given, seconds.
-    T60(Option<f64>, Option<Range>),
+    T60(Option<Band>, Option<Range>),
     /// Largest jump against those around it, dB.
     Click(Option<Range>),
     /// When it is, seconds from the window's start.
@@ -209,7 +214,7 @@ pub enum Descriptor {
     /// What is beside the partials against the whole, dB.
     Noise(Option<Range>),
     /// The level of it in a band, dB.
-    NoiseBand(f64, Option<Range>),
+    NoiseBand(Band, Option<Range>),
     /// Depth of the modulation of the pitch, cents.
     Vibrato(Option<Range>),
     /// Its rate, Hz.
@@ -255,29 +260,44 @@ impl Descriptor {
         self.shortest_pitched(&[440.0], 48_000.0).is_some()
     }
 
+    /// Whether it reads the mean of the outputs, so that `--describe-outputs`
+    /// can have it read each output instead; the others read every output.
+    #[must_use]
+    pub fn reads_the_mid(self) -> bool {
+        !(self.is_bs1770_loudness()
+            || matches!(
+                self,
+                Self::Width(_)
+                    | Self::Click(_)
+                    | Self::ClickAt(_)
+                    | Self::SamplePeak
+                    | Self::TruePeak
+            ))
+    }
+
     /// The fewest samples it needs to compare the render with every pitch of
     /// `asked`; `None` when it reads no pitch, or none of these is followed.
     fn shortest_pitched(self, asked: &[f64], sr: f64) -> Option<usize> {
         match self {
             Self::Pitch(_) | Self::Clarity(_) => pitch::shortest(asked, sr),
             Self::Noise(_) => noise::shortest(asked, None, sr),
-            Self::NoiseBand(hz, _) => noise::shortest(asked, Some(hz), sr),
+            Self::NoiseBand(band, _) => noise::shortest(asked, Some(band), sr),
             Self::Vibrato(_) | Self::VibratoRate(_) => modulation::shortest_vibrato(asked, sr),
             _ => None,
         }
     }
 
-    /// The third-octave band it reads, if it reads one.
-    fn band(self) -> Option<f64> {
+    /// The band it reads, if it reads one.
+    fn band(self) -> Option<Band> {
         match self {
-            Self::Band(hz, _) | Self::NoiseBand(hz, _) => Some(hz),
-            Self::T60(hz, _) => hz,
+            Self::Band(band, _) | Self::NoiseBand(band, _) => Some(band),
+            Self::T60(band, _) => band,
             _ => None,
         }
     }
 
     /// Its name, without its parameters.
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Loudness => "loudness",
             Self::Attack => "attack",
@@ -347,7 +367,7 @@ impl Descriptor {
             Self::Centroid(_) => Some(settings.fft),
             Self::Width(_) | Self::SamplePeak | Self::Click(_) | Self::ClickAt(_) => Some(1),
             Self::Roughness(_) | Self::Sharpness(_) => Some(frame_samples(sr)),
-            Self::Band(hz, _) => Some(bands::transform(hz, sr)),
+            Self::Band(band, _) => Some(bands::transform(band, sr)),
             Self::Tremolo(_) | Self::TremoloRate(_) => Some(modulation::shortest(sr)),
             Self::Pitch(_)
             | Self::Clarity(_)
@@ -376,8 +396,8 @@ impl fmt::Display for Descriptor {
         if let Self::Decay(db) = self {
             write!(f, ":{db}")?;
         }
-        if let Some(hz) = self.band() {
-            write!(f, ":{hz}")?;
+        if let Some(band) = self.band() {
+            write!(f, ":{band}")?;
         }
         if let Some(range) = self.range() {
             write!(f, ":{range}")?;
@@ -389,10 +409,11 @@ impl fmt::Display for Descriptor {
 /// The names `--describe` accepts, for its messages.
 const ACCEPTED: &str = "loudness, attack, decay[:DB], sustain:A..B, centroid[:A..B], \
     width[:A..B], roughness[:A..B], sharpness[:A..B], pitch[:A..B], clarity[:A..B], \
-    band:HZ[:A..B], bands[:A..B], t60[:HZ][:A..B], t60-bands[:A..B], click[:A..B], \
-    click-at[:A..B], noise[:A..B], noise-band:HZ[:A..B], noise-bands[:A..B], vibrato[:A..B], \
-    vibrato-rate[:A..B], tremolo[:A..B], tremolo-rate[:A..B], \
-    lufs, lufs-momentary, lufs-short, lra, sample-peak, true-peak";
+    band:BAND[:A..B], bands[:A..B], t60[:BAND][:A..B], t60-bands[:A..B], \
+    click[:A..B], click-at[:A..B], noise[:A..B], \
+    noise-band:BAND[:A..B], noise-bands[:A..B], vibrato[:A..B], vibrato-rate[:A..B], \
+    tremolo[:A..B], tremolo-rate[:A..B], lufs, lufs-momentary, lufs-short, lra, sample-peak, \
+    true-peak, where BAND is HZ or LO-HI";
 
 /// The descriptors that take no parameter, by name.
 const PLAIN: [(&str, Descriptor); 8] = [
@@ -408,8 +429,8 @@ const PLAIN: [(&str, Descriptor); 8] = [
 
 /// A descriptor of a stretch, the whole window without one.
 type OfStretch = fn(Option<Range>) -> Descriptor;
-/// The same in a third-octave band.
-type OfBand = fn(f64, Option<Range>) -> Descriptor;
+/// The same in a band.
+type OfBand = fn(Band, Option<Range>) -> Descriptor;
 
 /// The descriptors whose only parameter is an optional stretch, by name.
 const STRETCHED: [(&str, OfStretch); 13] = [
@@ -431,7 +452,9 @@ const STRETCHED: [(&str, OfStretch); 13] = [
 /// The names that stand for one descriptor per band of [`bands::USUAL`].
 const BANDED: [(&str, OfBand); 3] = [
     ("bands", Descriptor::Band),
-    ("t60-bands", |hz, range| Descriptor::T60(Some(hz), range)),
+    ("t60-bands", |band, range| {
+        Descriptor::T60(Some(band), range)
+    }),
     ("noise-bands", Descriptor::NoiseBand),
 ];
 
@@ -451,7 +474,8 @@ pub fn parse_descriptors(text: &str) -> Result<Vec<Descriptor>, String> {
         let descriptors = match BANDED.iter().find(|(banded, _)| *banded == name) {
             Some((_, of)) => {
                 let range = parameter.map(|p| parse_range(item, p)).transpose()?;
-                bands::USUAL.iter().map(|hz| of(*hz, range)).collect()
+                let usual = bands::USUAL.iter();
+                usual.map(|hz| of(Band::Nominal(*hz), range)).collect()
             }
             None => vec![parse_descriptor(item)?],
         };
@@ -473,8 +497,11 @@ fn split_name(item: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// `HZ`, `A..B` or `HZ:A..B`, each optional.
-fn parse_band(item: &str, parameter: Option<&str>) -> Result<(Option<f64>, Option<Range>), String> {
+/// `BAND`, `A..B` or `BAND:A..B`, each optional; `BAND` is `HZ` or `LO-HI`.
+fn parse_band(
+    item: &str,
+    parameter: Option<&str>,
+) -> Result<(Option<Band>, Option<Range>), String> {
     let Some(parameter) = parameter else {
         return Ok((None, None));
     };
@@ -487,19 +514,28 @@ fn parse_band(item: &str, parameter: Option<&str>) -> Result<(Option<f64>, Optio
     let Some(hz) = hz else {
         return Ok((None, range));
     };
-    let band = hz
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|hz| bands::NOMINAL.contains(hz));
-    if band.is_none() {
-        let names: Vec<String> = bands::NOMINAL.iter().map(ToString::to_string).collect();
-        return Err(format!(
-            "`{hz}` is not a third-octave band in `{item}`; they are {} (Hz)",
-            names.join(", ")
-        ));
+    let number = |text: &str| text.trim().parse::<f64>().ok();
+    if let Some((low, high)) = hz.split_once('-') {
+        return match (number(low), number(high)) {
+            (Some(low), Some(high)) if 0.0 < low && low < high && high.is_finite() => {
+                Ok((Some(Band::Between(low, high)), range))
+            }
+            _ => Err(format!(
+                "`{hz}` is not a band LO-HI in `{item}`: it takes 0 < LO < HI, in Hz"
+            )),
+        };
     }
-    Ok((band, range))
+    match number(hz).filter(|hz| bands::NOMINAL.contains(hz)) {
+        Some(hz) => Ok((Some(Band::Nominal(hz)), range)),
+        None => {
+            let names: Vec<String> = bands::NOMINAL.iter().map(ToString::to_string).collect();
+            Err(format!(
+                "`{hz}` is not a third-octave band in `{item}`; they are {} (Hz), and LO-HI is \
+                 any other band",
+                names.join(", ")
+            ))
+        }
+    }
 }
 
 fn parse_descriptor(item: &str) -> Result<Descriptor, String> {
@@ -534,15 +570,16 @@ fn parse_descriptor(item: &str) -> Result<Descriptor, String> {
                 .to_owned(),
         ),
         ("t60", parameter) => {
-            let (hz, range) = parse_band(item, parameter)?;
-            Ok(Descriptor::T60(hz, range))
+            let (band, range) = parse_band(item, parameter)?;
+            Ok(Descriptor::T60(band, range))
         }
         ("band" | "noise-band", parameter) => match parse_band(item, parameter)? {
-            (Some(hz), range) if name == "band" => Ok(Descriptor::Band(hz, range)),
-            (Some(hz), range) => Ok(Descriptor::NoiseBand(hz, range)),
+            (Some(band), range) if name == "band" => Ok(Descriptor::Band(band, range)),
+            (Some(band), range) => Ok(Descriptor::NoiseBand(band, range)),
             (None, _) => Err(format!(
-                "`{name}` needs the third-octave band it reads, in Hz: `{name}:1000`, or \
-                 `{name}s` for those from 100 Hz to 10 kHz"
+                "`{name}` needs the band it reads, in Hz: a third octave (`{name}:1000`), any \
+                 other (`{name}:2000-5000`), or `{name}s` for the third octaves from 100 Hz to \
+                 10 kHz"
             )),
         },
         _ => Err(format!("unknown descriptor `{item}`; expected {ACCEPTED}")),
@@ -637,13 +674,10 @@ pub fn check(
         Ok((from, to))
     };
     for descriptor in descriptors {
-        if let Some(hz) = descriptor
-            .band()
-            .filter(|hz| bands::edges(*hz).1 > 0.5 * sr)
-        {
+        let end = descriptor.band().map(|band| bands::edges(band).1);
+        if let Some(end) = end.filter(|end| *end > 0.5 * sr) {
             return Err(format!(
-                "`{descriptor}`: the band ends at {:.0} Hz, above half the sample rate ({sr} Hz)",
-                bands::edges(hz).1
+                "`{descriptor}`: the band ends at {end:.0} Hz, above half the sample rate ({sr} Hz)"
             ));
         }
         match *descriptor {
@@ -935,11 +969,11 @@ impl<'a> Window<'a> {
             Descriptor::Sharpness(_) => sharpness(mid, sr, spl),
             Descriptor::Pitch(_) => pitch::pitch(&track()),
             Descriptor::Clarity(_) => pitch::clarity(&track()),
-            Descriptor::Band(hz, _) => db(bands::power(mid, sr, hz)),
-            Descriptor::T60(hz, _) => {
+            Descriptor::Band(band, _) => db(bands::power(mid, sr, band)),
+            Descriptor::T60(band, _) => {
                 let hop = hop_samples(settings, sr);
-                match hz {
-                    Some(hz) => bands::t60(&bands::filter(mid, sr, hz), sr, hop),
+                match band {
+                    Some(band) => bands::t60(&bands::filter(mid, sr, band), sr, hop),
                     None => bands::t60(mid, sr, hop),
                 }
             }
@@ -949,7 +983,7 @@ impl<'a> Window<'a> {
             Descriptor::Noise(_) => noise(None)
                 .filter(|n| n.whole >= noise::SILENT)
                 .map_or(f64::NAN, |n| db(n.noise / n.whole)),
-            Descriptor::NoiseBand(hz, _) => noise(Some(hz)).map_or(f64::NAN, |n| db(n.noise)),
+            Descriptor::NoiseBand(band, _) => noise(Some(band)).map_or(f64::NAN, |n| db(n.noise)),
             Descriptor::Vibrato(_) => vibrato().depth,
             Descriptor::VibratoRate(_) => vibrato().rate,
             Descriptor::Tremolo(_) => modulation::tremolo(mid, sr).depth,
@@ -1199,6 +1233,15 @@ fn mid(channels: &[Vec<f64>]) -> Vec<f64> {
         .collect()
 }
 
+/// Whether the outputs cancel in their mean: the energy of the mid is more than
+/// 60 dB below that of the strongest output, and says nothing of the sound.
+#[must_use]
+pub fn mid_cancels(channels: &[Vec<f64>]) -> bool {
+    let energy = |signal: &[f64]| signal.iter().map(|x| x * x).sum::<f64>();
+    let strongest = channels.iter().map(|c| energy(c)).fold(0.0, f64::max);
+    channels.len() > 1 && energy(&mid(channels)) < 1e-6 * strongest
+}
+
 /// Mean square of `signal` over consecutive frames of `hop` samples.
 fn envelope(signal: &[f64], hop: usize) -> Vec<f64> {
     signal
@@ -1276,7 +1319,8 @@ mod tests {
             "loudness, attack,decay,decay:60,sustain:0.8..1,centroid,centroid:0.05..1,width:0..1,\
              roughness,roughness:0.2..1,sharpness,sharpness:0..0.5,band:31.5,band:1000:0..1,\
              t60,t60:0..1,t60:500,t60:500:0..1,click,click-at:0.1..0.2,noise,noise-band:12500,\
-             vibrato,vibrato-rate:0..1,tremolo,tremolo-rate",
+             vibrato,vibrato-rate:0..1,tremolo,tremolo-rate,band:2000-5000:0..1,noise-band:31.5-100,\
+             t60:1e2-1e3,t60:200.5-300:0..1",
         )
         .unwrap();
         let names: Vec<String> = list.iter().map(ToString::to_string).collect();
@@ -1308,7 +1352,11 @@ mod tests {
                 "vibrato",
                 "vibrato-rate:0..1",
                 "tremolo",
-                "tremolo-rate"
+                "tremolo-rate",
+                "band:2000-5000:0..1",
+                "noise-band:31.5-100",
+                "t60:100-1000",
+                "t60:200.5-300:0..1"
             ]
         );
         for name in &names {
@@ -1336,6 +1384,16 @@ mod tests {
             "band:0..1",
             "band:1050",
             "band:1000:",
+            "band:900",
+            "band:0-100",
+            "band:-100-200",
+            "band:200-100",
+            "band:100-100",
+            "band:100-",
+            "band:100-inf",
+            "band:100-200-300",
+            "band:100-200,band:1e2-2e2",
+            "t60-bands:1000",
             "t60:1000:2",
             "t60:inf",
             "noise-band",
@@ -1371,6 +1429,8 @@ mod tests {
         assert!(refusal("band:16000", 96_000, 32_000.0).contains("half the sample rate"));
         assert!(refusal("noise-band:16000", 96_000, 32_000.0).contains("half the sample rate"));
         assert!(refusal("band:100", 4096, 48_000.0).contains("16384"));
+        assert!(refusal("band:1000-24001", 96_000, 48_000.0).contains("24001"));
+        assert!(refusal("band:100-10000", 4096, 48_000.0).contains("8192"));
         assert!(refusal("tremolo:0..0.5", 48_000, 48_000.0).contains("24960"));
         assert!(refusal("t60:0..0.05", 48_000, 48_000.0).contains("4800"));
         assert!(refusal("click", 4799, 48_000.0).contains("4800"));
@@ -1477,6 +1537,31 @@ mod tests {
             .collect();
         let attack = one(&[x], Descriptor::Attack);
         assert!((attack - 0.9).abs() <= 0.01, "{attack}");
+    }
+
+    #[test]
+    fn the_mid_of_opposite_outputs_cancels() {
+        let left = sine(4096, 1000.0, 0.5);
+        let scaled = |by: f64| left.iter().map(|x| by * x).collect::<Vec<f64>>();
+        assert!(mid_cancels(&[left.clone(), scaled(-1.0)]));
+        // 1e-3 of the amplitude left is 60 dB down: the mid is (1 - by) / 2
+        assert!(mid_cancels(&[left.clone(), scaled(-0.9981)]));
+        assert!(!mid_cancels(&[left.clone(), scaled(-0.9979)]));
+        assert!(!mid_cancels(&[left.clone(), scaled(0.0)]));
+        assert!(!mid_cancels(std::slice::from_ref(&left)));
+        // nothing to cancel
+        assert!(!mid_cancels(&[scaled(0.0), scaled(0.0)]));
+    }
+
+    #[test]
+    fn what_reads_every_output_does_not_read_the_mid() {
+        let mid = "loudness,attack,decay,sustain:0..1,centroid,roughness,sharpness,pitch,clarity,\
+                   band:1000,t60,t60:125,noise,noise-band:1000,vibrato,vibrato-rate,tremolo,\
+                   tremolo-rate";
+        let all = "width,click,click-at,lufs,lufs-momentary,lufs-short,lra,sample-peak,true-peak";
+        let read = |list| parse_descriptors(list).unwrap().into_iter();
+        assert!(read(mid).all(Descriptor::reads_the_mid));
+        assert!(!read(all).any(Descriptor::reads_the_mid));
     }
 
     #[test]
