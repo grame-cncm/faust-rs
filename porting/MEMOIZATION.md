@@ -701,9 +701,9 @@ Location:
 
 Cache:
 
-- `ArityCache`, a struct of five maps keyed by `FlatBoxId` (since
-  2026-09-16; before, the type alias of its first map; `block_identity` added
-  2026-12-30):
+- `ArityCache`, a struct of six maps keyed by `FlatBoxId` (since
+  2026-09-16; before, the type alias of its first map; `block_identity` and
+  `sampling_rate` added 2026-12-30):
   - `typed`: `box_arity_typed` results, `Result<BoxArity, PropagateError>`;
   - `wiring`: `box_arity_wiring` results, the `ForwardAD`-transparent arity
     the `ExpandAfterRec` recursion mode wires on;
@@ -712,6 +712,9 @@ Cache:
   - `block_identity`: whether a subtree holds a clocked wrapper or an AD node
     (`contains_block_identity`), asked at every call of the propagation, which
     selects the key of §2.15;
+  - `sampling_rate`: whether a subtree reads `ma.SR` (`reads_sampling_rate`),
+    asked in a clock domain only, for the same key. The three questions share one
+    walk (`flat::contains_node`);
   - `fad_consumed_locally`: keyed by `(FlatBoxId, consumed_by_parent)`, the
     second scan of `rec_fad_mode`.
 
@@ -1516,6 +1519,26 @@ Why the spelling of the inputs was wrong (2026-12-30):
   shared across depths, and blocks that must stay apart, against references that
   do not go through the memo) and `shifting_levels_down_and_up_is_the_identity`
   (`propagate/tests.rs`). Journal `porting/journal/2026-12-30.md`.
+
+The sampling rate, an input the key did not name (2026-12-30):
+
+- `ma.SR` in the body of an `upsampling` or a `downsampling` is multiplied or
+  divided by the clock of the block. The box `SR` has no input and no free slot,
+  so its key was the domain alone, the same at every depth of `~` in the body.
+  Its output is not: a clock that comes from a loop around the block is a de
+  Bruijn term, one level further under each binder of the body. The term was not
+  lifted, which gave wrong samples whatever the memo did, and lifting it alone
+  would have made the memo replay it at another depth;
+- a box that reads the rate (`sampling_rate`, §2.6) is therefore keyed like one
+  that holds a block, `recursion_place` counting the clocks of the active
+  domains with the inputs (`rate_level`). The domain is in the key already and
+  says which clocks: only the recursion and the shift had to be added. When no
+  clock reads a recursion, which is the usual case, the key is the exact one;
+- cost: one lookup per call inside a clock domain, and the lifting of the clocks,
+  memoised (§2.8), for the boxes that read the rate;
+- tests: the last three of
+  `crates/compiler/tests/clocked_block_across_recursions.rs`. Two fail when the
+  clock is lifted and the key left alone.
 
 Why the slot-environment restriction was wrong (2026-08-30):
 

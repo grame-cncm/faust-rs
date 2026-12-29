@@ -148,6 +148,7 @@ pub struct ArityCache {
     pub(crate) forward_ad: AHashMap<FlatBoxId, bool>,
     pub(crate) fad_consumed_locally: AHashMap<(FlatBoxId, bool), bool>,
     pub(crate) block_identity: AHashMap<FlatBoxId, bool>,
+    pub(crate) sampling_rate: AHashMap<FlatBoxId, bool>,
 }
 
 impl ArityCache {
@@ -160,6 +161,7 @@ impl ArityCache {
             forward_ad: AHashMap::new(),
             fad_consumed_locally: AHashMap::new(),
             block_identity: AHashMap::new(),
+            sampling_rate: AHashMap::new(),
         }
     }
 }
@@ -537,7 +539,7 @@ pub(crate) use engine::{
 };
 pub(crate) use flat::{
     FlatNodeKind, RecFadMode, contains_block_identity, contains_forward_ad, count_fad_nodes,
-    flat_node_kind, free_slots, rec_fad_mode,
+    flat_node_kind, free_slots, is_sampling_rate, reads_sampling_rate, rec_fad_mode,
 };
 pub(crate) use ui_build::{BargraphSplits, build_ui_program, collect_ui_program, decode_box_label};
 

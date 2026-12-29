@@ -12,6 +12,12 @@
 //! The expected samples come from programs in which the question does not
 //! arise: the block computed once and wired to its two readers, or each loop
 //! compiled alone. The DSPs are self-contained: no standard library import.
+//!
+//! `ma.SR` in the body of an `upsampling` or a `downsampling` is multiplied or
+//! divided by the clock of the block, one more signal written outside the
+//! recursions of the body (`propagate::engine::rate_clocks`). There the expected
+//! samples come from the same program with the rate bound outside the blocks
+//! and the factors written by hand.
 
 use codegen::backends::cpp::CppOptions;
 use codegen::backends::interp::{FbcDspInstance, InterpOptions, read_fbc};
@@ -276,4 +282,106 @@ fn a_block_nested_in_two_domains_is_two_blocks() {
     assert_eq!(blocks(&both), 2);
     let alone = [render(&program("a ~ _")), render(&program("b ~ _"))].concat();
     assert_eq!(render(&both), alone);
+}
+
+/// Renders `program` with `SR` for each `RATE[factors]`, then with the rate
+/// bound at the top level, where nothing adapts it, and the factors written
+/// out. Returns the first, once equal to the second.
+///
+/// The clocks take several values and come from the loop around the block.
+fn assert_rate_is_adapted(program: &str) -> String {
+    let prelude = r#"
+        SR = fconstant(int fSamplingFreq, <math.h>);
+        factor(v) = int(abs(v) * 7) % 3 + 2;
+        scaled(r) = r / 480000;
+        // `x` and enough distinct constants for the result memo to be past its
+        // warm-up when the block that reads them is propagated.
+        warm = x + 0.0001 * (par(i, 32, par(j, 40, 0.001 * (40 * i + j))) :> _);
+    "#;
+    let mut adapted = String::new();
+    let mut by_hand = String::new();
+    let mut rest = program;
+    while let Some(start) = rest.find("RATE[") {
+        let end = start + rest[start..].find(']').expect("closed RATE");
+        for text in [&mut adapted, &mut by_hand] {
+            text.push_str(&rest[..start]);
+        }
+        adapted.push_str("scaled(SR)");
+        by_hand.push_str(&format!("scaled(sr0 {})", &rest[start + 5..end]));
+        rest = &rest[end + 1..];
+    }
+    let [adapted, by_hand] = [adapted, by_hand].map(|text| {
+        source(
+            "ondemand",
+            &format!("{prelude}{text}{rest}\nprocess = SR : \\(sr0).(outer(sr0) ~ _);"),
+        )
+    });
+    assert_eq!(render(&adapted), render(&by_hand), "{adapted}");
+    adapted
+}
+
+#[test]
+fn the_sampling_rate_of_a_multirate_block_is_the_same_in_the_loops_of_its_body() {
+    for (wrapper, op) in [("upsampling", "*"), ("downsampling", "/")] {
+        for x in ["x", "warm"] {
+            assert_rate_is_adapted(&format!(
+                r#"outer(sr0, y) = (factor(y), 0.1 * y + {x})
+                       : {wrapper}(\(u).((0.5 * _ + u + RATE[{op} factor(y)]) ~ _))
+                       : *(0.3) : +(0.3);"#
+            ));
+            // Three depths, the shallowest read first, then the deepest.
+            for body in [
+                "R + ((0.5 * _ + u + R + ((0.25 * _ + R) ~ _)) ~ _)",
+                "((0.5 * _ + u + ((0.25 * _ + R) ~ _) + R) ~ _) + R",
+            ] {
+                let body = body.replace('R', &format!("RATE[{op} factor(y)]"));
+                assert_rate_is_adapted(&format!(
+                    r#"outer(sr0, y) = (factor(y), 0.1 * y + {x})
+                           : {wrapper}(\(u).({body})) : *(0.2) : +(0.3);"#
+                ));
+            }
+        }
+    }
+}
+
+/// Each clock is written at the depth of its own wrapper: here `y` is two
+/// loops away from the rate, and `z` one.
+#[test]
+fn the_factors_of_nested_blocks_come_from_their_own_loops() {
+    let ops = [("upsampling", "*"), ("downsampling", "/")];
+    for (outer, outer_op) in ops {
+        for (inner, inner_op) in ops {
+            assert_rate_is_adapted(&format!(
+                r#"outer(sr0, y) = (factor(y), 0.1 * y + x) : {outer}(body) : *(0.2) : +(0.3) with {{
+                       body(u) = middle ~ _ with {{
+                           middle(z) = (factor(z), u + 0.1 * z)
+                               : {inner}(\(v).((0.25 * _ + v
+                                   + RATE[{inner_op} factor(z) {outer_op} factor(y)]) ~ _))
+                               : *(0.3) : +(0.2);
+                       }};
+                   }};"#
+            ));
+        }
+    }
+}
+
+/// A block that only reads the rate has no input to tell the depths apart. It
+/// is one block all the same, read at three depths of the body around it.
+#[test]
+fn a_block_that_reads_the_rate_at_several_depths_is_one_block() {
+    for (wrapper, op) in [("upsampling", "*"), ("downsampling", "/")] {
+        for body in [
+            "held + ((0.5 * _ + u + held + ((0.25 * _ + held) ~ _)) ~ _)",
+            "((0.5 * _ + u + ((0.25 * _ + held) ~ _) + held) ~ _) + held",
+        ] {
+            let program = assert_rate_is_adapted(&format!(
+                r#"outer(sr0, y) = (factor(y), 0.1 * y + x)
+                       : {wrapper}(\(u).({body})) : *(0.2) : +(0.3) with {{
+                       held = (n % 3 == 0) : ondemand(sin(RATE[{op} factor(y)]) : + ~ *(0.5));
+                   }};"#
+            ));
+            assert_eq!(domains(&program), 2, "{program}");
+            assert_eq!(blocks(&program), 1, "{program}");
+        }
+    }
 }

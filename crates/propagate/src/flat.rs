@@ -357,33 +357,9 @@ pub(crate) fn contains_forward_ad(
     box_tree: FlatBoxId,
     cache: &mut ArityCache,
 ) -> Result<bool, FlatBoxBuildError> {
-    if let Some(&cached) = cache.forward_ad.get(&box_tree) {
-        return Ok(cached);
-    }
-    let found = match flat_node_kind(arena, box_tree)? {
-        FlatNodeKind::ForwardAD { .. } => true,
-        FlatNodeKind::Rec(left, right)
-        | FlatNodeKind::Seq(left, right)
-        | FlatNodeKind::Par(left, right)
-        | FlatNodeKind::Split(left, right)
-        | FlatNodeKind::Merge(left, right) => {
-            contains_forward_ad(arena, left, cache)? || contains_forward_ad(arena, right, cache)?
-        }
-        FlatNodeKind::ReverseAD { body, seeds } => {
-            contains_forward_ad(arena, body, cache)? || contains_forward_ad(arena, seeds, cache)?
-        }
-        FlatNodeKind::Symbolic { body }
-        | FlatNodeKind::Metadata { body }
-        | FlatNodeKind::VGroup { body }
-        | FlatNodeKind::HGroup { body }
-        | FlatNodeKind::TGroup { body }
-        | FlatNodeKind::Ondemand(body)
-        | FlatNodeKind::Upsampling(body)
-        | FlatNodeKind::Downsampling(body) => contains_forward_ad(arena, body, cache)?,
-        _ => false,
-    };
-    cache.forward_ad.insert(box_tree, found);
-    Ok(found)
+    contains_node(arena, box_tree, &mut cache.forward_ad, |_, kind| {
+        matches!(kind, FlatNodeKind::ForwardAD { .. })
+    })
 }
 
 /// Whether propagating `box_tree` can allocate a block identity: it is or
@@ -396,31 +372,82 @@ pub(crate) fn contains_block_identity(
     box_tree: FlatBoxId,
     cache: &mut ArityCache,
 ) -> Result<bool, FlatBoxBuildError> {
-    if let Some(&cached) = cache.block_identity.get(&box_tree) {
+    contains_node(arena, box_tree, &mut cache.block_identity, |_, kind| {
+        matches!(
+            kind,
+            FlatNodeKind::ForwardAD { .. }
+                | FlatNodeKind::ReverseAD { .. }
+                | FlatNodeKind::Ondemand(_)
+                | FlatNodeKind::Upsampling(_)
+                | FlatNodeKind::Downsampling(_)
+        )
+    })
+}
+
+/// Whether `box_tree` reads the sampling rate. In the body of an `upsampling`
+/// or a `downsampling` its outputs then depend on the clock of the block, which
+/// is none of its inputs (`engine::rate_clocks`).
+pub(crate) fn reads_sampling_rate(
+    arena: &TreeArena,
+    box_tree: FlatBoxId,
+    cache: &mut ArityCache,
+) -> Result<bool, FlatBoxBuildError> {
+    contains_node(arena, box_tree, &mut cache.sampling_rate, |node, _| {
+        is_sampling_rate(arena, node)
+    })
+}
+
+/// Whether a box is `ma.SR`: the foreign constant that a multirate block
+/// adapts, under the two names C++ `propagate.cpp` knows.
+pub(crate) fn is_sampling_rate(arena: &TreeArena, node: FlatBoxId) -> bool {
+    matches!(
+        match_box(arena, node.as_tree_id()),
+        BoxMatch::FConst(_, name, _)
+            if matches!(tree_to_str(arena, name), Some("fSamplingFreq" | "fSamplingRate"))
+    )
+}
+
+/// Whether `is_it` holds for `box_tree` or a box below it. `cache` holds the
+/// answers to this question alone: one walk of the shared DAG.
+fn contains_node(
+    arena: &TreeArena,
+    box_tree: FlatBoxId,
+    cache: &mut AHashMap<FlatBoxId, bool>,
+    is_it: impl Fn(FlatBoxId, &FlatNodeKind) -> bool + Copy,
+) -> Result<bool, FlatBoxBuildError> {
+    if let Some(&cached) = cache.get(&box_tree) {
         return Ok(cached);
     }
-    let found = match flat_node_kind(arena, box_tree)? {
-        FlatNodeKind::ForwardAD { .. }
-        | FlatNodeKind::ReverseAD { .. }
-        | FlatNodeKind::Ondemand(_)
-        | FlatNodeKind::Upsampling(_)
-        | FlatNodeKind::Downsampling(_) => true,
-        FlatNodeKind::Rec(left, right)
-        | FlatNodeKind::Seq(left, right)
-        | FlatNodeKind::Par(left, right)
-        | FlatNodeKind::Split(left, right)
-        | FlatNodeKind::Merge(left, right) => {
-            contains_block_identity(arena, left, cache)?
-                || contains_block_identity(arena, right, cache)?
-        }
-        FlatNodeKind::Symbolic { body }
-        | FlatNodeKind::Metadata { body }
-        | FlatNodeKind::VGroup { body }
-        | FlatNodeKind::HGroup { body }
-        | FlatNodeKind::TGroup { body } => contains_block_identity(arena, body, cache)?,
-        _ => false,
-    };
-    cache.block_identity.insert(box_tree, found);
+    let kind = flat_node_kind(arena, box_tree)?;
+    let found = is_it(box_tree, &kind)
+        || match kind {
+            FlatNodeKind::Rec(left, right)
+            | FlatNodeKind::Seq(left, right)
+            | FlatNodeKind::Par(left, right)
+            | FlatNodeKind::Split(left, right)
+            | FlatNodeKind::Merge(left, right)
+            | FlatNodeKind::ForwardAD {
+                body: left,
+                seed: right,
+            }
+            | FlatNodeKind::ReverseAD {
+                body: left,
+                seeds: right,
+            } => {
+                contains_node(arena, left, cache, is_it)?
+                    || contains_node(arena, right, cache, is_it)?
+            }
+            FlatNodeKind::Symbolic { body }
+            | FlatNodeKind::Metadata { body }
+            | FlatNodeKind::VGroup { body }
+            | FlatNodeKind::HGroup { body }
+            | FlatNodeKind::TGroup { body }
+            | FlatNodeKind::Ondemand(body)
+            | FlatNodeKind::Upsampling(body)
+            | FlatNodeKind::Downsampling(body) => contains_node(arena, body, cache, is_it)?,
+            _ => false,
+        };
+    cache.insert(box_tree, found);
     Ok(found)
 }
 

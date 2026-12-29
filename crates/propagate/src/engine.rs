@@ -84,8 +84,18 @@ pub(crate) fn propagate_in_slot_env(
     // `process(x, t) = ...` mentions its two inputs' slots everywhere and
     // was, on the full key, propagated once per body it was read in.
     let free = free_slots(arena, box_tree, &mut ctx.memo.free_slots)?;
-    let place = if contains_identity {
-        recursion_place(arena, &free, inputs, ctx)
+    // `ma.SR` read in the body of an `upsampling` or a `downsampling` is
+    // multiplied or divided by the clock of the block: an input that the box
+    // does not name, of which the domain in the key says everything but the
+    // depth it is read at.
+    let rate_level =
+        if ctx.clock_domain.is_some() && reads_sampling_rate(arena, box_tree, ctx.cache)? {
+            rate_level(arena, ctx)
+        } else {
+            i64::MAX
+        };
+    let place = if contains_identity || rate_level != i64::MAX {
+        recursion_place(arena, &free, inputs, rate_level, ctx)
     } else {
         None
     };
@@ -199,8 +209,8 @@ pub(crate) fn propagate_in_slot_env(
     Ok(outputs)
 }
 
-/// Where a box that can allocate a block identity is reached, seen from the
-/// recursions its inputs and slot bindings read.
+/// Where a box is reached, seen from the recursions that its inputs, its slot
+/// bindings and its sampling rate read.
 struct RecursionPlace {
     /// The innermost enclosing recursion they read.
     scope: Option<RecScopeId>,
@@ -212,7 +222,9 @@ struct RecursionPlace {
 }
 
 /// Names what the inputs and the slot bindings of a box read, whatever the
-/// depth of `~` it is reached at.
+/// depth of `~` it is reached at. It is asked for a box that can allocate a
+/// block identity, and for one whose sampling rate reads a recursion, the
+/// innermost at `rate_level` (`i64::MAX` when none does).
 ///
 /// A de Bruijn index is relative to the depth, so the spelling of the inputs
 /// is not the identity of a block. In
@@ -237,6 +249,7 @@ fn recursion_place(
     arena: &mut TreeArena,
     free_slots: &[TreeId],
     inputs: &[SigId],
+    rate_level: i64,
     ctx: &mut PropagateContext<'_>,
 ) -> Option<RecursionPlace> {
     if ctx.rec_scopes.is_empty() {
@@ -250,6 +263,7 @@ fn recursion_place(
         .copied()
         .chain(bindings.iter().map(|&(_, signal)| signal))
         .map(|signal| min_free_level(arena, signal, 0, &mut ctx.memo.min_free))
+        .chain(std::iter::once(rate_level))
         .min()
         .filter(|&level| level != i64::MAX)?;
     // A level beyond the depth reads a binder outside the root, which only a
@@ -543,10 +557,7 @@ fn propagate_inner(
                 unreachable!("flat fconst node must decode to BoxMatch::FConst")
             };
             expect_input_arity(box_tree.as_tree_id(), inputs, 0)?;
-            let is_sampling_frequency = matches!(
-                tree_to_str(arena, name),
-                Some("fSamplingFreq" | "fSamplingRate")
-            );
+            let is_sampling_frequency = is_sampling_rate(arena, box_tree);
             let mut b = SigBuilder::new(arena);
             let fconst = b.fconst(ty, name, file);
             if ctx.clock_domain.is_some() && is_sampling_frequency {
@@ -1129,18 +1140,9 @@ fn propagate_inner(
 fn adapt_sampling_frequency(
     arena: &mut TreeArena,
     mut sample_rate: SigId,
-    ctx: &PropagateContext<'_>,
+    ctx: &mut PropagateContext<'_>,
 ) -> SigId {
-    let mut domain_id = ctx.clock_domain;
-    while let Some(id) = domain_id {
-        let domain = ctx
-            .clock_domains
-            .get(id)
-            .expect("active clock-domain id must exist in its side table");
-        let kind = domain.kind;
-        let clock = domain.clock;
-        domain_id = domain.parent;
-
+    for (kind, clock) in rate_clocks(arena, ctx) {
         let mut b = SigBuilder::new(arena);
         sample_rate = match kind {
             ClockDomainKind::OnDemand => sample_rate,
@@ -1149,6 +1151,45 @@ fn adapt_sampling_frequency(
         };
     }
     sample_rate
+}
+
+/// The clocks that change the sampling rate here, innermost domain first.
+///
+/// A domain keeps its clock as written where its wrapper is. The body can read
+/// the rate inside recursions of its own: their binders are between the two, so
+/// the clock is lifted over them. Written as it is, `DEBRUIJNREF(1)` would read
+/// the recursion of the body in the place of the one the clock comes from.
+fn rate_clocks(
+    arena: &mut TreeArena,
+    ctx: &mut PropagateContext<'_>,
+) -> Vec<(ClockDomainKind, SigId)> {
+    let mut clocks = Vec::new();
+    let mut domain_id = ctx.clock_domain;
+    for &wrapper_depth in ctx.domain_depths.iter().rev() {
+        let id = domain_id.expect("every active domain has a recorded depth");
+        let domain = ctx
+            .clock_domains
+            .get(id)
+            .expect("active clock-domain id must exist in its side table");
+        let (kind, clock) = (domain.kind, domain.clock);
+        domain_id = domain.parent;
+        if kind != ClockDomainKind::OnDemand {
+            let crossed = i64::try_from(ctx.rec_scopes.len() - wrapper_depth)
+                .expect("recursion depth fits i64");
+            clocks.push((kind, shift_levels(arena, clock, 1, crossed, ctx.memo)));
+        }
+    }
+    clocks
+}
+
+/// The innermost binder that the sampling rate reads here, as a de Bruijn
+/// level, or `i64::MAX` when it reads none.
+fn rate_level(arena: &mut TreeArena, ctx: &mut PropagateContext<'_>) -> i64 {
+    rate_clocks(arena, ctx)
+        .into_iter()
+        .map(|(_, clock)| min_free_level(arena, clock, 0, &mut ctx.memo.min_free))
+        .min()
+        .unwrap_or(i64::MAX)
 }
 
 #[derive(Clone, Copy)]
@@ -1220,7 +1261,9 @@ fn propagate_clocked_wrapper(
     let parent_clock_domain = ctx.clock_domain;
     ctx.clock_env = clock_env2;
     ctx.clock_domain = Some(domain_id);
+    ctx.domain_depths.push(ctx.rec_scopes.len());
     let y0 = propagate_in_slot_env(arena, body, &x2, ctx)?;
+    ctx.domain_depths.pop();
     ctx.clock_env = parent_clock_env;
     ctx.clock_domain = parent_clock_domain;
 
@@ -1676,6 +1719,10 @@ pub(crate) struct PropagateContext<'a> {
     /// The enclosing recursions, outermost first: `DEBRUIJNREF(1)` reads the
     /// last one.
     pub(crate) rec_scopes: Vec<RecScopeId>,
+    /// For `clock_domain` and the domains around it, outermost first, the
+    /// number of recursions around the wrapper: the depth its clock is written
+    /// at (`rate_clocks`).
+    pub(crate) domain_depths: Vec<usize>,
     /// When `true`, `ForwardAD` nodes act as transparent wrappers (no signal
     /// expansion).  Set while propagating Rec branches so that FAD expansion
     /// is deferred until after the recursive group is fully built.
