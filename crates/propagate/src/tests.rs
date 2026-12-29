@@ -5,7 +5,7 @@
 //! memoization, and AD/recursion behavior across module boundaries.
 
 use super::*;
-use crate::engine::{debruijn_ref, liftn};
+use crate::engine::{debruijn_rec, debruijn_ref, liftn, shift_levels};
 use boxes::BoxBuilder;
 use signals::SigBuilder;
 
@@ -49,6 +49,35 @@ fn liftn_and_aperture_memoize_shared_debruijn_subtrees() {
         aperture_cache_len,
         "repeating aperture on the same subtree should hit the memo table"
     );
+}
+
+/// A term moved out of the binders it does not read and back is the same
+/// node, and what is bound inside it does not move.
+#[test]
+fn shifting_levels_down_and_up_is_the_identity() {
+    let mut arena = TreeArena::new();
+    // rec(proj(0, ref 1) + proj(0, ref 4)): the first reference is bound
+    // here, the second reads the third binder around the term.
+    let term = {
+        let bound = debruijn_ref(&mut arena, 1);
+        let free = debruijn_ref(&mut arena, 4);
+        let body = {
+            let mut b = SigBuilder::new(&mut arena);
+            let own = b.proj(0, bound);
+            let outer = b.proj(0, free);
+            b.add(own, outer)
+        };
+        let list = vec_to_list(&mut arena, &[body]);
+        debruijn_rec(&mut arena, list)
+    };
+    let mut memo = PropagateMemo::default();
+    let level = |arena: &TreeArena, term| {
+        crate::forward_ad::min_free_level(arena, term, 0, &mut AHashMap::new())
+    };
+    assert_eq!(level(&arena, term), 3);
+    let lowered = shift_levels(&mut arena, term, 1, -2, &mut memo);
+    assert_eq!(level(&arena, lowered), 1);
+    assert_eq!(shift_levels(&mut arena, lowered, 1, 2, &mut memo), term);
 }
 
 #[test]
@@ -366,6 +395,7 @@ fn propagate_counting_memo(
         clock_domains: &mut clock_domains,
         clock_env: arena.nil(),
         clock_domain: None,
+        rec_scopes: Vec::new(),
         suppress_fad: false,
         pending_fad_seeds: Vec::new(),
         ui_path: UiPathContext::new(),
@@ -403,6 +433,7 @@ fn propagate_counting_domains(arena: &mut TreeArena, flat: FlatBoxId) -> (Vec<Si
         clock_domains: &mut clock_domains,
         clock_env: arena.nil(),
         clock_domain: None,
+        rec_scopes: Vec::new(),
         suppress_fad: false,
         pending_fad_seeds: Vec::new(),
         ui_path: UiPathContext::new(),

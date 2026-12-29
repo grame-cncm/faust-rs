@@ -386,6 +386,44 @@ pub(crate) fn contains_forward_ad(
     Ok(found)
 }
 
+/// Whether propagating `box_tree` can allocate a block identity: it is or
+/// contains a clocked wrapper (a clock domain) or an AD node (the twin domains
+/// of the blocks it augments). Its outputs may then carry a domain id, so the
+/// result memo has to name the recursions its inputs read and not only the de
+/// Bruijn indices that read them (`engine::recursion_place`).
+pub(crate) fn contains_block_identity(
+    arena: &TreeArena,
+    box_tree: FlatBoxId,
+    cache: &mut ArityCache,
+) -> Result<bool, FlatBoxBuildError> {
+    if let Some(&cached) = cache.block_identity.get(&box_tree) {
+        return Ok(cached);
+    }
+    let found = match flat_node_kind(arena, box_tree)? {
+        FlatNodeKind::ForwardAD { .. }
+        | FlatNodeKind::ReverseAD { .. }
+        | FlatNodeKind::Ondemand(_)
+        | FlatNodeKind::Upsampling(_)
+        | FlatNodeKind::Downsampling(_) => true,
+        FlatNodeKind::Rec(left, right)
+        | FlatNodeKind::Seq(left, right)
+        | FlatNodeKind::Par(left, right)
+        | FlatNodeKind::Split(left, right)
+        | FlatNodeKind::Merge(left, right) => {
+            contains_block_identity(arena, left, cache)?
+                || contains_block_identity(arena, right, cache)?
+        }
+        FlatNodeKind::Symbolic { body }
+        | FlatNodeKind::Metadata { body }
+        | FlatNodeKind::VGroup { body }
+        | FlatNodeKind::HGroup { body }
+        | FlatNodeKind::TGroup { body } => contains_block_identity(arena, body, cache)?,
+        _ => false,
+    };
+    cache.block_identity.insert(box_tree, found);
+    Ok(found)
+}
+
 /// The free slots of a flat box: the `Slot` nodes below it that no `Symbolic`
 /// below it binds, as a sorted, deduplicated list of slot box ids. A box with
 /// none is closed with respect to the slot environment: its outputs are a

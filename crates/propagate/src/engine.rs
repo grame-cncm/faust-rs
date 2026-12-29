@@ -6,7 +6,8 @@
 //! rather than entering this module directly.
 
 use super::*;
-use crate::context_id::{SlotEnv, SlotEnvId, UiPathContext};
+use crate::context_id::{RecScopeId, SlotEnv, SlotEnvId, UiPathContext};
+use crate::forward_ad::min_free_level;
 use crate::result_memo::{PropagateResultMemo, PropagationModeKey};
 
 /// Propagates one box tree with an explicit slot environment.
@@ -60,16 +61,20 @@ pub(crate) fn propagate_in_slot_env(
     // descent fed to a clocked block written as `f ~ g`, whose body inlines
     // the descent's box — expanded it again: a second twin of the model and
     // a second step block for one learner (2026-09-21).
-    let node_kind = flat_node_kind(arena, box_tree)?;
-    let allocates_identity = matches!(
-        node_kind,
-        FlatNodeKind::Ondemand(_)
-            | FlatNodeKind::Upsampling(_)
-            | FlatNodeKind::Downsampling(_)
-            | FlatNodeKind::ForwardAD { .. }
-            | FlatNodeKind::ReverseAD { .. }
-    ) || (matches!(node_kind, FlatNodeKind::Rec(..))
-        && contains_forward_ad(arena, box_tree, ctx.cache)?);
+    // So does any recursion that contains a clocked block: the recursion is
+    // part of the identity of the blocks that read it (`recursion_place`),
+    // and a second propagation would be a second recursion.
+    let contains_identity = contains_block_identity(arena, box_tree, ctx.cache)?;
+    let allocates_identity = contains_identity
+        && matches!(
+            flat_node_kind(arena, box_tree)?,
+            FlatNodeKind::Ondemand(_)
+                | FlatNodeKind::Upsampling(_)
+                | FlatNodeKind::Downsampling(_)
+                | FlatNodeKind::ForwardAD { .. }
+                | FlatNodeKind::ReverseAD { .. }
+                | FlatNodeKind::Rec(..)
+        );
     // A box reads the slot environment through its free slots alone, so its
     // outputs depend on their bindings and on nothing else in it: the key is
     // the environment restricted to them, the empty one for a closed box
@@ -79,13 +84,20 @@ pub(crate) fn propagate_in_slot_env(
     // `process(x, t) = ...` mentions its two inputs' slots everywhere and
     // was, on the full key, propagated once per body it was read in.
     let free = free_slots(arena, box_tree, &mut ctx.memo.free_slots)?;
-    let slot_env_key = if free.is_empty() {
-        SlotEnvId::EMPTY
+    let place = if contains_identity {
+        recursion_place(arena, &free, inputs, ctx)
     } else {
-        ctx.slot_env
-            .restricted_id(&free)
-            .unwrap_or_else(|| ctx.slot_env.id())
+        None
     };
+    let slot_env_key = match &place {
+        Some(place) => place.slot_env,
+        None if free.is_empty() => SlotEnvId::EMPTY,
+        None => ctx
+            .slot_env
+            .restricted_id(&free)
+            .unwrap_or_else(|| ctx.slot_env.id()),
+    };
+    let place_shift = place.as_ref().map_or(0, |place| place.shift);
     // `suppress_fad` changes the propagation of a `ForwardAD` box alone (its
     // primal outputs and its pending seeds); a box that contains none is the
     // same under either value, so the flag leaves its key. Without this the
@@ -97,14 +109,21 @@ pub(crate) fn propagate_in_slot_env(
         box_tree,
         slot_env_key,
         ctx.ui_path.id(),
-        PropagationModeKey::new(ctx.clock_env, ctx.clock_domain, suppress_fad_key),
-        inputs,
+        PropagationModeKey::new(ctx.clock_env, ctx.clock_domain, suppress_fad_key)
+            .with_scope(place.as_ref().and_then(|place| place.scope)),
+        place.as_ref().map_or(inputs, |place| &place.inputs),
         allocates_identity,
     );
     if let Some(key) = result_key {
         if let Some(hit) = ctx.memo.results.get(key) {
-            let outputs = hit.outputs;
-            ctx.pending_fad_seeds.extend(hit.pending_fad_seeds);
+            // The recorded signals are written at the depth of the first
+            // call: read here, their free references are `delta` binders
+            // further (or nearer). The block keeps its domain, and the two
+            // spellings become one node in `de_bruijn_to_sym`.
+            let delta = place_shift - hit.shift;
+            let outputs = shift_signals(arena, hit.outputs, delta, ctx.memo);
+            let seeds = shift_signals(arena, hit.pending_fad_seeds, delta, ctx.memo);
+            ctx.pending_fad_seeds.extend(seeds);
             ctx.memo.profile.record_result_memo_probe(true);
             let origins_started = ctx.memo.profile.start();
             ctx.signal_origins
@@ -160,7 +179,9 @@ pub(crate) fn propagate_in_slot_env(
             .pending_fad_seeds
             .get(pending_fad_seeds_before..)
             .unwrap_or(&[]);
-        ctx.memo.results.insert(key, &outputs, appended_seeds);
+        ctx.memo
+            .results
+            .insert(key, &outputs, appended_seeds, place_shift);
     }
     let origins_started = ctx.memo.profile.start();
     ctx.signal_origins
@@ -176,6 +197,77 @@ pub(crate) fn propagate_in_slot_env(
         );
     }
     Ok(outputs)
+}
+
+/// Where a box that can allocate a block identity is reached, seen from the
+/// recursions its inputs and slot bindings read.
+struct RecursionPlace {
+    /// The innermost enclosing recursion they read.
+    scope: Option<RecScopeId>,
+    /// The number of binders between that recursion and the call: the levels
+    /// taken off the signals below to write them as its body would.
+    shift: i64,
+    slot_env: SlotEnvId,
+    inputs: Vec<SigId>,
+}
+
+/// Names what the inputs and the slot bindings of a box read, whatever the
+/// depth of `~` it is reached at.
+///
+/// A de Bruijn index is relative to the depth, so the spelling of the inputs
+/// is not the identity of a block. In
+/// `outer(y) = b + (inner ~ _) with { b = block(clock, x + y);
+/// inner(z) = 0.5*z + b; }` the block `b` reads `y` as `DEBRUIJNREF(1)` in
+/// `outer` and as `DEBRUIJNREF(2)` in `inner`: keyed on the spelling it was
+/// two domains, two loops and two states for one block. In
+/// `(r1 ~ _), (r2 ~ _)` the inputs of a block of `r1` and of one of `r2` are
+/// spelled alike: they were one domain, whose fire counter the long delay
+/// lines of the two blocks both advanced.
+///
+/// The signals are written as in the body of the innermost recursion they
+/// read, and that recursion is named by its scope. In C++ the environment is a
+/// tree of the signal graph that holds the inputs, so `deBruijn2Sym` names its
+/// recursions with the rest; an id that is a leaf has to be right from the
+/// start. (The pinned C++ gives no reference samples here: it refuses a block
+/// inside a feedback loop with "Incomparable clock environments".)
+///
+/// Returns `None` when nothing free is read, which leaves the exact key: a
+/// closed term means the same everywhere.
+fn recursion_place(
+    arena: &mut TreeArena,
+    free_slots: &[TreeId],
+    inputs: &[SigId],
+    ctx: &mut PropagateContext<'_>,
+) -> Option<RecursionPlace> {
+    if ctx.rec_scopes.is_empty() {
+        return None;
+    }
+    let depth = i64::try_from(ctx.rec_scopes.len()).expect("recursion depth fits i64");
+    // An unbound slot makes the propagation of the box fail: any key will do.
+    let bindings = ctx.slot_env.restricted_bindings(free_slots)?;
+    let innermost = inputs
+        .iter()
+        .copied()
+        .chain(bindings.iter().map(|&(_, signal)| signal))
+        .map(|signal| min_free_level(arena, signal, 0, &mut ctx.memo.min_free))
+        .min()
+        .filter(|&level| level != i64::MAX)?;
+    // A level beyond the depth reads a binder outside the root, which only a
+    // direct caller of the API can pass: it is written as seen from the root.
+    let shift = (innermost - 1).min(depth);
+    let scope = usize::try_from(depth - innermost)
+        .ok()
+        .map(|index| ctx.rec_scopes[index]);
+    let bindings: Vec<_> = bindings
+        .into_iter()
+        .map(|(slot, signal)| (slot, shift_levels(arena, signal, 1, -shift, ctx.memo)))
+        .collect();
+    Some(RecursionPlace {
+        scope,
+        shift,
+        slot_env: ctx.slot_env.chain_id(&bindings),
+        inputs: shift_signals(arena, inputs.to_vec(), -shift, ctx.memo),
+    })
 }
 
 /// Internal propagation dispatcher once input arity has been validated.
@@ -771,6 +863,8 @@ fn propagate_inner(
                 id
             };
             ctx.slot_env.restore(lifted_slot_env);
+            let scope = ctx.memo.next_rec_scope();
+            ctx.rec_scopes.push(scope);
 
             let l0 = make_mem_sig_proj_list(arena, ctx, right_arity.inputs)?;
             let l1 = propagate_in_slot_env(arena, right, &l0, ctx)?;
@@ -780,6 +874,7 @@ fn propagate_inner(
 
             let l2 = propagate_in_slot_env(arena, left, &rec_inputs, ctx)?;
 
+            ctx.rec_scopes.pop();
             ctx.slot_env.restore(saved_slot_env);
             ctx.suppress_fad = saved_suppress;
             let seeds = std::mem::replace(&mut ctx.pending_fad_seeds, saved_pending);
@@ -1315,10 +1410,11 @@ pub(crate) fn list_length(arena: &TreeArena, mut list: TreeId) -> Option<usize> 
 /// uniqueness token — and only the `SIGCLOCKENV` leaf carrying that id is
 /// embedded in the signal graph. Two structurally identical wrapper instances
 /// therefore always get distinct domains, closing the C++ de Bruijn collision
-/// class (plan §3.4) by construction. The propagation result memo does not
-/// reach this function on a hit: the same wrapper box in the same context
-/// with the same inputs replays the domain of its first propagation, as the
-/// C++ tuple would name the same domain (`result_memo` module doc).
+/// class (plan §3.4). The propagation result memo does not reach this function
+/// on a hit: the same wrapper box in the same context with the same inputs
+/// replays the domain of its first propagation, as the C++ tuple would name
+/// the same domain (`result_memo` module doc). "The same inputs" is decided by
+/// [`recursion_place`], on the recursions they read and not on their indices.
 fn make_clock_env(
     arena: &mut TreeArena,
     ctx: &mut PropagateContext<'_>,
@@ -1507,8 +1603,13 @@ fn read_slot_in_domain(
 /// composition paths. Caching by `(TreeId, threshold)` and `TreeId` keeps the
 /// operational lowering stable while avoiding repeated full-subtree rebuilds.
 pub(crate) struct PropagateMemo {
-    pub(crate) liftn: AHashMap<(TreeId, i64), TreeId>,
+    /// Results of `shift_levels`, by `(term, threshold, delta)`.
+    pub(crate) liftn: AHashMap<(TreeId, i64, i64), TreeId>,
     pub(crate) aperture: AHashMap<TreeId, i64>,
+    /// Innermost binder a term reads, for `recursion_place` (`min_free_level`).
+    pub(crate) min_free: AHashMap<(TreeId, i64), i64>,
+    /// Number of recursions propagated so far, the next [`RecScopeId`].
+    pub(crate) rec_scopes: u32,
     /// Canonical environment counterpart of C++'s synthesized lifted tree:
     /// repeated entry into the same recursion scope reuses one `SlotEnvId`.
     pub(crate) slot_env_lift: AHashMap<(SlotEnvId, i64), SlotEnvId>,
@@ -1529,11 +1630,26 @@ impl Default for PropagateMemo {
         Self {
             liftn: AHashMap::new(),
             aperture: AHashMap::new(),
+            min_free: AHashMap::new(),
+            rec_scopes: 0,
             slot_env_lift: AHashMap::new(),
             results: PropagateResultMemo::default(),
             free_slots: AHashMap::new(),
             profile: crate::profile::PropagateProfile::default(),
         }
+    }
+}
+
+impl PropagateMemo {
+    /// A fresh identity for the recursion about to be propagated. The count
+    /// lives with the result memo, whose keys hold these identities.
+    fn next_rec_scope(&mut self) -> RecScopeId {
+        let id = RecScopeId(self.rec_scopes);
+        self.rec_scopes = self
+            .rec_scopes
+            .checked_add(1)
+            .expect("one propagation cannot enter more than u32::MAX recursions");
+        id
     }
 }
 
@@ -1557,6 +1673,9 @@ pub(crate) struct PropagateContext<'a> {
     /// `clock_env`; kept separately so allocation can record the parent
     /// without re-decoding the token.
     pub(crate) clock_domain: Option<ClockDomainId>,
+    /// The enclosing recursions, outermost first: `DEBRUIJNREF(1)` reads the
+    /// last one.
+    pub(crate) rec_scopes: Vec<RecScopeId>,
     /// When `true`, `ForwardAD` nodes act as transparent wrappers (no signal
     /// expansion).  Set while propagating Rec branches so that FAD expansion
     /// is deferred until after the recursive group is fully built.
@@ -1665,6 +1784,21 @@ pub(crate) fn debruijn_ref(arena: &mut TreeArena, level: i64) -> TreeId {
     intern_tag(arena, DEBRUIJNREF_TAG, &[lvl])
 }
 
+/// Shifts the free De Bruijn references of `signals` by `delta` levels.
+fn shift_signals(
+    arena: &mut TreeArena,
+    mut signals: Vec<SigId>,
+    delta: i64,
+    memo: &mut PropagateMemo,
+) -> Vec<SigId> {
+    if delta != 0 {
+        for signal in &mut signals {
+            *signal = shift_levels(arena, *signal, 1, delta, memo);
+        }
+    }
+    signals
+}
+
 /// Recursively lifts De Bruijn reference levels starting at `threshold`.
 pub(crate) fn liftn(
     arena: &mut TreeArena,
@@ -1672,7 +1806,20 @@ pub(crate) fn liftn(
     threshold: i64,
     memo: &mut PropagateMemo,
 ) -> TreeId {
-    let key = (root, threshold);
+    shift_levels(arena, root, threshold, 1, memo)
+}
+
+/// Adds `delta` to the De Bruijn reference levels from `threshold` on; the
+/// references below it are bound inside the term and unchanged. A negative
+/// `delta` moves the term out of binders it does not read.
+pub(crate) fn shift_levels(
+    arena: &mut TreeArena,
+    root: TreeId,
+    threshold: i64,
+    delta: i64,
+    memo: &mut PropagateMemo,
+) -> TreeId {
+    let key = (root, threshold, delta);
     if let Some(lifted) = memo.liftn.get(&key).copied() {
         memo.profile.record_liftn_call(true);
         return lifted;
@@ -1683,14 +1830,18 @@ pub(crate) fn liftn(
         let lifted = if level < threshold {
             root
         } else {
-            debruijn_ref(arena, level + 1)
+            debug_assert!(
+                level + delta >= threshold,
+                "a term cannot leave a recursion it reads"
+            );
+            debruijn_ref(arena, level + delta)
         };
         memo.liftn.insert(key, lifted);
         return lifted;
     }
 
     if let Some(body) = debruijn_body(arena, root) {
-        let lifted_body = liftn(arena, body, threshold + 1, memo);
+        let lifted_body = shift_levels(arena, body, threshold + 1, delta, memo);
         let lifted = debruijn_rec(arena, lifted_body);
         memo.liftn.insert(key, lifted);
         return lifted;
@@ -1709,7 +1860,7 @@ pub(crate) fn liftn(
     let mut rebuilt = Vec::with_capacity(original_children.len());
     let mut changed = false;
     for child in original_children.iter().copied() {
-        let lifted = liftn(arena, child, threshold, memo);
+        let lifted = shift_levels(arena, child, threshold, delta, memo);
         if lifted != child {
             changed = true;
         }

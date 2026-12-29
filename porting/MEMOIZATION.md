@@ -80,7 +80,8 @@ and §2.4b updated the same day when pattern matchers became persistent, and
 §2.4b again for the size of its entries and the pinning of its stores; §2.24
 was added and §2.11 and §2.20 updated on 2026-10-16 too; §2.27 was added on
 2026-10-24; §2.30 and §2.31 on 2026-11-09; §2.30 was re-keyed on 2026-11-10
-(bound recursion variables).
+(bound recursion variables); §2.15 was re-keyed on 2026-12-30 for the boxes that
+hold a clocked block, with §2.6, §2.8, §2.17 and §2.22 updated.
 
 ### 2.1 `parser`: imported-source expansion cache
 
@@ -700,13 +701,17 @@ Location:
 
 Cache:
 
-- `ArityCache`, a struct of four maps keyed by `FlatBoxId` (since
-  2026-09-16; before, the type alias of its first map):
+- `ArityCache`, a struct of five maps keyed by `FlatBoxId` (since
+  2026-09-16; before, the type alias of its first map; `block_identity` added
+  2026-12-30):
   - `typed`: `box_arity_typed` results, `Result<BoxArity, PropagateError>`;
   - `wiring`: `box_arity_wiring` results, the `ForwardAD`-transparent arity
     the `ExpandAfterRec` recursion mode wires on;
   - `forward_ad`: whether a subtree reaches a `ForwardAD` node
     (`contains_forward_ad`);
+  - `block_identity`: whether a subtree holds a clocked wrapper or an AD node
+    (`contains_block_identity`), asked at every call of the propagation, which
+    selects the key of §2.15;
   - `fad_consumed_locally`: keyed by `(FlatBoxId, consumed_by_parent)`, the
     second scan of `rec_fad_mode`.
 
@@ -781,8 +786,14 @@ Location:
 
 Cache:
 
-- `PropagateMemo.liftn: AHashMap<(TreeId, i64), TreeId>`
+- `PropagateMemo.liftn: AHashMap<(TreeId, i64, i64), TreeId>`, by term,
+  threshold and number of levels added (`shift_levels`; `liftn` is the shift by
+  one). The third component came on 2026-12-30, when a result of §2.15 began to
+  be replayed at another depth, up or down
 - `PropagateMemo.aperture: AHashMap<TreeId, i64>`
+- `PropagateMemo.min_free: AHashMap<(TreeId, i64), i64>`, added 2026-12-30: the
+  innermost binder a term reads (`forward_ad::min_free_level`), for the key of
+  §2.15
 - `PropagateMemo.slot_env_lift: AHashMap<(SlotEnvId, i64), SlotEnvId>`, added
   2026-08-08 (`c5d6bdb2`)
 
@@ -1316,7 +1327,8 @@ Purpose:
 Status: implemented 2026-08-08; the slot-environment restriction removed
 2026-08-30 (`b196ed7e`); the AD exclusion removed 2026-09-16; the clocked
 wrapper exclusion removed 2026-09-18; inner `Par` nodes no longer probed
-2026-10-10 (`1abe4c4e`)
+2026-10-10 (`1abe4c4e`); a box that holds a block keyed on the recursions its
+inputs read 2026-12-30
 
 Note (2026-10-10): `par(i, N, _)` is a chain of N `Par` nodes, and each
 level was propagated through `propagate_in_slot_env`, interning its N − k
@@ -1344,6 +1356,12 @@ Key and payload:
 - `PropagationModeKey` contains the clock environment/domain and FAD
   suppression state, so future eligibility expansion cannot alias those
   contexts accidentally;
+- since 2026-12-30, for a box that holds a clocked wrapper or an AD node
+  (`ArityCache::block_identity`), the inputs and the slot bindings are written
+  as in the body of the innermost recursion they read, `PropagationModeKey`
+  holds that recursion (`RecScopeId`), and the entry holds the number of binders
+  between the two (`shift`); see "Why the spelling of the inputs was wrong"
+  below;
 - zero-, one-, and two-signal buses are stored inline; longer buses are
   canonicalized in a per-run `Arc<[SigId]>` interner;
 - the payload is the exact output signal bus, using the same compact bus
@@ -1460,6 +1478,45 @@ Why the clocked wrapper exclusion was wrong (2026-09-18):
   `crates/compiler/tests/clocked_shared_box_one_domain.rs`. Journal
   `porting/journal/2026-09-18.md`.
 
+Why the spelling of the inputs was wrong (2026-12-30):
+
+- the key compared the inputs as de Bruijn terms, and a `DEBRUIJNREF(n)` is
+  relative to the depth it is read at. For a plain signal that is harmless:
+  equal spellings give equal outputs, wherever they are read. For a clocked
+  wrapper the outputs carry a domain id, which is not a function of the
+  spelling, and the key was wrong in both directions;
+- one block with two spellings: `b = block(clock, x + y)` read in
+  `outer(y) = b + (inner ~ _)` and in `inner(z) = 0.5*z + b` has `y` at level 1,
+  then 2. It was two domains, so two loops and two states, both computed;
+- two blocks with one spelling: in `(r1 ~ _), (r2 ~ _)`, a block of `r1` and
+  one of `r2` written by the same box each read *their* loop at level 1. They
+  were one domain, hence one write position for the long delay lines of both,
+  advanced by every fire of either: each read nearer than its delay, and the
+  output was wrong;
+- C++ has neither: its environment is a tree of the signal graph that holds the
+  inputs, `deBruijn2Sym` names its recursions with the rest, and two domains are
+  compared after. A Rust id is a leaf, fixed before the conversion, so the key
+  has to name the recursions itself. `engine::recursion_place` does: the inputs
+  lowered to the innermost recursion they read, and that recursion. A replay
+  shifts the outputs and the pending seeds by the difference of depth, and
+  `de_bruijn_to_sym` (§2.14) then gives both readings the same nodes;
+- a recursion that holds a block is memoised from the first call, like the
+  blocks (`allocates_identity`): propagated twice it would be two scopes, and
+  its blocks two blocks;
+- cost (rule 7): `block_identity` is one lookup per call. The lowering runs only
+  for the boxes that hold a block, inside a recursion, and its two walks are
+  memoised (§2.8);
+- measured: the generated C++ of the `.dsp` of `tests/` and `examples/`, and of
+  the projects next to the repository, is the same byte for byte but for the
+  programs of this shape, which lose blocks and keep their samples to the bit:
+  the network learner `fdn_online_hoist_learn` of faust-diff-fdn 14 clocked
+  blocks to 3, the forks of faust-forklift 21 to 12, the X-ray pair of
+  faust-diff-demo 3,075 lines of C++ to 2,315;
+- tests: `crates/compiler/tests/clocked_block_across_recursions.rs` (blocks
+  shared across depths, and blocks that must stay apart, against references that
+  do not go through the memo) and `shifting_levels_down_and_up_is_the_identity`
+  (`propagate/tests.rs`). Journal `porting/journal/2026-12-30.md`.
+
 Why the slot-environment restriction was wrong (2026-08-30):
 
 - it barred the memo from the case it matters most for. A program written as
@@ -1550,7 +1607,9 @@ Caches, all one `fad(expr, seeds)` lowering long:
 - `od_aug_cache: AHashMap<SigId, SigId>`: the augmented twin of a clocked
   wrapper. This one is a sharing invariant rather than a speed memo: every
   consumer must route through the *same* augmented block, or a stateful body
-  executes twice per fire,
+  executes twice per fire. Since 2026-12-30 one domain also has one twin *domain*
+  per lowering (`domain_rename` is asked before allocating): the same block read
+  at two depths of `~` is two nodes, so two entries here, of one twin,
 - `env_tokens_memo: AHashMap<SigId, SmallVec<[SigId; 2]>>` (`env_tokens_in`):
   the clock-env tokens of the `Clocked` wrappers a subtree contains, so that a
   subtree no seed reaches is still rebuilt when it carries a token of a block
@@ -1881,11 +1940,11 @@ Cost of the key (rule 7): one memoised walk of the flat box DAG for the free
 slots, then per call a lookup and an interning per free slot, usually zero to
 two.
 
-Left open: a box that depends on an enclosing recursion's variable and is
-read at two binder depths is still propagated twice, since the variable is
-lifted under the inner binder and the restricted key differs. The C++
-reference has the same duplication by the same key; merging the blocks would
-be a pass over the prepared DAG, not a key.
+Left open then, closed 2026-12-30: a box that depends on an enclosing
+recursion's variable and is read at two binder depths was still propagated
+twice, since the variable is lifted under the inner binder and the restricted
+key differed. The key now names the recursion the variable belongs to (§2.15,
+"Why the spelling of the inputs was wrong").
 
 Validation:
 

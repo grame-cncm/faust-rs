@@ -32,6 +32,15 @@ impl SlotEnvId {
     pub(crate) const EMPTY: Self = Self(0);
 }
 
+/// Identity of one propagated recursion, that is of one `DEBRUIJNREC` binder:
+/// a de Bruijn index only says how many binders away its recursion is, so the
+/// same index names different recursions in two sibling bodies and the same
+/// recursion has a different index at each depth. Allocated by the `Rec` arm
+/// of the engine at each propagation of a recursion (a memo hit of the
+/// recursion replays the one it had).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct RecScopeId(pub(crate) u32);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct SlotBindingKey {
     parent: SlotEnvId,
@@ -128,11 +137,7 @@ impl SlotEnv {
     /// Interns a complete oldest-to-newest binding chain and makes it active.
     pub(crate) fn replace_with_chain(&mut self, bindings: &[(BoxId, SigId)]) -> SlotEnvId {
         let saved = self.current;
-        let mut current = SlotEnvId::EMPTY;
-        for &(slot, signal) in bindings {
-            current = self.intern_binding(current, slot, signal);
-        }
-        self.current = current;
+        self.current = self.chain_id(bindings);
         saved
     }
 
@@ -150,6 +155,25 @@ impl SlotEnv {
             current = self.intern_binding(current, slot, signal);
         }
         Some(current)
+    }
+
+    /// The current bindings of `slots`, in that order; `None` when one of
+    /// them is unbound.
+    pub(crate) fn restricted_bindings(&self, slots: &[BoxId]) -> Option<Vec<(BoxId, SigId)>> {
+        slots
+            .iter()
+            .map(|&slot| Some((slot, self.get(&slot)?)))
+            .collect()
+    }
+
+    /// The canonical identity of a complete oldest-to-newest binding chain,
+    /// which is interned but not made active.
+    pub(crate) fn chain_id(&mut self, bindings: &[(BoxId, SigId)]) -> SlotEnvId {
+        bindings
+            .iter()
+            .fold(SlotEnvId::EMPTY, |chain, &(slot, signal)| {
+                self.intern_binding(chain, slot, signal)
+            })
     }
 
     fn intern_binding(&mut self, parent: SlotEnvId, slot: BoxId, signal: SigId) -> SlotEnvId {

@@ -29,6 +29,17 @@
 //! program of `faust-diff-rir` took 17 minutes to compile against 39 s now
 //! (`porting/journal/2026-09-18.md`).
 //!
+//! The C++ tuple is a tree of the signal graph: `deBruijn2Sym` converts the
+//! `inputs` and `slotenv` it holds with the rest, and two domains are compared
+//! once their recursions have names. A Rust domain id is fixed here, on the de
+//! Bruijn form, where one block read at two depths of `~` has two spellings
+//! and two blocks of sibling recursions can have one. A box that can allocate
+//! an identity is therefore keyed on what its inputs *read*: their spelling
+//! made independent of the depth, and the recursion they read
+//! ([`PropagationModeKey::with_scope`], `engine::recursion_place`). The entry
+//! keeps the depth it was made at and the engine shifts a replay by the
+//! difference.
+//!
 //! Forward/reverse AD roots are eligible since 2026-09-16. Their only
 //! propagation-time side effect is the pending forward-AD seed vector: a
 //! `ForwardAD` box propagated under `suppress_fad` (the `ExpandAfterRec`
@@ -71,7 +82,7 @@ use signals::SigId;
 use tlib::{TreeArena, TreeId};
 
 use crate::clock_domain::ClockDomainId;
-use crate::context_id::{SlotEnvId, UiPathId};
+use crate::context_id::{RecScopeId, SlotEnvId, UiPathId};
 use crate::{FlatBoxBuildError, FlatBoxId, FlatNodeKind, flat_node_kind};
 
 pub(crate) const RESULT_MEMO_WARMUP_CALLS: u32 = 1_024;
@@ -145,6 +156,7 @@ pub(crate) struct PropagationModeKey {
     clock_env: TreeId,
     clock_domain: Option<ClockDomainId>,
     suppress_fad: bool,
+    scope: Option<RecScopeId>,
 }
 
 impl PropagationModeKey {
@@ -157,7 +169,18 @@ impl PropagationModeKey {
             clock_env,
             clock_domain,
             suppress_fad,
+            scope: None,
         }
+    }
+
+    /// The same mode for a box that can allocate a block identity, reached
+    /// with inputs or slot bindings that read an enclosing recursion: `scope`
+    /// is the innermost one they read. It stands for the ones around it too,
+    /// since a recursion is propagated in one place. `None` for a box whose
+    /// inputs are closed, or that allocates nothing: the outputs are then a
+    /// function of the spelling of its inputs alone.
+    pub(crate) const fn with_scope(self, scope: Option<RecScopeId>) -> Self {
+        Self { scope, ..self }
     }
 }
 
@@ -177,6 +200,7 @@ pub(crate) struct PropagateResultKey {
 struct ResultEntry {
     outputs: BusKey,
     pending_fad_seeds: BusKey,
+    shift: i64,
 }
 
 /// One propagation result materialized from the table.
@@ -185,6 +209,9 @@ pub(crate) struct PropagateResultHit {
     /// Seeds to append to `PropagateContext::pending_fad_seeds`, in the order
     /// the original call appended them.
     pub(crate) pending_fad_seeds: Vec<SigId>,
+    /// How many de Bruijn levels the recorded call was below the place its
+    /// key is written for (`engine::RecursionPlace::shift`).
+    pub(crate) shift: i64,
 }
 
 /// One-run exact result table adapted from C++ `gGlobal->gResult2Memo`.
@@ -256,20 +283,24 @@ impl PropagateResultMemo {
             .map(|entry| PropagateResultHit {
                 outputs: self.buses.materialize(entry.outputs),
                 pending_fad_seeds: self.buses.materialize(entry.pending_fad_seeds),
+                shift: entry.shift,
             })
     }
 
     /// Records one call's outputs together with the forward-AD seeds it
-    /// appended to the pending vector, so a later hit can replay both.
+    /// appended to the pending vector, so a later hit can replay both, and
+    /// the `shift` of the place it was made at.
     pub(crate) fn insert(
         &mut self,
         key: PropagateResultKey,
         outputs: &[SigId],
         pending_fad_seeds: &[SigId],
+        shift: i64,
     ) {
         let entry = ResultEntry {
             outputs: self.buses.key(outputs),
             pending_fad_seeds: self.buses.key(pending_fad_seeds),
+            shift,
         };
         self.entries.insert(key, entry);
     }
@@ -499,8 +530,8 @@ mod tests {
             .expect("enabled key");
         assert_ne!(key_suppressed, key_expanded);
 
-        memo.insert(key_suppressed, &[output], &[seed]);
-        memo.insert(key_expanded, &[output, seed], &[]);
+        memo.insert(key_suppressed, &[output], &[seed], 0);
+        memo.insert(key_expanded, &[output, seed], &[], 0);
 
         let hit = memo.get(key_suppressed).expect("suppressed entry");
         assert_eq!(hit.outputs, vec![output]);

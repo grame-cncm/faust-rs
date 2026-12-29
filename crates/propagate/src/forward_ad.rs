@@ -2074,8 +2074,12 @@ impl<'a> ForwardADTransform<'a> {
         // visit them even when no seed reaches them). Sharing the domain
         // with the original, as the augmentation did until 2026-09-19,
         // shared its state between the two blocks when both were consumed
-        // in one program.
+        // in one program. One domain has one twin per transform: a second
+        // node with the same domain is the same block read at another depth
+        // of `~` (`engine::recursion_place`), so its augmentation is the
+        // first one read at that depth, under the same twin.
         if let Some((token, id)) = self.block_env_token(held)
+            && !self.domain_rename.contains_key(&id)
             && let Some(domain) = self.clock_domains.get(ClockDomainId::from_u32(id)).cloned()
         {
             let parent = domain
@@ -2326,7 +2330,7 @@ const CLOSED_DEPTH: i64 = -1;
 /// `root`, relative to `root` (`DEBRUIJNREF(n)` reads the `n`-th binder
 /// around it), or `i64::MAX` when there is none. Under a `DEBRUIJNREC` the
 /// threshold rises by one, since `DEBRUIJNREF(1)` in its body is bound.
-fn min_free_level(
+pub(crate) fn min_free_level(
     arena: &TreeArena,
     root: TreeId,
     threshold: i64,

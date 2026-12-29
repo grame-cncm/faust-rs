@@ -25,7 +25,9 @@
 //! the outputs of the first propagation, and with them its domain id. That
 //! is what the C++ tuple names too (same components, same domain); what the
 //! side table refuses is only the *structural* collision of two instances in
-//! different contexts.
+//! different contexts. "The same inputs" are inputs that read the same
+//! recursions, at whatever depth of `~` the wrapper is reached, and not inputs
+//! with the same de Bruijn indices (`engine::recursion_place`).
 //!
 //! # Arena caveat
 //! `clock` and `inputs` reference the arena in which propagation ran. Passes
