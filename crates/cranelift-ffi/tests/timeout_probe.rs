@@ -14,10 +14,13 @@ const ENDLESS_EVALUATION: &str = "f(0, x) = 0;\n\
      f(n, x) = max(f(n - 1, 2 * x), f(n - 1, 2 * x + 1));\n\
      process = _ * f(60, 1);\n";
 
-/// Evaluated at once, the calls being shared, and propagated for ever.
-const ENDLESS_PROPAGATION: &str = "f(0, x) = x;\n\
-     f(n, x) = f(n - 1, x), f(n - 1, x + 1) : !, _;\n\
-     process = _ <: f(40, _);\n";
+/// Evaluated at once, the calls being shared, and propagated for ever: 2^40
+/// paths, no two alike. It has one input: a program of 2^40 inputs asks for
+/// their list at once, 4 TiB that Linux and Windows refuse before the limit is
+/// reached.
+const ENDLESS_PROPAGATION: &str = "f(0) = _;\n\
+     f(n) = _ <: (*(2) : f(n - 1)), (*(2) : +(1) : f(n - 1)) :> _;\n\
+     process = f(40);\n";
 
 const TIMEOUT: &str = "error [FRS-COMP-0008] compilation timeout (1s limit exceeded)";
 
