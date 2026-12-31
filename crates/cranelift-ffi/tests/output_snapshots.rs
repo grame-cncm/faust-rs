@@ -47,10 +47,10 @@
 //! on (`tests/output/expected/PLATFORM`, written by a bless). On another
 //! the last digit of a sine or a tangent is the math library's: the text
 //! must be the same and the numbers within [`RELATIVE_TOLERANCE`] or
-//! [`ABSOLUTE_TOLERANCE`], and a stream recorded as a fingerprint is not
-//! compared. So a refactoring is
-//! held to the bit where the recordings were made, and to the digits it
-//! prints everywhere else.
+//! [`ABSOLUTE_TOLERANCE`], a mean (`dc`) being judged against the peak of its
+//! output, and a stream recorded as a fingerprint is not compared. So a
+//! refactoring is held to the bit where the recordings were made, and to the
+//! digits it prints everywhere else.
 //!
 //! This is the committed form of the harness that gated the restructuring of
 //! 2026-09-18 (`porting/faustprobe-restructuring-plan-2026-09-18-en.md`).
@@ -94,7 +94,11 @@ const MODIFIED: &str = "<MODIFIED>";
 /// numbers within [`RELATIVE_TOLERANCE`], since the last digit of a sine or
 /// a tangent is the math library's, and a fingerprint is not compared.
 const PLATFORM_FILE: &str = "tests/output/expected/PLATFORM";
-/// What another platform's numbers may differ by, relative to the larger.
+/// What another platform's numbers may differ by, relative to the larger. A
+/// mean (`dc`) is judged against the peak of its output: its samples cancel,
+/// their rounding does not. One sample of 512 off by its last digit in single
+/// precision moved a mean of 0.022, of a peak of 0.5, by 1.3e-9 of itself on
+/// Linux x86_64.
 const RELATIVE_TOLERANCE: f64 = 1e-9;
 /// What another platform's numbers may differ by whatever their size. The
 /// rounding residue of a quantity that is zero, such as the `dc` of a sine
@@ -7323,10 +7327,26 @@ fn tokens(text: &str) -> Vec<(bool, &str)> {
 /// Whether two recordings say the same on another platform: the same text,
 /// and numbers within [`RELATIVE_TOLERANCE`] or [`ABSOLUTE_TOLERANCE`]. The
 /// first difference otherwise.
+///
+/// The peak of an output is printed before its mean, as `peak=` and `dc=` or as
+/// the JSON keys `"peak"` and `"dc"`.
 fn same_but_for_the_last_digits(expected: &str, actual: &str) -> Result<(), String> {
     let (expected, actual) = (without_fingerprints(expected), without_fingerprints(actual));
     let (want, got) = (tokens(&expected), tokens(&actual));
+    let is_value_of = |k: usize, name: &str| {
+        k > 0
+            && want[k].0
+            && (want[k - 1].1.ends_with(&format!(" {name}="))
+                || want[k - 1].1.ends_with(&format!("\"{name}\": ")))
+    };
+    // The recorded peak of the output being read; 0 where it is no number.
+    let mut peak = 0.0_f64;
     for (k, (a, b)) in want.iter().zip(&got).enumerate() {
+        if is_value_of(k, "peak") {
+            peak = a.1.parse::<f64>().map_or(0.0, f64::abs);
+        } else if a.1.contains("peak") {
+            peak = 0.0;
+        }
         if a == b {
             continue;
         }
@@ -7335,7 +7355,13 @@ fn same_but_for_the_last_digits(expected: &str, actual: &str) -> Result<(), Stri
             && match (a.1.parse::<f64>(), b.1.parse::<f64>()) {
                 (Ok(x), Ok(y)) => {
                     let gap = (x - y).abs();
-                    gap <= ABSOLUTE_TOLERANCE || gap <= RELATIVE_TOLERANCE * x.abs().max(y.abs())
+                    let own = x.abs().max(y.abs());
+                    let scale = if is_value_of(k, "dc") {
+                        own.max(peak)
+                    } else {
+                        own
+                    };
+                    gap <= ABSOLUTE_TOLERANCE || gap <= RELATIVE_TOLERANCE * scale
                 }
                 _ => false,
             };
@@ -7424,6 +7450,38 @@ fn another_platform_may_differ_in_last_digits_and_rounding_residues() {
     assert!(
         same_but_for_the_last_digits(recorded, recorded.replace("lufs", "lra").as_str()).is_err()
     );
+}
+
+/// What Linux x86_64 printed for `check_reinit_single` on 2026-12-23, and what
+/// the rule must still refuse.
+#[test]
+fn a_mean_is_judged_against_the_peak_of_its_output() {
+    let differs = |recorded: &str, from: &str, to: &str| {
+        assert!(recorded.contains(from), "{from} is not in {recorded}");
+        same_but_for_the_last_digits(recorded, &recorded.replace(from, to)).is_err()
+    };
+    let text = "# out0: peak=0.5 rms=0.3518963725057105 dc=0.022401833408366656 finite=yes";
+    let json = "\"peak\": 0.5,\n\"rms\": 0.3518963725057105,\n\"dc\": 0.022401833408366656,";
+    for recorded in [text, json] {
+        assert!(!differs(
+            recorded,
+            "0.022401833408366656",
+            "0.022401833379262825"
+        ));
+        // A mean off by more than 1e-9 of the peak.
+        assert!(differs(recorded, "0.022401833408366656", "0.022401834"));
+        // The other numbers keep their own scale: 1.3e-9 of the RMS.
+        assert!(differs(
+            recorded,
+            "0.3518963725057105",
+            "0.3518963729631758"
+        ));
+    }
+    // The peak is that of the same output, not of the one before.
+    let two = "# out0: peak=0.5 dc=0\n# out1: peak=0.001 dc=0.0001";
+    assert!(differs(two, "dc=0.0001", "dc=0.0001000001"));
+    let none = "# out0: peak=0.5 dc=0\n# out1: peak=inf dc=0.0001";
+    assert!(differs(none, "dc=0.0001", "dc=0.0001000001"));
 }
 
 #[test]
