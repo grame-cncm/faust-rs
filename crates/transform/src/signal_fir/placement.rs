@@ -223,10 +223,15 @@ pub(super) fn analyze_signal_sharing(
 /// The owner of a signal is the `Clocked(clock, y)` annotation whose payload
 /// `y` reaches it, identified by `clock`, the same for every held value of one
 /// block. A signal reached from two owners, or from outside every payload (the
-/// roots, a block's clock), has none. Neither do the operands of a block-rate
-/// table write, which is made before the sample loop. Worklist: a signal's
-/// owner changes at most three times (unset, one owner, none, table write), so
-/// each edge is walked at most three times.
+/// roots), has none.
+///
+/// The operands of what is computed before the sample loop have none either: a
+/// block-rate table write, and a `Block` value without owner. This holds
+/// through the `Clocked` annotations below it, which every input of a block
+/// carries: a lazy operand would be read before its guard computes it.
+///
+/// Worklist: a signal's owner changes at most three times (unset, one owner,
+/// none, hoisted), so each edge is walked at most three times.
 pub(super) fn guard_exclusive_block_signals(
     arena: &TreeArena,
     roots: &[SigId],
@@ -236,17 +241,17 @@ pub(super) fn guard_exclusive_block_signals(
     enum Owner {
         Payload(SigId),
         Shared,
-        /// Read by a block-rate table write: no `Clocked` below it gives the
-        /// signal back to a payload.
-        TableWrite,
+        /// Read by a statement made before the sample loop: no `Clocked` below
+        /// it gives the signal back to a payload.
+        Hoisted,
     }
     let mut owners: HashMap<SigId, Owner> = HashMap::new();
     let mut pending: Vec<(SigId, Owner)> = roots.iter().map(|&r| (r, Owner::Shared)).collect();
     while let Some((sig, reached)) = pending.pop() {
         let owner = match owners.get(&sig) {
             None => reached,
-            Some(&known) if known == reached || known == Owner::TableWrite => continue,
-            Some(_) if reached == Owner::TableWrite => reached,
+            Some(&known) if known == reached || known == Owner::Hoisted => continue,
+            Some(_) if reached == Owner::Hoisted => reached,
             Some(Owner::Shared) => continue,
             Some(_) => Owner::Shared,
         };
@@ -255,12 +260,16 @@ pub(super) fn guard_exclusive_block_signals(
             SigMatch::Clocked(clock, y) => Some((clock, y)),
             _ => None,
         };
-        let block_write = matches!(match_sig(arena, sig), SigMatch::WrTbl(..))
-            && sig_types.get(&sig).map(SigType::variability) == Some(Variability::Block);
+        let is_block = sig_types.get(&sig).map(SigType::variability) == Some(Variability::Block);
+        // `Clocked` computes nothing: without owner, it still opens its payload.
+        let hoisted = owner == Owner::Hoisted
+            || is_block
+                && (matches!(match_sig(arena, sig), SigMatch::WrTbl(..))
+                    || owner == Owner::Shared && payload.is_none());
         if let Some(node) = arena.node(sig) {
             for &child in node.children.as_slice() {
                 let child_owner = match payload {
-                    _ if block_write || owner == Owner::TableWrite => Owner::TableWrite,
+                    _ if hoisted => Owner::Hoisted,
                     Some((clock, y)) if child == y => Owner::Payload(clock),
                     _ => owner,
                 };

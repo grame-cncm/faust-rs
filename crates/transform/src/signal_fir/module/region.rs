@@ -100,6 +100,12 @@ impl RegionCache {
         self.parents.push(Some(parent));
     }
 
+    /// Scope that encloses the open scope `depth`; `None` for scope zero. It is
+    /// always an outer one: `parent_of(depth) < Some(depth)`.
+    pub(super) fn parent_of(&self, depth: usize) -> Option<usize> {
+        self.parents[depth]
+    }
+
     pub(super) fn close_child(&mut self) {
         assert!(
             self.scopes.len() > 1,
@@ -331,6 +337,7 @@ mod tests {
 
         assert_eq!(cache.get_at(2, in_root), Some(root_value));
         assert_eq!(cache.get_at(2, in_sibling), None);
+        assert_eq!(cache.parent_of(2), Some(0));
         cache.close_child();
         assert_eq!(cache.get_at(1, in_sibling), Some(sibling_value));
     }

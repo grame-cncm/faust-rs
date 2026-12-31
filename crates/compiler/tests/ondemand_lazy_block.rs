@@ -400,6 +400,85 @@ fn counted_upsampled_and_decimated_domains_are_not_lazy() {
     );
 }
 
+/// Clocks and a counter for the nested blocks below. `T` is 1, 2, 3, ...
+const NESTED: &str = r#"
+    m = hslider("m", 60, 0, 127, 1);
+    T = +(1) ~ _;
+    clk = T % 4 == 1;
+"#;
+
+/// Checks the prologue contract of `process` in scalar and vector mode, and
+/// that `-ec` accepts it; returns the scalar counts.
+fn check_nested(process: &str) -> Prologues {
+    let source = format!("{NESTED}\nprocess = {process};");
+    let compile = |compiler: Compiler| {
+        compiler
+            .compile_source_to_fir_with_lane(
+                "ondemand_lazy_block",
+                &source,
+                SignalFirLane::TransformFastLane,
+            )
+            .unwrap_or_else(|error| panic!("`{process}` must compile: {error}"))
+    };
+    for loop_variant in [0, 1] {
+        let fir = compile(Compiler::new().with_compute_mode(ComputeMode::Vector {
+            vec_size: 32,
+            loop_variant,
+        }));
+        check_prologues(&fir.store, fir.module);
+    }
+    compile(Compiler::new().with_control_rate_mode(ControlRateMode::External));
+    let fir = compile(Compiler::new());
+    check_prologues(&fir.store, fir.module)
+}
+
+/// Renders `process` and compares each frame with `expected(frame)`.
+fn assert_nested_samples(process: &str, expected: impl Fn(usize) -> f32) {
+    let out = render_source(&format!("{NESTED}\nprocess = {process};"), 512);
+    let expected: Vec<f32> = (0..out.len()).map(expected).collect();
+    assert_eq!(out, expected, "`{process}`");
+}
+
+#[test]
+fn a_counted_or_decimated_block_uses_the_prologue_of_the_guard_around_it() {
+    // `r` is lazy in the outer guard. The inner block has no prologue: its own
+    // block-rate values were hoisted before the sample loop, where they read
+    // `r` before it existed ("use of undeclared variable 'fSlowOD0'").
+    let two_levels = "(clk, m) : ondemand(\\(r).((2, r, r + 1) : ondemand(*)))";
+    let counts = check_nested(two_levels);
+    assert_eq!(counts.prologues, 1, "the outer guard has the only prologue");
+    assert_nested_samples(two_levels, |_| 60.0 * 61.0);
+
+    // `downsampling` fires at the first tick of the outer guard, then once in
+    // two; a boolean guard inside keeps a prologue of its own.
+    check_nested("(clk, m) : ondemand(\\(r).((2, r, r + 1) : downsampling(*)))");
+    let three_levels = "(clk, m, T) : ondemand(\\(r, t).((2, r, r + 1, t) : ondemand(\\(i, j, t).
+        ((t > 100, i, j) : ondemand(*)))))";
+    check_nested(three_levels);
+    // The guards fire at T = 1, 5, 9, ...: the first one above 100 is T = 101.
+    assert_nested_samples(
+        three_levels,
+        |frame| {
+            if frame >= 100 { 60.0 * 61.0 } else { 0.0 }
+        },
+    );
+}
+
+#[test]
+fn the_operands_of_a_hoisted_value_are_hoisted() {
+    // `r + 1` is read by the payload of the outer guard and by the clock of
+    // the inner one, so it is computed before the sample loop. Its operand
+    // `r`, an input of the outer guard, is `Clocked` there: it was still taken
+    // for a value of that guard only, and computed in it, too late.
+    let process = "(clk, m, T) : ondemand(\\(r, t).(((t > r + 1, t) : ondemand(_)) + t * (r + 1)))";
+    check_nested(process);
+    assert_nested_samples(process, |frame| {
+        let t = frame - frame % 4 + 1; // the last fire of the outer guard
+        let held = if t > 61 { t } else { 0 };
+        (held + t * 61) as f32
+    });
+}
+
 #[test]
 fn external_control_keeps_the_block_rate_hoisting() {
     // Under `-ec` the control section moves to control() (plan, D3).
@@ -434,13 +513,13 @@ fn vector_mode_gets_the_same_prologue() {
 
 /// Renders `frames` samples of a one-output program in the interpreter.
 fn render(process: &str, frames: usize) -> Vec<f32> {
+    render_source(&source(process), frames)
+}
+
+fn render_source(source: &str, frames: usize) -> Vec<f32> {
     let fbc = Compiler::new()
-        .compile_source_to_interp(
-            "ondemand_lazy_block",
-            &source(process),
-            &InterpOptions::default(),
-        )
-        .unwrap_or_else(|error| panic!("`{process}` must compile: {error}"));
+        .compile_source_to_interp("ondemand_lazy_block", source, &InterpOptions::default())
+        .unwrap_or_else(|error| panic!("`{source}` must compile: {error}"));
     let mut reader = std::io::Cursor::new(fbc);
     let mut factory = read_fbc::<f32>(&mut reader).expect("bytecode");
     let mut instance = FbcDspInstance::new(&mut factory);

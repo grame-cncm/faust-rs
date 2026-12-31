@@ -385,3 +385,22 @@ costs about 3 points more than with 0.2.3. Two call sites pass a constant `x`:
 - Compile cost: the basket A/B gives 0.93–1.03, and the light body compiles in
   3.48 s instead of 3.75 s.
 
+### 8.5 Operands of a hoisted value (2026-12-31)
+
+A program could be refused with `use of undeclared variable 'iSlowOD0'`: a value
+hoisted before the loop read a lazy one, which its guard computes later. Two
+causes, each with its test in `ondemand_lazy_block.rs`:
+
+- **A counted or decimated block inside a boolean guard.** It has no prologue, so
+  its values were hoisted, while their operands could be lazy in the guard around
+  it. `lazy_block_slot` now looks outwards, along the cache scopes the operands
+  come from, for the nearest boolean guard. D2 is unchanged for a `downsampling`
+  that no boolean guard encloses.
+- **A value with several owners.** It is hoisted, but an operand of it that is an
+  input of a block is under a `Clocked` annotation, which gave that operand an
+  owner again. `guard_exclusive_block_signals` now hoists the operands of any
+  hoisted value, as it did for those of a block-rate table write.
+
+Together they give the invariant: a statement made before the sample loop reads no
+lazy value. The first makes the block of an operand the block of its reader or one
+around it; the second makes `guard_exclusive` closed under operands.

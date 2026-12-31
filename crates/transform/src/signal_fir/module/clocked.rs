@@ -84,8 +84,10 @@
 //! hoisted form; the prologue's operands are `Konst`/`Block` values hoisted
 //! before the loop or earlier entries of the same prologue, so its order (the
 //! materialization order) is valid. Integer `ondemand` and `upsampling`
-//! (counted loops) and `downsampling` keep the hoisting, as does external
-//! control (`-ec`). Plan: `porting/ondemand-block-rate-in-domain-analysis-and-plan-2026-10-17-en.md`;
+//! (counted loops) and `downsampling` have no prologue: a value of theirs goes
+//! to the prologue of the nearest boolean guard around them, which may hold its
+//! operands, and is hoisted when there is none. External control (`-ec`) keeps
+//! the hoisting. Plan: `porting/ondemand-block-rate-in-domain-analysis-and-plan-2026-10-17-en.md`;
 //! registry: DIFF-BEH-024.
 use crate::signal_fir::FirId;
 use crate::signal_fir::FirType;
@@ -874,27 +876,35 @@ impl<'a> SignalToFirLower<'a> {
     }
 
     /// Index (into `open_domains`) of the block whose lazy prologue receives
-    /// the `Block` value `sig` lowered now: the effective block, when it is a
-    /// boolean `ondemand` guard, control is internal, and only that block's
-    /// payload reaches `sig` (`PlacementInfo::guard_exclusive`). `None` keeps
-    /// the hoisting.
+    /// the `Block` value `sig` lowered now: the effective block, or the
+    /// nearest block around it, that is a boolean `ondemand` guard, when
+    /// control is internal and only one block's payload reaches `sig`
+    /// (`PlacementInfo::guard_exclusive`). `None` keeps the hoisting.
+    ///
+    /// The search goes outwards because the operands of `sig` may already be
+    /// lazy in that outer guard: hoisted before the loop from a counted or
+    /// decimated block nested in it, `sig` would read them before they exist.
+    /// It follows the scopes `sig`'s operands are visible from
+    /// ([`super::region::RegionCache::parent_of`]), not the opening order.
     pub(super) fn lazy_block_slot(&self, sig: SigId) -> Option<usize> {
         if self.control_rate_mode.is_external() || !self.placement.guard_exclusive.contains(&sig) {
             return None;
         }
         let clocked = self.clocked.as_ref()?;
-        let depth = self
-            .regions
-            .redirect_depth()
-            .unwrap_or_else(|| self.regions.child_depth());
-        let slot = depth.checked_sub(1)?;
-        let domain = *clocked.open_domains.get(slot)?;
-        let bool_guard = clocked.open_loops.get(slot)?.is_none()
-            && clocked
-                .domains
-                .get(domain)
-                .is_some_and(|d| matches!(d.kind, propagate::ClockDomainKind::OnDemand));
-        bool_guard.then_some(slot)
+        let mut depth = self.regions.effective_depth();
+        while let Some(slot) = depth.checked_sub(1) {
+            let domain = *clocked.open_domains.get(slot)?;
+            let bool_guard = clocked.open_loops.get(slot)?.is_none()
+                && clocked
+                    .domains
+                    .get(domain)
+                    .is_some_and(|d| matches!(d.kind, propagate::ClockDomainKind::OnDemand));
+            if bool_guard {
+                return Some(slot);
+            }
+            depth = self.cache.parent_of(depth)?;
+        }
+        None
     }
 
     /// Queues `sig`'s value in the lazy prologue of block `slot` and returns
