@@ -149,7 +149,7 @@ pub(crate) fn split(signal: &[f64], asked: &[f64], sr: f64, band: Option<Band>) 
             };
         frames += 1.0;
     }
-    (frames > 0.0).then(|| Noise {
+    (frames > 0.0).then_some(Noise {
         noise: noise / frames,
         whole: whole / frames,
     })

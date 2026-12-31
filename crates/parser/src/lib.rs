@@ -2251,33 +2251,6 @@ fn sort_repair_sequences(sequences: &mut [(usize, String)]) {
     sequences.sort();
 }
 
-#[cfg(test)]
-mod repair_order_tests {
-    use super::sort_repair_sequences;
-
-    #[test]
-    fn shorter_repairs_come_first_and_equal_ones_read_alphabetically() {
-        // lrpar may return no repairs when its 500 ms recovery budget expires.
-        // Exercise our ordering with fixed sequences instead of timing recovery.
-        let mut sequences = vec![
-            (3, "Insert ABS, Shift 2, Insert RPAR".to_owned()),
-            (2, "Insert RPAR, Insert ADD".to_owned()),
-            (3, "Delete 2, Shift ;, Insert RPAR".to_owned()),
-            (2, "Insert RPAR, Delete 2".to_owned()),
-        ];
-        sort_repair_sequences(&mut sequences);
-        assert_eq!(
-            sequences,
-            [
-                (2, "Insert RPAR, Delete 2".to_owned()),
-                (2, "Insert RPAR, Insert ADD".to_owned()),
-                (3, "Delete 2, Shift ;, Insert RPAR".to_owned()),
-                (3, "Insert ABS, Shift 2, Insert RPAR".to_owned()),
-            ]
-        );
-    }
-}
-
 /// The number of decimal digits of `n` minus one: lrpar's `log10 as usize`.
 fn digits(n: usize) -> usize {
     (n as f64).log10() as usize
@@ -3794,5 +3767,32 @@ fn parser_code_for_lex_parse_error(
     match err {
         lrpar::LexParseError::LexError(_) => codes::LEX_INVALID_TOKEN,
         lrpar::LexParseError::ParseError(_) => codes::PARSE_UNEXPECTED_TOKEN,
+    }
+}
+
+#[cfg(test)]
+mod repair_order_tests {
+    use super::sort_repair_sequences;
+
+    #[test]
+    fn shorter_repairs_come_first_and_equal_ones_read_alphabetically() {
+        // lrpar may return no repairs when its 500 ms recovery budget expires.
+        // Exercise our ordering with fixed sequences instead of timing recovery.
+        let mut sequences = vec![
+            (3, "Insert ABS, Shift 2, Insert RPAR".to_owned()),
+            (2, "Insert RPAR, Insert ADD".to_owned()),
+            (3, "Delete 2, Shift ;, Insert RPAR".to_owned()),
+            (2, "Insert RPAR, Delete 2".to_owned()),
+        ];
+        sort_repair_sequences(&mut sequences);
+        assert_eq!(
+            sequences,
+            [
+                (2, "Insert RPAR, Delete 2".to_owned()),
+                (2, "Insert RPAR, Insert ADD".to_owned()),
+                (3, "Delete 2, Shift ;, Insert RPAR".to_owned()),
+                (3, "Insert ABS, Shift 2, Insert RPAR".to_owned()),
+            ]
+        );
     }
 }
