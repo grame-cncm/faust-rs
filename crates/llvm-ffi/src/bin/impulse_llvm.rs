@@ -304,7 +304,10 @@ fn render(factory: *mut llvm_ffi::capi::CFactory, options: &Options) -> Result<S
     if dsp.is_null() {
         return Err("LLVM instance creation failed".to_owned());
     }
-    let mut capture = UiCapture::default();
+    let mut capture = UiCapture {
+        double: options.double,
+        ..UiCapture::default()
+    };
     let mut ui = UIGlue {
         ui_interface: (&mut capture as *mut UiCapture).cast(),
         open_tab_box: None,
@@ -392,6 +395,8 @@ fn render(factory: *mut llvm_ffi::capi::CFactory, options: &Options) -> Result<S
 struct UiCapture {
     buttons: Vec<*mut c_void>,
     soundfiles: Vec<TestSoundfile>,
+    /// Whether the program reads double samples.
+    double: bool,
 }
 
 unsafe extern "C" fn capture_button(ui: *mut c_void, _label: *const c_char, zone: *mut f32) {
@@ -419,7 +424,8 @@ unsafe extern "C" fn capture_soundfile(
         } else {
             CStr::from_ptr(url).to_str().unwrap_or("")
         };
-        let mut soundfile = TestSoundfile::impulse_test_memory_reader(soundfile_part_count(url));
+        let mut soundfile =
+            TestSoundfile::impulse_test_memory_reader(soundfile_part_count(url), capture.double);
         *zone = soundfile.as_mut_ptr();
         capture.soundfiles.push(soundfile);
     }

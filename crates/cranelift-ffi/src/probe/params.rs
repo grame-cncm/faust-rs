@@ -152,6 +152,9 @@ pub struct ControlMap {
     /// so the same in-memory reader the impulse runner installs is installed
     /// here — and owned here, because the DSP holds a bare pointer to it.
     soundfiles: Vec<TestSoundfile>,
+    /// Whether the program reads double samples, which is what the fixtures
+    /// must then hold.
+    double: bool,
 }
 
 /// What writing `requested` to a control does: `applied` is the value the
@@ -203,6 +206,15 @@ pub enum Resolution<'a> {
 }
 
 impl ControlMap {
+    /// An empty map for a program compiled in double precision (`double`) or
+    /// in single.
+    pub(crate) fn for_precision(double: bool) -> Self {
+        Self {
+            double,
+            ..Self::default()
+        }
+    }
+
     /// Every control, ordered by path.
     pub fn iter(&self) -> impl Iterator<Item = &Control> {
         self.controls.values()
@@ -516,6 +528,7 @@ unsafe extern "C" fn add_soundfile(
     map.soundfiles
         .push(TestSoundfile::impulse_test_memory_reader(
             soundfile_part_count(&url),
+            map.double,
         ));
     let fixture = map
         .soundfiles

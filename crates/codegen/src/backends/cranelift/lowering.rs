@@ -1723,15 +1723,12 @@ impl<'a, 'b, 'c> ComputeLowering<'a, 'b, 'c> {
     /// Lowers `LoadSoundfileBuffer { var, chan, part, idx, typ }` →
     /// `((FAUSTFLOAT**)fSoundN->fBuffers)[chan][fSoundN->fOffset[part] + idx]`.
     ///
-    /// The element type is inferred from `typ` (typically `FaustFloat` = `f32`).
-    /// The buffer pointer array uses pointer-sized strides; individual samples
-    /// use the natural stride of the element type.
+    /// The element type is that of `typ`: `FaustFloat` is `f64` in a `-double`
+    /// module, `f32` otherwise. The buffer pointer array uses pointer-sized
+    /// strides; individual samples use the natural stride of the element type.
     ///
-    /// # Note on double precision
-    /// When the host loads a soundfile with `fIsDouble=true`, the buffer
-    /// contains `f64` samples.  The current Cranelift bring-up targets
-    /// `FAUSTFLOAT=float` exclusively; a double-precision path can be added
-    /// when needed.
+    /// As in the code the C++ compiler generates, `fIsDouble` is not looked at:
+    /// the host must give samples in the width of the program.
     fn lower_load_soundfile_buffer(
         &mut self,
         var: &str,

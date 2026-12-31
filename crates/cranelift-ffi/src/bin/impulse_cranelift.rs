@@ -235,7 +235,10 @@ fn run(options: Options) -> Result<String, String> {
     }
     unsafe { initCCraneliftDSPInstance(dsp, SAMPLE_RATE) };
 
-    let mut ui_capture = UiCapture::default();
+    let mut ui_capture = UiCapture {
+        double: options.double,
+        ..UiCapture::default()
+    };
     let mut ui = UIGlue {
         ui_interface: (&mut ui_capture as *mut UiCapture).cast::<c_void>(),
         open_tab_box: None,
@@ -533,6 +536,8 @@ fn normalize(value: f64) -> f64 {
 struct UiCapture {
     button_zones: Vec<*mut c_void>,
     soundfiles: Vec<TestSoundfile>,
+    /// Whether the program reads double samples.
+    double: bool,
 }
 
 unsafe extern "C" fn capture_button(
@@ -566,6 +571,7 @@ unsafe extern "C" fn capture_soundfile(
         .soundfiles
         .push(TestSoundfile::impulse_test_memory_reader(
             soundfile_part_count(url),
+            capture.double,
         ));
     let soundfile = capture
         .soundfiles

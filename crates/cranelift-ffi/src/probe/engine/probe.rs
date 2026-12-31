@@ -100,7 +100,7 @@ impl Probe {
 
         // Discovery must happen after init: zones are only bound once the
         // instance owns its DSP struct.
-        let mut controls = ControlMap::default();
+        let mut controls = ControlMap::for_precision(factory.double);
         let mut glue = controls.glue();
         // SAFETY: a live instance and a valid glue table.
         unsafe { dsp.build_user_interface(&mut glue) };

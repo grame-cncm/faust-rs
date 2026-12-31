@@ -539,7 +539,7 @@ fn a_soundfile_reads_the_host_soundfile() {
         .clone();
     let mut instance = factory.create_instance().expect("instance");
     instance.init(44_100);
-    let mut sound = TestSoundfile::impulse_test_memory_reader(1);
+    let mut sound = TestSoundfile::impulse_test_memory_reader(1, true);
     // SAFETY: `sound` outlives every compute of `instance`.
     assert!(unsafe { instance.set_pointer_field(&soundfile, sound.as_mut_ptr()) });
     let input: Vec<f64> = (0..8).map(f64::from).collect();

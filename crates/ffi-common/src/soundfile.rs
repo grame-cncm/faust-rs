@@ -13,6 +13,10 @@
 //! `fBuffers` holds the real channels only (`fChannels` pointers), as the C++
 //! `Soundfile` does since channels stopped being duplicated up to `MAX_CHAN`:
 //! the generated code reads channel `chan % fChannels`.
+//!
+//! The samples have the width of the program, as those of the C++
+//! `TestMemoryReader` under `fIsDouble`: the generated code reads `fBuffers`
+//! at its own `FAUSTFLOAT` and never looks at `fIsDouble`.
 
 use std::ffi::c_void;
 
@@ -38,14 +42,32 @@ pub struct TestSoundfile {
     #[allow(dead_code)]
     pub(crate) offsets: Vec<i32>,
     #[allow(dead_code)]
-    pub(crate) channel_ptrs: Vec<*mut f64>,
+    pub(crate) channel_ptrs: Vec<*mut c_void>,
     #[allow(dead_code)]
-    pub(crate) buffers: Vec<Vec<f64>>,
+    pub(crate) buffers: Samples,
+}
+
+/// The samples of each channel, in the width of the program.
+#[derive(Debug)]
+pub(crate) enum Samples {
+    Single(Vec<Vec<f32>>),
+    Double(Vec<Vec<f64>>),
+}
+
+impl Samples {
+    fn channel_ptrs(&mut self) -> Vec<*mut c_void> {
+        match self {
+            Self::Single(channels) => channels.iter_mut().map(|c| c.as_mut_ptr().cast()).collect(),
+            Self::Double(channels) => channels.iter_mut().map(|c| c.as_mut_ptr().cast()).collect(),
+        }
+    }
 }
 
 impl TestSoundfile {
+    /// The fixture of a resource of `num_real_parts` parts, for a program
+    /// compiled in double precision (`double`) or in single.
     #[must_use]
-    pub fn impulse_test_memory_reader(num_real_parts: usize) -> Self {
+    pub fn impulse_test_memory_reader(num_real_parts: usize, double: bool) -> Self {
         const SOUND_CHAN: usize = 2;
         const SOUND_LENGTH: usize = 4096;
         const SOUND_SR: i32 = 44100;
@@ -86,10 +108,14 @@ impl TestSoundfile {
             }
         }
 
-        let mut channel_ptrs: Vec<*mut f64> = buffers
-            .iter_mut()
-            .map(|channel| channel.as_mut_ptr())
-            .collect();
+        // computed in double and rounded once, as the C++ reader does
+        let mut buffers = if double {
+            Samples::Double(buffers)
+        } else {
+            let rounded = |channel: Vec<f64>| channel.into_iter().map(|x| x as f32).collect();
+            Samples::Single(buffers.into_iter().map(rounded).collect())
+        };
+        let mut channel_ptrs = buffers.channel_ptrs();
 
         let raw = Box::new(RawSoundfile {
             buffers: channel_ptrs.as_mut_ptr().cast::<c_void>(),
@@ -98,7 +124,7 @@ impl TestSoundfile {
             offsets: offsets.as_mut_ptr(),
             channels: SOUND_CHAN as i32,
             parts: real_parts as i32,
-            is_double: true,
+            is_double: double,
         });
 
         Self {
@@ -148,14 +174,38 @@ mod tests {
 
     #[test]
     fn test_soundfile_holds_real_channels_only() {
-        let mut sf = TestSoundfile::impulse_test_memory_reader(2);
-        assert_eq!(sf.lengths[0], 4096);
-        assert_eq!(sf.offsets[1], 4096);
-        assert_eq!(sf.raw.channels, 2);
-        assert_eq!(sf.channel_ptrs.len(), 2);
-        assert_eq!(sf.channel_ptrs[0], sf.buffers[0].as_mut_ptr());
-        assert_eq!(sf.channel_ptrs[1], sf.buffers[1].as_mut_ptr());
+        for double in [false, true] {
+            let mut sf = TestSoundfile::impulse_test_memory_reader(2, double);
+            assert_eq!(sf.lengths[0], 4096);
+            assert_eq!(sf.offsets[1], 4096);
+            assert_eq!(sf.raw.channels, 2);
+            assert_eq!(sf.channel_ptrs.len(), 2);
+            assert_eq!(sf.channel_ptrs, sf.buffers.channel_ptrs());
+            assert_eq!(sf.raw.buffers, sf.channel_ptrs.as_mut_ptr().cast());
+        }
+    }
+
+    #[test]
+    fn test_soundfile_has_the_width_of_the_program() {
+        let exact = |part: usize, chan: usize, sample: usize| {
+            (part as f64 + chan as f64 + 2.0 * std::f64::consts::PI * sample as f64 / 4096.0).sin()
+        };
+        let single = TestSoundfile::impulse_test_memory_reader(2, false);
+        let double = TestSoundfile::impulse_test_memory_reader(2, true);
+        assert!(!single.raw.is_double);
+        assert!(double.raw.is_double);
+        let (Samples::Single(s), Samples::Double(d)) = (&single.buffers, &double.buffers) else {
+            panic!("the samples do not have the width asked for");
+        };
+        for chan in 0..2 {
+            for sample in 0..4096 {
+                let part_1 = 4096 + sample;
+                assert_eq!(d[chan][part_1], exact(1, chan, sample));
+                assert_eq!(s[chan][part_1], exact(1, chan, sample) as f32);
+            }
+        }
         // Distinct per-channel content, so a missing wrap cannot pass unseen.
-        assert_ne!(sf.buffers[0][1], sf.buffers[1][1]);
+        assert_ne!(s[0][1], s[1][1]);
+        assert_ne!(d[0][1], d[1][1]);
     }
 }
