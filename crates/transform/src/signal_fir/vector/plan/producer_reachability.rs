@@ -47,13 +47,19 @@ impl PlanReachability {
         self.bit(self.index[&from], self.index[&to])
     }
 
+    /// Adds the edge `from -> to`, which must close no cycle: `to` does not
+    /// reach `from`.
+    ///
+    /// The rows are transitively closed, so a source that already reaches `to`
+    /// has all of its row: skipping it bounds the row updates by the number of
+    /// loop pairs, however many edges are added.
     pub(super) fn add_edge(&mut self, from: u64, to: u64) {
         let from = self.index[&from];
         let to = self.index[&to];
         let mut additions = self.rows[to].clone();
         set_bit(&mut additions, to);
         for source in 0..self.rows.len() {
-            if source == from || self.bit(source, from) {
+            if (source == from || self.bit(source, from)) && !self.bit(source, to) {
                 or_bits(&mut self.rows[source], &additions);
             }
         }

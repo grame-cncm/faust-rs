@@ -431,6 +431,9 @@ impl<'a> FusionContext<'a> {
                     })
                 })
                 .collect::<Vec<_>>();
+            // The paths of all pairs overlap: gather them in one bitset, so that
+            // each loop is inserted once.
+            let mut paths = vec![0_u64; reachability.words()];
             for effect_loop in effect_users {
                 component.members.insert(effect_loop);
                 for &owner_loop in &carrier_owners {
@@ -454,11 +457,12 @@ impl<'a> FusionContext<'a> {
                     let mut backward = reverse_rows[end_index].clone();
                     set_bit(&mut backward, end_index);
                     and_bits(&mut path, &backward);
-                    component
-                        .members
-                        .extend(set_bit_indices(&path).map(|index| loop_ids[index]));
+                    or_bits(&mut paths, &path);
                 }
             }
+            component
+                .members
+                .extend(set_bit_indices(&paths).map(|index| loop_ids[index]));
         }
         changed |= previous
             != (

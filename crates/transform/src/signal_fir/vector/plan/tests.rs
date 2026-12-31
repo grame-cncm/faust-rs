@@ -544,3 +544,42 @@ fn zero_chunk_size_is_rejected_before_plan_construction() {
         Err(VectorPlanBuildError::VecSizeZero)
     );
 }
+
+/// The incremental closure skips the sources that already reach the target of
+/// an edge. It must stay the closure computed afresh, redundant edges included.
+#[test]
+fn incremental_reachability_equals_the_closure_computed_afresh() {
+    use super::producer_reachability::PlanReachability;
+
+    // Two words per row, and loop ids that are not their indices.
+    let loops = (0..70).map(|index| 3 * index + 5).collect::<Vec<u64>>();
+    let mut random = 1_u64;
+    let mut pick = || {
+        random = random
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        loops[usize::try_from((random >> 33) % 70).unwrap()]
+    };
+    let mut edges = BTreeSet::new();
+    let mut closure = PlanReachability::new(&loops, &edges);
+    let (mut added, mut redundant) = (0, 0);
+    for _ in 0..600 {
+        let (from, to) = (pick(), pick());
+        if from == to || closure.reaches(to, from) {
+            continue;
+        }
+        added += 1;
+        redundant += usize::from(closure.reaches(from, to));
+        edges.insert(LoopEdge {
+            consumer: to,
+            dependency: from,
+        });
+        closure.add_edge(from, to);
+        assert_eq!(
+            closure.rows,
+            PlanReachability::new(&loops, &edges).rows,
+            "after {added} edges, the last one {from} -> {to}"
+        );
+    }
+    assert!(added > 200 && redundant > 50, "{added} edges, {redundant}");
+}
