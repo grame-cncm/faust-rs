@@ -41,8 +41,17 @@ extern "C" {
 #define exp10 __exp10
 #endif
 
-static inline FAUST_UNUSED int faustmini(int a, int b) { return (a < b) ? a : b; }
+#ifndef FAUSTMAXI
+#define FAUSTMAXI
 static inline FAUST_UNUSED int faustmaxi(int a, int b) { return (a > b) ? a : b; }
+static inline FAUST_UNUSED int faustmini(int a, int b) { return (a < b) ? a : b; }
+#endif
+#ifndef FAUST_INT_WRAP
+#define FAUST_INT_WRAP
+static inline FAUST_UNUSED int faust_wrap_add(int a, int b) { return (int)(((uint32_t)a) + ((uint32_t)b)); }
+static inline FAUST_UNUSED int faust_wrap_sub(int a, int b) { return (int)(((uint32_t)a) - ((uint32_t)b)); }
+static inline FAUST_UNUSED int faust_wrap_mul(int a, int b) { return (int)(((uint32_t)a) * ((uint32_t)b)); }
+#endif
 
 
 typedef struct {
@@ -62,7 +71,8 @@ void deletemydsp(mydsp* dsp) {
 }
 
 void metadatamydsp(MetaGlue* m) {
-    m->declare(m->metaInterface, "faust-rs", "module-first c backend prototype");
+    m->declare(m->metaInterface, "filename", "mydsp.dsp");
+    m->declare(m->metaInterface, "name", "mydsp");
 }
 
 int getSampleRatemydsp(mydsp* RESTRICT dsp) {
@@ -118,8 +128,8 @@ void buildUserInterfacemydsp(mydsp* dsp, UIGlue* ui_interface) {
 void computemydsp(mydsp* dsp, int count, FAUSTFLOAT** RESTRICT inputs, FAUSTFLOAT** RESTRICT outputs) {
     FAUSTFLOAT* output0 = outputs[0];
     for (int i0 = 0; i0 < count; i0 = i0 + 1) {
-        dsp->fPhase = (((dsp->fPhase + (dsp->fFreq / 48000.0)) >= 1.0) ? ((dsp->fPhase + (dsp->fFreq / 48000.0)) - 1.0) : (dsp->fPhase + (dsp->fFreq / 48000.0)));
-        output0[i0] = (dsp->fGain * sin((6.283185307179586 * (((dsp->fPhase + (dsp->fFreq / 48000.0)) >= 1.0) ? ((dsp->fPhase + (dsp->fFreq / 48000.0)) - 1.0) : (dsp->fPhase + (dsp->fFreq / 48000.0))))));
+        dsp->fPhase = (((dsp->fPhase + ((double)(dsp->fFreq)) / 48000.0) >= 1.0) ? (dsp->fPhase + ((double)(dsp->fFreq)) / 48000.0 - 1.0) : (dsp->fPhase + ((double)(dsp->fFreq)) / 48000.0));
+        output0[i0] = ((FAUSTFLOAT)((((double)(dsp->fGain)) * sin((6.283185307179586 * (((dsp->fPhase + ((double)(dsp->fFreq)) / 48000.0) >= 1.0) ? (dsp->fPhase + ((double)(dsp->fFreq)) / 48000.0 - 1.0) : (dsp->fPhase + ((double)(dsp->fFreq)) / 48000.0)))))));
     }
 }
 

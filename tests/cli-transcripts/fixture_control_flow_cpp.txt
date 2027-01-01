@@ -34,6 +34,13 @@ Compilation options: -lang cpp -single
 #define RESTRICT __restrict__
 #endif
 
+#ifndef FAUST_INT_WRAP
+#define FAUST_INT_WRAP
+inline int faust_wrap_add(int a, int b) { return int((unsigned int)a + (unsigned int)b); }
+inline int faust_wrap_sub(int a, int b) { return int((unsigned int)a - (unsigned int)b); }
+inline int faust_wrap_mul(int a, int b) { return int((unsigned int)a * (unsigned int)b); }
+#endif
+
 
 class control_flow : public dsp {
 private:
@@ -95,11 +102,11 @@ public:
         FAUSTFLOAT* output0 = outputs[0];
         int acc = 0;
         for (int i0 = 0; i0 < count; ++i0) {
-            acc = (acc + fMode);
-            if (input0[i0] > 0.0) {
-                fMode = ((input0[i0] > 0.0) ? 1 : 2);
+            acc = faust_wrap_add(acc, fMode);
+            if (((double)(input0[i0])) > 0.0) {
+                fMode = ((((double)(input0[i0])) > 0.0) ? 1 : 2);
             }
-            if (input0[i0] > 0.0) {
+            if (((double)(input0[i0])) > 0.0) {
                 (void)(input0[i0]);
             }
             else {
@@ -115,7 +122,7 @@ public:
                 break;
             }
             default: {
-                output0[i0] = std::fabs(((double)(input0[i0])));
+                output0[i0] = ((FAUSTFLOAT)(std::fabs(((double)(input0[i0])))));
             }
             }
         }

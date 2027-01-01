@@ -34,6 +34,13 @@ Compilation options: -lang cpp -single
 #define RESTRICT __restrict__
 #endif
 
+#ifndef FAUST_INT_WRAP
+#define FAUST_INT_WRAP
+inline int faust_wrap_add(int a, int b) { return int((unsigned int)a + (unsigned int)b); }
+inline int faust_wrap_sub(int a, int b) { return int((unsigned int)a - (unsigned int)b); }
+inline int faust_wrap_mul(int a, int b) { return int((unsigned int)a * (unsigned int)b); }
+#endif
+
 
 class mydsp : public dsp {
 private:
@@ -99,8 +106,8 @@ public:
     virtual void compute(int count, FAUSTFLOAT** RESTRICT inputs, FAUSTFLOAT** RESTRICT outputs) {
         FAUSTFLOAT* output0 = outputs[0];
         for (int i0 = 0; i0 < count; ++i0) {
-            fPhase = (((fPhase + (fFreq / 48000.0)) >= 1.0) ? ((fPhase + (fFreq / 48000.0)) - 1.0) : (fPhase + (fFreq / 48000.0)));
-            output0[i0] = (fGain * std::sin((6.283185307179586 * (((fPhase + (fFreq / 48000.0)) >= 1.0) ? ((fPhase + (fFreq / 48000.0)) - 1.0) : (fPhase + (fFreq / 48000.0))))));
+            fPhase = (((fPhase + ((double)(fFreq)) / 48000.0) >= 1.0) ? (fPhase + ((double)(fFreq)) / 48000.0 - 1.0) : (fPhase + ((double)(fFreq)) / 48000.0));
+            output0[i0] = ((FAUSTFLOAT)((((double)(fGain)) * std::sin((6.283185307179586 * (((fPhase + ((double)(fFreq)) / 48000.0) >= 1.0) ? (fPhase + ((double)(fFreq)) / 48000.0 - 1.0) : (fPhase + ((double)(fFreq)) / 48000.0)))))));
         }
     }
 };

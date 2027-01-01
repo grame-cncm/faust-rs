@@ -1,18 +1,117 @@
-{
-	"name": "rec",
-	"filename": "rec.dsp",
-	"version": "0.11.3",
-	"compile_options": "-single",
-	"include_pathnames": ["target/cli-transcript-inputs","/Users/letz/Developpements/RUST/faust-rs/target/share/faust","/usr/local/share/faust","/usr/share/faust"],
-	"size": 20,
-	"inputs": 1,
-	"outputs": 1,
-	"meta": [],
-	"ui": [ 
-		{
-			"type": "vgroup",
-			"label": "rec",
-			"items": []
-		}
-	]
-}EXIT=0
+/* ------------------------------------------------------------
+name: "rec"
+Code generated with Faust 0.11.3 (https://faust.grame.fr)
+Compilation options: -lang cpp -single
+------------------------------------------------------------ */
+
+#ifndef  __mydsp_H__
+#define  __mydsp_H__
+
+#ifndef FAUSTFLOAT
+#define FAUSTFLOAT float
+#endif
+
+#include <algorithm>
+#include <cstddef>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <exception>
+#include <new>
+
+#ifndef FAUSTCLASS
+#define FAUSTCLASS mydsp
+#endif
+
+#ifdef __APPLE__
+#define exp10f __exp10f
+#define exp10 __exp10
+#endif
+
+#if defined(_WIN32)
+#define RESTRICT __restrict
+#else
+#define RESTRICT __restrict__
+#endif
+
+#ifndef FAUST_INT_WRAP
+#define FAUST_INT_WRAP
+inline int faust_wrap_add(int a, int b) { return int((unsigned int)a + (unsigned int)b); }
+inline int faust_wrap_sub(int a, int b) { return int((unsigned int)a - (unsigned int)b); }
+inline int faust_wrap_mul(int a, int b) { return int((unsigned int)a * (unsigned int)b); }
+#endif
+
+
+class mydsp : public dsp {
+private:
+    int fSampleRate;
+    float fRec0[4];
+public:
+    mydsp() {
+    }
+
+    mydsp(const mydsp&) = default;
+
+    virtual ~mydsp() = default;
+
+    mydsp& operator=(const mydsp&) = default;
+
+    virtual int getNumInputs() {
+        return 1;
+    }
+    virtual int getNumOutputs() {
+        return 1;
+    }
+    static void classInit(int sample_rate) {
+        (void)sample_rate;
+    }
+    virtual int getSampleRate() {
+        return fSampleRate;
+    }
+    virtual void init(int sample_rate) {
+        classInit(sample_rate);
+        instanceInit(sample_rate);
+    }
+    virtual void instanceInit(int sample_rate) {
+        instanceConstants(sample_rate);
+        instanceResetUserInterface();
+        instanceClear();
+    }
+    virtual mydsp* clone() {
+        return new mydsp(*this);
+    }
+    virtual void metadata(Meta* m) {
+        (void)m;
+        m->declare("compile_options", "-lang cpp -single");
+        m->declare("filename", "rec.dsp");
+        m->declare("name", "rec");
+    }
+    virtual void instanceConstants(int sample_rate) {
+        fSampleRate = sample_rate;
+    }
+    virtual void instanceResetUserInterface() {
+    }
+    virtual void instanceClear() {
+        for (int lRec0 = 0; lRec0 < 4; ++lRec0) {
+            fRec0[lRec0] = 0.0f;
+        }
+    }
+    virtual void buildUserInterface(UI* ui_interface) {
+        ui_interface->openVerticalBox("rec");
+        ui_interface->closeBox();
+    }
+    virtual void compute(int count, FAUSTFLOAT** RESTRICT inputs, FAUSTFLOAT** RESTRICT outputs) {
+        FAUSTFLOAT* input0 = inputs[0];
+        FAUSTFLOAT* output0 = outputs[0];
+        for (int i0 = 0; i0 < count; ++i0) {
+            fRec0[0] = (((float)(input0[i0])) + 0.5f * fRec0[1]);
+            output0[i0] = ((FAUSTFLOAT)(fRec0[3]));
+            for (int jRec1 = 3; jRec1 > 0; jRec1 = jRec1 + -1) {
+                fRec0[jRec1] = fRec0[faust_wrap_sub(jRec1, 1)];
+            }
+        }
+    }
+};
+
+#endif
+EXIT=0

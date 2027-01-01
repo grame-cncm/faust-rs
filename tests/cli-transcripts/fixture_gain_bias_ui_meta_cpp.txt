@@ -34,6 +34,13 @@ Compilation options: -lang cpp -single
 #define RESTRICT __restrict__
 #endif
 
+#ifndef FAUST_INT_WRAP
+#define FAUST_INT_WRAP
+inline int faust_wrap_add(int a, int b) { return int((unsigned int)a + (unsigned int)b); }
+inline int faust_wrap_sub(int a, int b) { return int((unsigned int)a - (unsigned int)b); }
+inline int faust_wrap_mul(int a, int b) { return int((unsigned int)a * (unsigned int)b); }
+#endif
+
 
 class gain_bias_ui_meta : public dsp {
 private:
@@ -102,8 +109,8 @@ public:
         FAUSTFLOAT* input0 = inputs[0];
         FAUSTFLOAT* output0 = outputs[0];
         for (int i0 = 0; i0 < count; ++i0) {
-            fLevel = std::fabs(((double)(((((fGate > 0.0) ? input0[i0] : 0.0) * fGain) + fBias))));
-            output0[i0] = ((((fGate > 0.0) ? input0[i0] : 0.0) * fGain) + fBias);
+            fLevel = ((FAUSTFLOAT)(std::fabs((((((double)(fGate)) > 0.0) ? ((double)(input0[i0])) : 0.0) * ((double)(fGain)) + ((double)(fBias))))));
+            output0[i0] = ((FAUSTFLOAT)((((((double)(fGate)) > 0.0) ? ((double)(input0[i0])) : 0.0) * ((double)(fGain)) + ((double)(fBias)))));
         }
     }
 };

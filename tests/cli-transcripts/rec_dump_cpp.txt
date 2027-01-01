@@ -34,6 +34,13 @@ Compilation options: -lang cpp -single
 #define RESTRICT __restrict__
 #endif
 
+#ifndef FAUST_INT_WRAP
+#define FAUST_INT_WRAP
+inline int faust_wrap_add(int a, int b) { return int((unsigned int)a + (unsigned int)b); }
+inline int faust_wrap_sub(int a, int b) { return int((unsigned int)a - (unsigned int)b); }
+inline int faust_wrap_mul(int a, int b) { return int((unsigned int)a * (unsigned int)b); }
+#endif
+
 
 class mydsp : public dsp {
 private:
@@ -97,10 +104,10 @@ public:
         FAUSTFLOAT* input0 = inputs[0];
         FAUSTFLOAT* output0 = outputs[0];
         for (int i0 = 0; i0 < count; ++i0) {
-            fRec0[0] = (((float)(input0[i0])) + (0.5f * fRec0[1]));
+            fRec0[0] = (((float)(input0[i0])) + 0.5f * fRec0[1]);
             output0[i0] = ((FAUSTFLOAT)(fRec0[3]));
             for (int jRec1 = 3; jRec1 > 0; jRec1 = jRec1 + -1) {
-                fRec0[jRec1] = fRec0[(jRec1 - 1)];
+                fRec0[jRec1] = fRec0[faust_wrap_sub(jRec1, 1)];
             }
         }
     }

@@ -41,8 +41,17 @@ extern "C" {
 #define exp10 __exp10
 #endif
 
-static inline FAUST_UNUSED int faustmini(int a, int b) { return (a < b) ? a : b; }
+#ifndef FAUSTMAXI
+#define FAUSTMAXI
 static inline FAUST_UNUSED int faustmaxi(int a, int b) { return (a > b) ? a : b; }
+static inline FAUST_UNUSED int faustmini(int a, int b) { return (a < b) ? a : b; }
+#endif
+#ifndef FAUST_INT_WRAP
+#define FAUST_INT_WRAP
+static inline FAUST_UNUSED int faust_wrap_add(int a, int b) { return (int)(((uint32_t)a) + ((uint32_t)b)); }
+static inline FAUST_UNUSED int faust_wrap_sub(int a, int b) { return (int)(((uint32_t)a) - ((uint32_t)b)); }
+static inline FAUST_UNUSED int faust_wrap_mul(int a, int b) { return (int)(((uint32_t)a) * ((uint32_t)b)); }
+#endif
 
 
 typedef struct {

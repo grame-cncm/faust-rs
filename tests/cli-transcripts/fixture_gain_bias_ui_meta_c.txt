@@ -41,8 +41,17 @@ extern "C" {
 #define exp10 __exp10
 #endif
 
-static inline FAUST_UNUSED int faustmini(int a, int b) { return (a < b) ? a : b; }
+#ifndef FAUSTMAXI
+#define FAUSTMAXI
 static inline FAUST_UNUSED int faustmaxi(int a, int b) { return (a > b) ? a : b; }
+static inline FAUST_UNUSED int faustmini(int a, int b) { return (a < b) ? a : b; }
+#endif
+#ifndef FAUST_INT_WRAP
+#define FAUST_INT_WRAP
+static inline FAUST_UNUSED int faust_wrap_add(int a, int b) { return (int)(((uint32_t)a) + ((uint32_t)b)); }
+static inline FAUST_UNUSED int faust_wrap_sub(int a, int b) { return (int)(((uint32_t)a) - ((uint32_t)b)); }
+static inline FAUST_UNUSED int faust_wrap_mul(int a, int b) { return (int)(((uint32_t)a) * ((uint32_t)b)); }
+#endif
 
 
 typedef struct {
@@ -63,8 +72,8 @@ void deletegain_bias_ui_meta(gain_bias_ui_meta* dsp) {
 }
 
 void metadatagain_bias_ui_meta(MetaGlue* m) {
-    m->declare(m->metaInterface, 0, "name", "gain-bias-ui-meta");
-    m->declare(m->metaInterface, 0, "author", "faust-rs");
+    m->declare(m->metaInterface, "name", "gain-bias-ui-meta");
+    m->declare(m->metaInterface, "author", "faust-rs");
 }
 
 int getSampleRategain_bias_ui_meta(gain_bias_ui_meta* RESTRICT dsp) {
@@ -123,8 +132,8 @@ void computegain_bias_ui_meta(gain_bias_ui_meta* dsp, int count, FAUSTFLOAT** RE
     FAUSTFLOAT* input0 = inputs[0];
     FAUSTFLOAT* output0 = outputs[0];
     for (int i0 = 0; i0 < count; i0 = i0 + 1) {
-        dsp->fLevel = fabs(((double)(((((dsp->fGate > 0.0) ? input0[i0] : 0.0) * dsp->fGain) + dsp->fBias))));
-        output0[i0] = ((((dsp->fGate > 0.0) ? input0[i0] : 0.0) * dsp->fGain) + dsp->fBias);
+        dsp->fLevel = ((FAUSTFLOAT)(fabs((((((double)(dsp->fGate)) > 0.0) ? ((double)(input0[i0])) : 0.0) * ((double)(dsp->fGain)) + ((double)(dsp->fBias))))));
+        output0[i0] = ((FAUSTFLOAT)((((((double)(dsp->fGate)) > 0.0) ? ((double)(input0[i0])) : 0.0) * ((double)(dsp->fGain)) + ((double)(dsp->fBias)))));
     }
 }
 

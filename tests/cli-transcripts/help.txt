@@ -26,6 +26,16 @@ Options:
       --dump-sig
           Compile to signals and dump signal IR
 
+      --dump-sig-dag
+          Compile to signals and dump the signal IR as a numbered DAG.
+          
+          Same information as `--dump-sig`, printed as one binding per interior node instead of one tree per output, so shared structure appears once and node identity is readable off the text. Note: dumps the *propagated* forest, before normal-form staging — promotion casts, simplification, and the `-ct` table clamps are not yet applied; use `--dump-sig-dag-prepared` to see those.
+
+      --dump-sig-dag-prepared
+          Like `--dump-sig-dag`, but after the signal-preparation staging pipeline (`signal_prepare` steps 2.1-2.14): symbolic recursion, promotion casts, algebraic simplification, and — under the default `-ct 1` — the table clamps inserted by the check-table pass.
+          
+          This is the closest textual view of what FIR lowering actually consumes.
+
       --dump-cpp
           Compile to C++ and print generated code
 
@@ -53,7 +63,7 @@ Options:
           Compile through the experimental Cranelift backend and print a backend report
 
       --json
-          Emit strict C++-style JSON description
+          Also write the strict C++-style JSON description of the DSP, as C++ `-json`: the backend output (C++ by default) is produced as usual and the JSON goes to `<input>.json` (`foo.dsp` -> `foo.dsp.json`), or to `<dir>/<name>.dsp.json` under `-O <dir>`. Only the Rust-only `--fir-fixture` mode keeps a standalone JSON emission
 
       --lang <LANG>
           Select backend language (Faust-style), e.g. `-lang cpp`.
@@ -71,6 +81,7 @@ Options:
           - fir
           - interp
           - julia
+          - llvm:         LLVM IR (text on stdout, bitcode with `-o`), as C++ `faust -lang llvm`. Only in the `faust-rs` built by `llvm-ffi` (`--features llvm`), which registers the backend ([`super::hooks`])
           - mojo
           - rust
           - wasm
@@ -108,11 +119,20 @@ Options:
   -o, --output <OUTPUT>
           Optional output file. When omitted, generated text is written to stdout
 
+  -O, --output-dir <OUTPUT_DIR>
+          Output directory (`-O <dir>`, `--output-dir <dir>`), as C++ `-O`: the `-o` file and the `--json` companion are written under it. The directory must exist; it is resolved to an absolute path before use (C++ `global::processCmdline` applies `realpath`)
+
       --class-name <CLASS_NAME>
           Specify the DSP class name used instead of `mydsp` (`-cn <name>`, `--class-name <name>`)
 
       --super-class-name <SUPER_CLASS_NAME>
           Specify the DSP superclass name used instead of `dsp` (`-scn <name>`, `--super-class-name <name>`)
+
+      --user-interface-macros
+          Add the user interface macro definitions (`#ifdef FAUST_UIMACROS`) to the C and C++ output (`-uim`, `--user-interface-macros`); the C++ class is then a `struct`. Ignored by the other backends, as in C++
+
+      --outline
+          Rust-only, C++ output: move the large blocks of the DSP methods (typically the `ondemand` blocks of the sample loop) into methods of their own (`--outline`), so that the C++ compiler, whose optimization time grows much faster than linearly with a function's size, builds large programs in useful time. A method above 2,000 FIR statements is outlined; a program under that budget is emitted unchanged
 
       --cpp-class-name <CPP_CLASS_NAME>
           Override generated C++ class name for `--dump-cpp-from-fbc`.
@@ -120,17 +140,12 @@ Options:
           This applies only to `.fbc` -> native C++ emission, distinct from DSP generation `-cn/--class-name`.
 
   -I, --import-dir <IMPORT_DIR>
-          Extra import search directories
+          Extra import search directories, as given; `run_main` reverses them into search order, the last one first, as the C++ compiler does
 
       --allow-network-imports
           Permit explicit HTTP(S) entry sources and imports.
           
           This runtime opt-in is effective only in builds compiled with the `network-imports` Cargo feature. Ordinary builds never link an HTTP transport and all builds keep networking disabled by default.
-
-      --process-name <PROCESS_NAME>
-          Specify the top-level DSP entry-point name instead of `process` (`-pn <name>`, `--process-name <name>`)
-          
-          [default: process]
 
   -a, --architecture <ARCHITECTURE>
           Wrapper architecture file (`-a` compatibility)
@@ -171,6 +186,12 @@ Options:
           
           [default: absolute]
 
+      --color <COLOR>
+          When human diagnostics use color. `auto` follows `NO_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE` and whether stderr is a terminal
+          
+          [default: auto]
+          [possible values: auto, always, never]
+
       --signal-fir-lane <SIGNAL_FIR_LANE>
           Signal->FIR compilation lane
           
@@ -187,31 +208,56 @@ Options:
           
           Covers the class the reference compiler reports under `-wall` / `-me`. Off by default: these warnings describe values that only exist at run time, so they are advisory and would otherwise be noise on programs that clamp their operands in ways interval inference cannot see. Warnings go to stderr in the selected `--error-format` and never change the exit status.
 
+      --process-name <NAME>
+          Specify the top-level DSP entry-point name instead of `process` (`-pn <name>`, `--process-name <name>`)
+          
+          [default: process]
+
       --double
           Use double-precision (64-bit) floating-point for internal DSP computation.
           
           By default, single-precision (32-bit) `float` is used for internal calculations while the external DSP interface (`FAUSTFLOAT` audio buffers and UI zones) always stays at the type declared by the architecture file.  Passing `--double` switches internal arithmetic to `double`, matching the `-double` option of the reference Faust compiler.
+
+      --single
+          Use single-precision (32-bit) floating-point for internal DSP computation (`-single`), the default: cancels an earlier `--double`
 
       --memory-manager
           Use the host custom memory manager for eligible native DSP state (`-mem`/`-mem0`/`--memory-manager`/`--memory-manager0`).
           
           The four spellings select the same typed `mem0` mode. Only mode zero is implemented: it is scalar-only and restricted to C, C++, and Cranelift; `mem1` through `mem3` are deliberately rejected.
 
-      --mcd <MCD>
+      --mcd <N>
           Maximum delay (in samples) below which the shift/copy strategy is used instead of a circular ring buffer (`-mcd N`).
           
-          Delays ≤ `mcd` use a statically-shifted array (no `fIOTA`). Default: 16.
+          Delays ≤ `mcd` use a statically-shifted array (no `fIOTA`).
           
           [default: 16]
 
-      --dlt <DLT>
+      --bra-tape <N>
+          Samples one `BlockReverseAD` tape holds: the largest `compute` block over which `rad` gradients through delays and recursions are exact (`-bra-tape N`). A power of two
+          
+          [default: 8192]
+
+      --dlt <N>
           Delay-line threshold above which the if-based wrapping strategy is used instead of the default power-of-two circular buffer (`-dlt N`).
           
           Delays > `dlt` use an exact-size buffer with a per-line counter variable. Default: disabled (all delays above `mcd` use circular-pow2).
-          
-          [default: 4294967295]
 
-      --table-init <TABLE_INIT>
+      --check-table <0|1>
+          Check table index range and generate safe accesses (`-ct <0|1>`, `--check-table <0|1>`).
+          
+          With `1` (the default, matching the reference compiler), table indexes the interval analysis cannot prove in-bounds are clamped at the signal level to `max(0, min(index, size-1))`. With `0`, accesses are generated raw and out-of-range indexes are undefined behavior — the reference `-ct 0` contract.
+          
+          [default: 1]
+
+      --ftz <0|1|2>
+          Flush subnormal values of the recursive signals to zero (`-ftz <0|1|2>`, `--flush-to-zero <0|1|2>`), for CPUs without a hardware flush-to-zero mode, as the reference compiler does.
+          
+          `0` (default) leaves the recursive definitions as they are. `1` replaces a real definition whose magnitude is not above the smallest normal number by zero. `2` tests its IEEE-754 exponent bits through a real-to-integer bitcast instead (the fastest form), which only the `c`, `cpp`, `rust`, `fir`, `asc`, `wasm`, `wast` and `cranelift` backends implement, and `interp` in single precision.
+          
+          [default: 0]
+
+      --table-init <MODE>
           How the initial content of `rdtable`/`rwtable` tables is produced.
           
           `runtime` compiles each table generator into a sub-module whose `fill` function computes the content at initialization time, as the C++ reference does; this is the only mode that can express content depending on the sample rate or on a foreign function, and it keeps the emitted source small. `const` evaluates the generator at compile time and emits a literal initializer list; a generator using `ma.SR` also requires `--table-init-sample-rate HZ` to make the frozen value explicit.
@@ -230,18 +276,18 @@ Options:
           
           Selection is checked: a program shape the vector pipeline cannot certify falls back to scalar lowering instead of emitting unverified code, and certified vector output is bit-exact against scalar output for the same program. Use `-vs`/`-lv` to size and shape the chunk loop.
 
-      --vs <VS>
-          Vector size for `-vec` (`-vs N`). Default: 32
+      --vs <N>
+          Vector size for `-vec` (`-vs N`)
           
           [default: 32]
 
-      --lv <LV>
+      --lv <0|1>
           Vector loop variant for `-vec` (`-lv 0|1`, as Faust C++): 0 = fastest (default) — a constant-trip main loop over `count - count % vs` plus a scalar remainder, the autovectorization-friendly form; 1 = simple — a single loop with a runtime `min(vindex + vs, count)` bound
           
           [default: 0]
 
-      --scheduling-strategy <SCHEDULING_STRATEGY>
-          Signal/loop dependency scheduling strategy (`-ss N`, as Faust C++): `0` = depth-first (default), `1` = breadth-first, `2` = special (interleaved), `n >= 3` = reverse breadth-first. Decoded through [`compiler::SchedulingStrategy::decode`].
+      --scheduling-strategy <N>
+          Signal/loop dependency scheduling strategy (`-ss N`, as Faust C++): `0` = depth-first (default), `1` = breadth-first, `2` = special (interleaved), `n >= 3` = reverse breadth-first. Decoded through `SchedulingStrategy::decode`.
           
           Independent of `-vec`/`-vs`/`-lv`: it drives the scalar control/signal schedule and the checked vector loop schedule.
           
@@ -259,7 +305,7 @@ Options:
           Display compilation phases timing information (`-time`)
 
       --timeout <TIMEOUT>
-          Maximum compilation time in seconds (default: 120)
+          Maximum compilation time in seconds (default: 120; 0 disables it)
           
           [default: 120]
 

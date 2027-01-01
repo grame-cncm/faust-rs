@@ -41,8 +41,17 @@ extern "C" {
 #define exp10 __exp10
 #endif
 
-static inline FAUST_UNUSED int faustmini(int a, int b) { return (a < b) ? a : b; }
+#ifndef FAUSTMAXI
+#define FAUSTMAXI
 static inline FAUST_UNUSED int faustmaxi(int a, int b) { return (a > b) ? a : b; }
+static inline FAUST_UNUSED int faustmini(int a, int b) { return (a < b) ? a : b; }
+#endif
+#ifndef FAUST_INT_WRAP
+#define FAUST_INT_WRAP
+static inline FAUST_UNUSED int faust_wrap_add(int a, int b) { return (int)(((uint32_t)a) + ((uint32_t)b)); }
+static inline FAUST_UNUSED int faust_wrap_sub(int a, int b) { return (int)(((uint32_t)a) - ((uint32_t)b)); }
+static inline FAUST_UNUSED int faust_wrap_mul(int a, int b) { return (int)(((uint32_t)a) * ((uint32_t)b)); }
+#endif
 
 
 typedef struct {
@@ -61,7 +70,8 @@ void deletetable_state_delay(table_state_delay* dsp) {
 }
 
 void metadatatable_state_delay(MetaGlue* m) {
-    m->declare(m->metaInterface, "faust-rs", "module-first c backend prototype");
+    m->declare(m->metaInterface, "filename", "table_state_delay.dsp");
+    m->declare(m->metaInterface, "name", "table_state_delay");
 }
 
 int getSampleRatetable_state_delay(table_state_delay* RESTRICT dsp) {
@@ -121,7 +131,7 @@ void computetable_state_delay(table_state_delay* dsp, int count, FAUSTFLOAT** RE
         FAUSTFLOAT tmpRead = dsp->fDelay[dsp->fWriteIdx];
         dsp->fDelay[dsp->fWriteIdx] = input0[i0];
         output0[i0] = tmpRead;
-        dsp->fWriteIdx = (((dsp->fWriteIdx + 1) >= 4) ? 0 : (dsp->fWriteIdx + 1));
+        dsp->fWriteIdx = ((faust_wrap_add(dsp->fWriteIdx, 1) >= 4) ? 0 : faust_wrap_add(dsp->fWriteIdx, 1));
     }
 }
 

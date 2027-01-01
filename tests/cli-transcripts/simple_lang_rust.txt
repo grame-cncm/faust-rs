@@ -1,5 +1,6 @@
 /* ------------------------------------------------------------
-Code generated with Faust 0.11.3 Rust backend (faust-rs)
+name: "simple"
+Code generated with Faust 0.11.3 (https://faust.grame.fr)
 Compilation options: -lang rust -single
 ------------------------------------------------------------ */
 
@@ -7,11 +8,13 @@ Compilation options: -lang rust -single
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi {
     use core::ffi::c_float;
+    use core::ffi::c_double;
 
     #[cfg_attr(not(target_os = "windows"), link(name = "m"))]
     unsafe extern "C" {
         pub fn remainderf(from: c_float, to: c_float) -> c_float;
         pub fn rintf(val: c_float) -> c_float;
+        pub fn rint(val: c_double) -> c_double;
     }
 }
 
@@ -27,6 +30,13 @@ fn rint_f32(val: f32) -> f32 {
     unsafe { ffi::rintf(val) }
     #[cfg(target_arch = "wasm32")]
     libm::rintf(val)
+}
+
+fn rint_f64(val: f64) -> f64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    unsafe { ffi::rint(val) }
+    #[cfg(target_arch = "wasm32")]
+    libm::rint(val)
 }
 
 #[repr(C)]
@@ -49,6 +59,9 @@ impl mydsp {
     }
 
     pub fn metadata(&self, m: &mut dyn Meta) {
+        m.declare("compile_options", "-lang rust -single");
+        m.declare("filename", "simple.dsp");
+        m.declare("name", "simple");
     }
 
     pub fn get_sample_rate(&self) -> i32 {

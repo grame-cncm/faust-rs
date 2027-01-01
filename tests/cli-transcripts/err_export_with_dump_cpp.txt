@@ -7,7 +7,7 @@ Usage:
   cargo run -p compiler -- --dump-box <input.dsp> [-o <file>] [-I <dir> ...] [--error-format human|json] [--error-verbosity standard|debug]
   cargo run -p compiler -- --dump-sig <input.dsp> [-o <file>] [-I <dir> ...] [--error-format human|json] [--error-verbosity standard|debug]
   cargo run -p compiler -- --dump-fir <input.dsp> [-o <file>] [-I <dir> ...] [--signal-fir-lane fast] [--error-format human|json] [--error-verbosity standard|debug]
-  cargo run -p compiler -- --json <input.dsp> [-o <file>] [-I <dir> ...] [--signal-fir-lane fast]
+  cargo run -p compiler -- [-lang <lang>] --json <input.dsp> [-o <file>] [-O <dir>] [-I <dir> ...]  (code as usual, JSON to <input>.json)
   cargo run -p compiler -- --dump-fir-verify <input.dsp> [-o <file>] [-I <dir> ...] [--signal-fir-lane fast] [--fir-verify-strict]
   cargo run -p compiler -- --check <input.dsp> [-I <dir> ...] [--signal-fir-lane fast] [--fir-verify-strict] [--error-format human|json] [--error-verbosity standard|debug]
   cargo run -p compiler -- --dump-cpp <input.dsp> [-o <file>] [-I <dir> ...] [--class-name <name>] [--super-class-name <name>] [--signal-fir-lane fast] [--error-format human|json] [--error-verbosity standard|debug]

@@ -34,6 +34,13 @@ Compilation options: -lang cpp -vec -lv 0 -vs 8 -single
 #define RESTRICT __restrict__
 #endif
 
+#ifndef FAUST_INT_WRAP
+#define FAUST_INT_WRAP
+inline int faust_wrap_add(int a, int b) { return int((unsigned int)a + (unsigned int)b); }
+inline int faust_wrap_sub(int a, int b) { return int((unsigned int)a - (unsigned int)b); }
+inline int faust_wrap_mul(int a, int b) { return int((unsigned int)a * (unsigned int)b); }
+#endif
+
 
 class mydsp : public dsp {
 private:
@@ -95,18 +102,18 @@ public:
     virtual void compute(int count, FAUSTFLOAT** RESTRICT inputs, FAUSTFLOAT** RESTRICT outputs) {
         FAUSTFLOAT* input0 = inputs[0];
         FAUSTFLOAT* output0 = outputs[0];
-        if ((count - (count % 8)) > 0) {
-            for (int vindex = 0; vindex < (count - (count % 8)); vindex += 8) {
+        if (faust_wrap_sub(count, (count % 8)) > 0) {
+            for (int vindex = 0; vindex < faust_wrap_sub(count, (count % 8)); vindex += 8) {
                 int vcount = 8;
-                for (int i0 = vindex; i0 < (vindex + vcount); i0 += 1) {
+                for (int i0 = vindex; i0 < faust_wrap_add(vindex, vcount); i0 += 1) {
                     output0[i0] = ((FAUSTFLOAT)((((float)(fHslider0)) * ((float)(input0[i0])))));
                 }
             }
         }
-        if ((count - (count % 8)) < count) {
-            int vindex = (count - (count % 8));
-            int vcount = (count - (count - (count % 8)));
-            for (int i0 = vindex; i0 < (vindex + vcount); i0 += 1) {
+        if (faust_wrap_sub(count, (count % 8)) < count) {
+            int vindex = faust_wrap_sub(count, (count % 8));
+            int vcount = faust_wrap_sub(count, faust_wrap_sub(count, (count % 8)));
+            for (int i0 = vindex; i0 < faust_wrap_add(vindex, vcount); i0 += 1) {
                 output0[i0] = ((FAUSTFLOAT)((((float)(fHslider0)) * ((float)(input0[i0])))));
             }
         }

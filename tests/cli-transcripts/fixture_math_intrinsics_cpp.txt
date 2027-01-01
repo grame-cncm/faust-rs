@@ -34,6 +34,90 @@ Compilation options: -lang cpp -single
 #define RESTRICT __restrict__
 #endif
 
+#ifndef FAUST_INT_WRAP
+#define FAUST_INT_WRAP
+inline int faust_wrap_add(int a, int b) { return int((unsigned int)a + (unsigned int)b); }
+inline int faust_wrap_sub(int a, int b) { return int((unsigned int)a - (unsigned int)b); }
+inline int faust_wrap_mul(int a, int b) { return int((unsigned int)a * (unsigned int)b); }
+#endif
+
+#ifndef FAUST_MINMAX
+#define FAUST_MINMAX
+#include <math.h>
+/* The real max and min of Faust : maximumNumber and minimumNumber of IEEE 754-2019 (a NaN
+   operand gives the other one, -0 < +0). The compiler writes the cheapest of these forms
+   that has this value, from what the interval of the program proves :
+   faustmax, the comparison, where a tie of zeros gives its first operand ; faustmaxk, the
+   first operand not NaN and no tie of zeros, in the form each compiler compiles best ;
+   faustmaxn, any operands. On arm64, fmax and fmin are fmaxnm and fminnm, this value
+   for any operands in one instruction : every form is written with them. */
+#if defined(__aarch64__)
+static inline float faustmaxf(float a, float b) { return fmaxf(a, b); }
+static inline float faustminf(float a, float b) { return fminf(a, b); }
+static inline float faustmaxkf(float a, float b) { return fmaxf(a, b); }
+static inline float faustminkf(float a, float b) { return fminf(a, b); }
+static inline float faustmaxnf(float a, float b) { return fmaxf(a, b); }
+static inline float faustminnf(float a, float b) { return fminf(a, b); }
+#elif defined(__clang__)
+static inline const float& faustmaxf(const float& a, const float& b) { return (a < b) ? b : a; }
+static inline const float& faustminf(const float& a, const float& b) { return (b < a) ? b : a; }
+static inline const float& faustmaxkf(const float& a, const float& b) { return (a < b) ? b : a; }
+static inline const float& faustminkf(const float& a, const float& b) { return (b < a) ? b : a; }
+#else
+static inline float faustmaxf(float a, float b) { return (a < b) ? b : a; }
+static inline float faustminf(float a, float b) { return (b < a) ? b : a; }
+static inline float faustmaxkf(float a, float b) { return (a < b) ? b : a; }
+static inline float faustminkf(float a, float b) { return (b < a) ? b : a; }
+#endif
+#if !defined(__aarch64__)
+static inline float faustmaxnf(float a, float b) { return (a < b || a != a) ? b : (b < a) ? a : ((a == b && signbit(a)) ? b : a); }
+static inline float faustminnf(float a, float b) { return (b < a || a != a) ? b : (a < b) ? a : ((a == b && !signbit(a)) ? b : a); }
+#endif
+#if defined(__aarch64__)
+static inline double faustmax(double a, double b) { return fmax(a, b); }
+static inline double faustmin(double a, double b) { return fmin(a, b); }
+static inline double faustmaxk(double a, double b) { return fmax(a, b); }
+static inline double faustmink(double a, double b) { return fmin(a, b); }
+static inline double faustmaxn(double a, double b) { return fmax(a, b); }
+static inline double faustminn(double a, double b) { return fmin(a, b); }
+#elif defined(__clang__)
+static inline const double& faustmax(const double& a, const double& b) { return (a < b) ? b : a; }
+static inline const double& faustmin(const double& a, const double& b) { return (b < a) ? b : a; }
+static inline const double& faustmaxk(const double& a, const double& b) { return (a < b) ? b : a; }
+static inline const double& faustmink(const double& a, const double& b) { return (b < a) ? b : a; }
+#else
+static inline double faustmax(double a, double b) { return (a < b) ? b : a; }
+static inline double faustmin(double a, double b) { return (b < a) ? b : a; }
+static inline double faustmaxk(double a, double b) { return (a < b) ? b : a; }
+static inline double faustmink(double a, double b) { return (b < a) ? b : a; }
+#endif
+#if !defined(__aarch64__)
+static inline double faustmaxn(double a, double b) { return (a < b || a != a) ? b : (b < a) ? a : ((a == b && signbit(a)) ? b : a); }
+static inline double faustminn(double a, double b) { return (b < a || a != a) ? b : (a < b) ? a : ((a == b && !signbit(a)) ? b : a); }
+#endif
+#if defined(__aarch64__)
+static inline long double faustmaxl(long double a, long double b) { return fmaxl(a, b); }
+static inline long double faustminl(long double a, long double b) { return fminl(a, b); }
+static inline long double faustmaxkl(long double a, long double b) { return fmaxl(a, b); }
+static inline long double faustminkl(long double a, long double b) { return fminl(a, b); }
+static inline long double faustmaxnl(long double a, long double b) { return fmaxl(a, b); }
+static inline long double faustminnl(long double a, long double b) { return fminl(a, b); }
+#elif defined(__clang__)
+static inline const long double& faustmaxl(const long double& a, const long double& b) { return (a < b) ? b : a; }
+static inline const long double& faustminl(const long double& a, const long double& b) { return (b < a) ? b : a; }
+static inline const long double& faustmaxkl(const long double& a, const long double& b) { return (a < b) ? b : a; }
+static inline const long double& faustminkl(const long double& a, const long double& b) { return (b < a) ? b : a; }
+#else
+static inline long double faustmaxl(long double a, long double b) { return (a < b) ? b : a; }
+static inline long double faustminl(long double a, long double b) { return (b < a) ? b : a; }
+static inline long double faustmaxkl(long double a, long double b) { return (a < b) ? b : a; }
+static inline long double faustminkl(long double a, long double b) { return (b < a) ? b : a; }
+#endif
+#if !defined(__aarch64__)
+static inline long double faustmaxnl(long double a, long double b) { return (a < b || a != a) ? b : (b < a) ? a : ((a == b && signbit(a)) ? b : a); }
+static inline long double faustminnl(long double a, long double b) { return (b < a || a != a) ? b : (a < b) ? a : ((a == b && !signbit(a)) ? b : a); }
+#endif
+#endif
 
 class math_intrinsics : public dsp {
 private:
@@ -92,7 +176,7 @@ public:
         FAUSTFLOAT* input0 = inputs[0];
         FAUSTFLOAT* output0 = outputs[0];
         for (int i0 = 0; i0 < count; ++i0) {
-            output0[i0] = ((std::fmax(std::fmin(std::pow(std::fabs(((double)(input0[i0]))), 0.5), 1.0), -1.0) * 0.5) + (-std::atan2(std::sin(((double)(input0[i0]))), std::cos(((double)(input0[i0]))))));
+            output0[i0] = ((FAUSTFLOAT)((faustmaxk(-1.0, faustmink(1.0, std::pow(std::fabs(((double)(input0[i0]))), 0.5))) * 0.5 + (-std::atan2(std::sin(((double)(input0[i0]))), std::cos(((double)(input0[i0]))))))));
         }
     }
 };
