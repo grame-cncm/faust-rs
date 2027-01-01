@@ -82,7 +82,7 @@ pub(crate) enum Protocol {
     name = "faustprobe",
     version = concat!(
         env!("CARGO_PKG_VERSION"),
-        "\nCopyright (C) 2002-2026, GRAME - Centre National de Creation Musicale. All rights reserved."
+        "\nCopyright (C) 2002-2027, GRAME - Centre National de Creation Musicale. All rights reserved."
     ),
     about,
     long_about = None,

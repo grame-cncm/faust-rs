@@ -612,7 +612,7 @@ fn version_mentions_faust_copyright() {
     let rendered = render_version_text();
     assert!(rendered.starts_with("faust-rs "));
     assert!(rendered.contains(
-        "Copyright (C) 2002-2026, GRAME - Centre National de Creation Musicale. All rights reserved."
+        "Copyright (C) 2002-2027, GRAME - Centre National de Creation Musicale. All rights reserved."
     ));
 }
 

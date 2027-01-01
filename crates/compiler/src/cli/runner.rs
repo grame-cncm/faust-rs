@@ -104,7 +104,7 @@ pub fn maybe_print_error_format_help(enabled: bool) {
 /// two releases has the same package version; the commit tells them apart.
 pub fn render_version_text() -> String {
     format!(
-        "faust-rs {}\nCopyright (C) 2002-2026, GRAME - Centre National de Creation Musicale. All rights reserved.",
+        "faust-rs {}\nCopyright (C) 2002-2027, GRAME - Centre National de Creation Musicale. All rights reserved.",
         version_line(
             Compiler::version(),
             Compiler::commit(),
