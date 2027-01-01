@@ -214,5 +214,6 @@ For each day file, entries are ordered from most recent commit to oldest using G
 - [`porting/journal/2026-12-22.md`](porting/journal/2026-12-22.md)
 - [`porting/journal/2026-12-30.md`](porting/journal/2026-12-30.md)
 - [`porting/journal/2026-12-31.md`](porting/journal/2026-12-31.md)
+- [`porting/journal/2027-01-01.md`](porting/journal/2027-01-01.md)
 
 See [`porting/journal/README.md`](porting/journal/README.md).

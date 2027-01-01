@@ -428,10 +428,14 @@ fn eval_entrypoint_full(
         None => LoopDetector::new(),
     };
     let entry = BoxBuilder::new(arena).ident(entrypoint);
-    let started = std::time::Instant::now();
+    let started = monotonic_now();
     let result = match eval_and_lower(arena, entry, &env, &mut loop_detector) {
         Ok(result) => result,
         Err(error) => {
+            // No clock, no budget for a further run: the first error stands alone
+            let Some(started) = started else {
+                return Err(error);
+            };
             let budget = started.elapsed().saturating_mul(2).max(FURTHER_RUN_MINIMUM);
             let flag = Arc::clone(&loop_detector.cancel);
             return Err(with_further_undefined_symbols(
@@ -460,6 +464,12 @@ fn eval_entrypoint_full(
     stats.warnings = std::mem::take(&mut loop_detector.warnings);
     stats.def_names = loop_detector.def_names;
     Ok((result, stats))
+}
+
+/// The current time, or `None` on `wasm32-unknown-unknown`, which has no clock:
+/// `Instant::now()` panics there, and a panic is a trap for the host.
+fn monotonic_now() -> Option<std::time::Instant> {
+    (!cfg!(all(target_arch = "wasm32", target_os = "unknown"))).then(std::time::Instant::now)
 }
 
 /// Lowers an [`EvalValue`] to box IR, guarded by the structural-depth budget.
