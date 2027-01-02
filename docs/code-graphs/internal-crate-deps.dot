@@ -40,6 +40,7 @@ digraph workspace_crates {
     "box-ffi" -> "ffi-common";
     "box-ffi" -> "fir";
     "box-ffi" -> "propagate";
+    "box-ffi" -> "signals";
     "box-ffi" -> "tlib";
     "box-ffi" -> "transform";
     "box-ffi" -> "tree-ffi";
@@ -96,9 +97,11 @@ digraph workspace_crates {
     "impulse-runner" -> "codegen";
     "impulse-runner" -> "compiler";
     "impulse-runner" -> "fir";
+    "interp-ffi" -> "box-ffi";
     "interp-ffi" -> "codegen";
     "interp-ffi" -> "compiler";
     "interp-ffi" -> "ffi-common";
+    "interp-ffi" -> "fir";
     "interp-ffi" -> "foreign-call";
     "libfaust-ffi" -> "compiler";
     "libfaust-ffi" -> "ffi-common";
@@ -122,9 +125,11 @@ digraph workspace_crates {
     "propagate" -> "tlib";
     "propagate" -> "ui";
     "signal-ffi" -> "box-ffi";
+    "signal-ffi" -> "boxes";
     "signal-ffi" -> "ffi-common";
     "signal-ffi" -> "normalize";
     "signal-ffi" -> "signals";
+    "signal-ffi" -> "sigtype";
     "signal-ffi" -> "tlib";
     "signal-ffi" -> "tree-ffi";
     "signals" -> "tlib";

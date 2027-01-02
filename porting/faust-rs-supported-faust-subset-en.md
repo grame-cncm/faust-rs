@@ -382,12 +382,10 @@ What is not yet true:
   path
 - helper parity for the embedded-compiler path is still incomplete:
   - `getInfos(...)` is only partially implemented
-  - `expandDSP(...)` and `generateAuxFiles(...)` are now real implementations
-    (landed 2026-05-03): `expandDSP` validates source and returns the original
-    source string (the Rust compiler has no box→DSP serializer analogous to C++
-    `printBox`); `generateAuxFiles` compiles source and writes one or more
-    output files for `-cpp`, `-c`, `-wasm`, `-json`, and `-svg` flags; both
-    are wired into the C/C++ FFI headers for Cranelift and interpreter backends
+  - `expandDSP(...)` returns the expanded program (`DIFF-BEH-006`) and
+    `generateAuxFiles(...)` compiles source and writes one or more output files
+    for `-cpp`, `-c`, `-wasm`, `-json`, and `-svg` flags; both are wired into the
+    C/C++ FFI headers for Cranelift and interpreter backends
 
 ### 4.4 Julia backend status
 

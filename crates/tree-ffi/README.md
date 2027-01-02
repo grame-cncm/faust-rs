@@ -8,8 +8,10 @@ Shared support layer for Faust-style C ABI crates.
   held in one process-global context (`global_context`,
   `with_global_context`, `reset_global_context`); its C entry points
   `createLibContext` / `destroyLibContext` are exported by `box-ffi`.
-- Holds the registry of Signal FFI UI/control descriptors
-  (`FfiSignalControl`, `register_signal_control`).
+- Holds what the signals of the API refer to by number or by node: the
+  controls (`FfiSignalControl`), the clock domains of boxes made into signals
+  (`FfiClockDomain`), the types and intervals (`FfiSignalType`), and the names
+  of the definitions that boxes come from.
 - Provides stable opaque handle encoding/decoding for C callers.
 - Allocates null-terminated handle arrays, registered with `ffi-common` so any
   adapter's `freeCMemory` releases them, also after a context reset.

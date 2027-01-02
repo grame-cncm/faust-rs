@@ -11,6 +11,7 @@
 //! goes through [`crate::normalize_legacy_args`] first.
 
 use clap::{ArgAction, Args, CommandFactory as _, Parser, ValueEnum};
+use transform::signal_fir::SignalFirOptions;
 
 use crate::{
     Compiler, ComputeMode, ControlRateMode, FtzMode, ProcessingApi, RealType, SchedulingStrategy,
@@ -340,6 +341,27 @@ impl CompileOptionArgs {
         match self.table_init_sample_rate {
             Some(sample_rate) => compiler.with_table_init_sample_rate(sample_rate),
             None => compiler,
+        }
+    }
+
+    /// The options of the signal to FIR lowering that `self` asks for, for a
+    /// caller that has signals and no source: the Box and Signal APIs.
+    #[must_use]
+    pub fn signal_fir_options(&self, module_name: &str) -> SignalFirOptions {
+        SignalFirOptions {
+            module_name: module_name.to_owned(),
+            real_type: self.real_type(),
+            max_copy_delay: self.mcd,
+            delay_line_threshold: self.dlt,
+            bra_tape_block_size: self.bra_tape,
+            compute_mode: self.compute_mode(),
+            scheduling_strategy: self.scheduling(),
+            control_rate_mode: self.control_rate_mode(),
+            processing_api: self.processing_api(),
+            table_init_mode: self.table_init.into(),
+            table_init_sample_rate: self.table_init_sample_rate,
+            check_table: self.check_table != 0,
+            ftz: self.ftz_mode(),
         }
     }
 

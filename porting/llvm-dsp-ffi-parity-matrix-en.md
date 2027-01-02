@@ -44,7 +44,7 @@ difference), `deferred` (not implemented yet, with its phase).
 | `getCDSPFactoryFromSHAKey` | `1:1` | Acquires a reference, as C++. |
 | `createCDSPFactoryFromFile` | `adapted` | `target` must be null, empty or the host target: the JIT only runs on the host. A cross target is an error, where C++ compiles for it (that is the `writeDSPFactoryToMachine` use, phase L4). |
 | `createCDSPFactoryFromString` | `adapted` | As above. |
-| `createCDSPFactoryFromSignals` | `adapted` | As above; `getCDSPCode` returns the FIR dump, as Cranelift does. |
+| `createCDSPFactoryFromSignals` | `adapted` | As above; `getCDSPCode` returns the FIR dump, as Cranelift does. Until 2027-01-02 this one and the next compiled a single precision program whatever the options. |
 | `createCDSPFactoryFromBoxes` | `adapted` | As above. |
 | `deleteCDSPFactory` | `1:1` | Releases one reference; deleting the factory deletes its instances. |
 | `getCName`, `getCSHAKey`, `getCDSPCode`, `getCDSPFactoryJSON`, `getCDSPFactoryCompileOptions`, `getCTarget` | `adapted` | The SHA key is a SHA-1 of the FIR fingerprint, the global `declare`s, options, opt level and registered foreign names, not of the source. The compile options are `-lang llvm` plus the argv. The JSON is the shared FIR serializer's, with the program's global `declare`s in `meta`. |
@@ -81,6 +81,7 @@ does.
 | `getDSPFactoryFromSHAKey`, `deleteDSPFactory`, `deleteAllDSPFactories`, `getAllDSPFactories`, `getDSPMachineTarget`, `registerForeignFunction` | `1:1` | |
 | `readDSPFactoryFrom{Bitcode,IR,Machine}{,File}`, `writeDSPFactoryTo{Bitcode,IR,Machine}{,File}` | `adapted` | As the C functions, each returning a new wrapper. |
 | `writeDSPFactoryToObjectcodeFile` | `adapted` | Writes the machine-code object file (`writeCDSPFactoryToMachineFile`), host target only. |
+| `createDSPInstance(factory)`, `deleteDSPInstance`, `getDSPFactoryLibraryList`, `metadataDSPFactory` | not declared | Declared as deprecated in the reference header and defined nowhere in the reference (`DIFF-API-009`). |
 
 ## 4. Rust API
 

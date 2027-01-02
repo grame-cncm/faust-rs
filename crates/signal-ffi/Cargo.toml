@@ -20,7 +20,9 @@ crate-type = ["rlib"]
 [dependencies]
 box_ffi = { package = "box-ffi", path = "../box-ffi", default-features = false }
 normalize = { path = "../normalize" }
+boxes = { path = "../boxes" }
 signals = { path = "../signals" }
+sigtype = { path = "../sigtype" }
 tlib = { path = "../tlib" }
 tree-ffi = { path = "../tree-ffi" }
 ffi-common = { path = "../ffi-common" }

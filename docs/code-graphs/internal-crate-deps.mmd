@@ -38,6 +38,7 @@ flowchart LR
     crate_box_ffi --> crate_ffi_common
     crate_box_ffi --> crate_fir
     crate_box_ffi --> crate_propagate
+    crate_box_ffi --> crate_signals
     crate_box_ffi --> crate_tlib
     crate_box_ffi --> crate_transform
     crate_box_ffi --> crate_tree_ffi
@@ -94,9 +95,11 @@ flowchart LR
     crate_impulse_runner --> crate_codegen
     crate_impulse_runner --> crate_compiler
     crate_impulse_runner --> crate_fir
+    crate_interp_ffi --> crate_box_ffi
     crate_interp_ffi --> crate_codegen
     crate_interp_ffi --> crate_compiler
     crate_interp_ffi --> crate_ffi_common
+    crate_interp_ffi --> crate_fir
     crate_interp_ffi --> crate_foreign_call
     crate_libfaust_ffi --> crate_compiler
     crate_libfaust_ffi --> crate_ffi_common
@@ -120,9 +123,11 @@ flowchart LR
     crate_propagate --> crate_tlib
     crate_propagate --> crate_ui
     crate_signal_ffi --> crate_box_ffi
+    crate_signal_ffi --> crate_boxes
     crate_signal_ffi --> crate_ffi_common
     crate_signal_ffi --> crate_normalize
     crate_signal_ffi --> crate_signals
+    crate_signal_ffi --> crate_sigtype
     crate_signal_ffi --> crate_tlib
     crate_signal_ffi --> crate_tree_ffi
     crate_signals --> crate_tlib

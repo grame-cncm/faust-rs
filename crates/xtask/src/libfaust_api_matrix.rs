@@ -113,7 +113,12 @@ fn collect_rust_c_exports(crates_dir: &Path) -> io::Result<BTreeMap<String, Vec<
     let mut exports = BTreeMap::new();
     for file in rust_ffi_source_files(crates_dir)? {
         let source = fs::read_to_string(&file)?;
-        for name in parse_rust_exported_c_symbols(&source) {
+        // The functions that unit tests call are not defined there.
+        let code = source
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .unwrap_or_default();
+        for name in parse_rust_exported_c_symbols(code) {
             exports
                 .entry(name)
                 .or_insert_with(Vec::new)
@@ -231,7 +236,7 @@ fn write_matrix(
 fn classify_symbol(name: &str, implemented: bool) -> &'static str {
     if implemented {
         if manual_note(name).is_some() {
-            "implemented-nearest-rust-ir"
+            "implemented-with-difference"
         } else {
             "implemented-exact-candidate"
         }
@@ -242,9 +247,11 @@ fn classify_symbol(name: &str, implemented: bool) -> &'static str {
 
 fn manual_note(name: &str) -> Option<&'static str> {
     match name {
-        "CisBoxPrim0" | "CisBoxPrim1" | "CisBoxPrim2" | "CisBoxPrim3" | "CisBoxPrim4"
-        | "CisBoxPrim5" => Some(
-            "Plan note: primitive function pointer identity is approximated by Rust IR shape until exact metadata exists.",
+        "CcreateSourceFromBoxes" | "CcreateSourceFromSignals" => Some(
+            "DIFF-API-009: the languages this port generates; an error for the others (csharp, dlang, jax, jsfx).",
+        ),
+        "CprintSignal" => Some(
+            "DIFF-API-009: infix operators in both forms, parentheses around a right operand of the same priority.",
         ),
         _ => None,
     }

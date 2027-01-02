@@ -405,9 +405,9 @@ pub unsafe extern "C" fn createCCraneliftDSPFactoryFromSignals(
             return std::ptr::null_mut();
         }
         create_cranelift_factory_with_argv(&args, error_msg, |args| {
-            let fir = export_fir_from_signal_array_handle(&source_name, signals)?;
-            let fir_dump = fir::dump_fir(&fir.store, fir.module);
             let (options, memory_manager) = argv_options(args)?;
+            let fir = export_fir_from_signal_array_handle(&source_name, signals, &options)?;
+            let fir_dump = fir::dump_fir(&fir.store, fir.module);
             let jit = compile_fir_module_to_cranelift(
                 &source_name,
                 &fir,
@@ -471,9 +471,9 @@ pub unsafe extern "C" fn createCCraneliftDSPFactoryFromBoxes(
             return std::ptr::null_mut();
         }
         create_cranelift_factory_with_argv(&args, error_msg, |args| {
-            let fir = export_fir_from_box_handle(&source_name, box_expr)?;
-            let fir_dump = fir::dump_fir(&fir.store, fir.module);
             let (options, memory_manager) = argv_options(args)?;
+            let fir = export_fir_from_box_handle(&source_name, box_expr, &options)?;
+            let fir_dump = fir::dump_fir(&fir.store, fir.module);
             let jit = compile_fir_module_to_cranelift(
                 &source_name,
                 &fir,

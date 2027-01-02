@@ -25,7 +25,15 @@ typedef struct CTree CTree;
 typedef CTree* Signal;
 typedef CTree* Box;
 
-/* Scalar type and primitive binary-operator tags shared with the Signal API. */
+/* Signal constructors by number of arguments: what a primitive box applies. */
+typedef CTree* (*Cprim0)(void);
+typedef CTree* (*Cprim1)(CTree* x);
+typedef CTree* (*Cprim2)(CTree* x, CTree* y);
+typedef CTree* (*Cprim3)(CTree* x, CTree* y, CTree* z);
+typedef CTree* (*Cprim4)(CTree* w, CTree* x, CTree* y, CTree* z);
+typedef CTree* (*Cprim5)(CTree* v, CTree* w, CTree* x, CTree* y, CTree* z);
+
+/* Scalar type and primitive binary-operator tags of both APIs. */
 enum SType { kSInt, kSReal };
 enum SOperator {
     kAdd,
@@ -68,6 +76,11 @@ void freeCMemory(void* ptr);
 /*
  * Tree printing helpers. Returned strings are allocated by the library and must
  * be released with freeCMemory().
+ *
+ * With `shared`, one definition per sub-tree, ended by `process = ...;` for a
+ * box and `SIG = ...;` for a signal. Otherwise one expression, where "..."
+ * stands for what max_size cuts: a number of characters for a box, of levels
+ * for a signal. The text of a box is Faust source.
  */
 char* CprintBox(Box box, bool shared, int max_size);
 char* CprintSignal(Signal sig, bool shared, int max_size);
@@ -77,6 +90,46 @@ bool CisNil(Box b);
 const char* Ctree2str(Box b);
 int Ctree2int(Box b);
 void* CgetUserData(Box b);
+
+/*
+ * Extended functions (pow, sin, min...), applied or not, and foreign
+ * functions. CxtendedName and CxtendedArity answer for the box or signal of an
+ * extended function, for which CgetUserData is not null; Cffname and Cffarity
+ * for the `ff` that CisBoxFFun and CisSigFFun give. The names are owned by the
+ * library: do not free them. They are NULL, and the arities 0, for anything
+ * else.
+ *
+ * Additions of this port, as the functions of primitives below: the reference
+ * declares them in its C++ headers only.
+ */
+const char* CxtendedName(CTree* t);
+int CxtendedArity(CTree* t);
+const char* Cffname(CTree* ff);
+int Cffarity(CTree* ff);
+
+/*
+ * The name of the primitive that a signal constructor builds: "+" for CsigAdd,
+ * "prim2???" for a function that is no primitive. The constructor is called on
+ * input signals to tell. The strings are static: do not free them.
+ */
+const char* Cprim0name(Cprim0 foo);
+const char* Cprim1name(Cprim1 foo);
+const char* Cprim2name(Cprim2 foo);
+const char* Cprim3name(Cprim3 foo);
+const char* Cprim4name(Cprim4 foo);
+const char* Cprim5name(Cprim5 foo);
+
+/*
+ * The name of the definition a box was evaluated from, to read with Ctree2str;
+ * false for a box without one. Names come from CDSPToBoxes.
+ */
+bool CgetDefNameProperty(Box b, Box* id);
+
+/*
+ * The text of a label without its metadata ("vol" for "vol [unit:dB]"), to
+ * release with freeCMemory(); NULL for a box that is not a label.
+ */
+char* CextractName(Box full_label);
 
 /* Core Box constructors: constants and block-diagram composition. */
 Box CboxInt(int n);
@@ -112,6 +165,8 @@ Box CboxWriteReadTableAux(Box n, Box init, Box widx, Box wsig, Box ridx);
 
 Box CboxWaveform(Box* wf);
 Box CboxSoundfile(const char* label, Box chan);
+/* (part, ridx) : soundfile(label, chan). The name is that of the reference header. */
+Box CoxSoundfileAux(const char* label, Box chan, Box part, Box ridx);
 
 Box CboxSelect2(void);
 Box CboxSelect2Aux(Box selector, Box b1, Box b2);
@@ -120,8 +175,26 @@ Box CboxSelect3Aux(Box selector, Box b1, Box b2, Box b3);
 
 Box CboxFFun(enum SType rtype, const char** names, enum SType* atypes,
              const char* incfile, const char* libfile);
+/*
+ * The same from `arity` argument types, kSInt included: the array above ends at
+ * its first 0, which is kSInt. An addition of this port: what the C++ function
+ * takes as a vector.
+ */
+Box CboxFFunN(enum SType rtype, const char** names, const enum SType* atypes, int arity,
+              const char* incfile, const char* libfile);
 Box CboxFConst(enum SType type, const char* name, const char* incfile);
 Box CboxFVar(enum SType type, const char* name, const char* incfile);
+
+/*
+ * The box of the primitive that a signal constructor builds: CboxPrim2(CsigAdd)
+ * is CboxAdd(). NULL for a function that is no primitive.
+ */
+Box CboxPrim0(Cprim0 foo);
+Box CboxPrim1(Cprim1 foo);
+Box CboxPrim2(Cprim2 foo);
+Box CboxPrim3(Cprim3 foo);
+Box CboxPrim4(Cprim4 foo);
+Box CboxPrim5(Cprim5 foo);
 
 /* Primitive binary operator constructors. */
 Box CboxBinOp(enum SOperator op);
@@ -229,6 +302,13 @@ bool CisBoxPrim2(Box b);
 bool CisBoxPrim3(Box b);
 bool CisBoxPrim4(Box b);
 bool CisBoxPrim5(Box b);
+/* The same, with the signal constructor that the primitive applies (CsigAdd...). */
+bool CisBoxPrim0Fun(Box b, Cprim0* p);
+bool CisBoxPrim1Fun(Box b, Cprim1* p);
+bool CisBoxPrim2Fun(Box b, Cprim2* p);
+bool CisBoxPrim3Fun(Box b, Cprim3* p);
+bool CisBoxPrim4Fun(Box b, Cprim4* p);
+bool CisBoxPrim5Fun(Box b, Cprim5* p);
 bool CisBoxReal(Box t, double* r);
 bool CisBoxRec(Box t, Box* x, Box* y);
 bool CisBoxRoute(Box b, Box* n, Box* m, Box* r);
@@ -251,7 +331,8 @@ bool CisBoxWithLocalDef(Box t, Box* body, Box* ldef);
  * CDSPToBoxes parses Faust source into a Box tree and reports input/output
  * arity. CboxesToSignals* lower Box trees to null-terminated Signal arrays
  * released with freeCMemory(). CcreateSourceFromBoxes returns generated source
- * text released with freeCMemory().
+ * text released with freeCMemory(), with the compile options of argv. `lang` is
+ * asc, c, cmajor, codebox, cpp, fir, interp, julia, mojo, rust or wast.
  */
 Box CDSPToBoxes(const char* name_app, const char* dsp_content, int argc,
                 const char* argv[], int* inputs, int* outputs, char* error_msg);

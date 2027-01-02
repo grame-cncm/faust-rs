@@ -31,6 +31,14 @@ typedef struct InterpreterDspFactory interpreter_dsp_factory;
 typedef struct InterpreterDspInstance interpreter_dsp;
 #endif
 
+/* A box or signal of libfaust-box-c.h and libfaust-signal-c.h (their CTree). A
+ * name of its own, so that this header goes with those or without them. */
+#ifdef _MSC_VER
+typedef void interpreter_dsp_tree;
+#else
+typedef struct CTree interpreter_dsp_tree;
+#endif
+
 /* ── UIGlue (mirrors faust/gui/CInterface.h) ──────────────────────────────── */
 
 /* Note: field names use snake_case to match Rust conventions.
@@ -153,6 +161,30 @@ interpreter_dsp_factory* createCInterpreterDSPFactoryFromFile(
  */
 interpreter_dsp_factory* createCInterpreterDSPFactoryFromString(
     const char* name_app, const char* dsp_content,
+    int argc, const char* argv[], char* error_msg);
+
+/**
+ * Create a factory from a box expression (libfaust-box-c.h).
+ *
+ * The precision (-single, -double) and the class name of `argv` apply, as for
+ * the other backends' constructors of this kind; the program is the same as
+ * the one createCInterpreterDSPFactoryFromString compiles from its source.
+ *
+ * @param name_app   the name of the DSP
+ * @param box        a box of the current library context
+ * @param error_msg  buffer of at least 4096 bytes (may be NULL)
+ * @return factory pointer on success, NULL on failure
+ */
+interpreter_dsp_factory* createCInterpreterDSPFactoryFromBoxes(
+    const char* name_app, interpreter_dsp_tree* box,
+    int argc, const char* argv[], char* error_msg);
+
+/**
+ * Create a factory from a null-terminated array of signals, one per output
+ * (libfaust-signal-c.h). Otherwise as createCInterpreterDSPFactoryFromBoxes.
+ */
+interpreter_dsp_factory* createCInterpreterDSPFactoryFromSignals(
+    const char* name_app, interpreter_dsp_tree** signals,
     int argc, const char* argv[], char* error_msg);
 
 /* ── Factory — cache management ──────────────────────────────────────────── */

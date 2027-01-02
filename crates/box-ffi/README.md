@@ -12,17 +12,20 @@ signals/source, backed by Rust `boxes::BoxBuilder` and `boxes::match_box`.
   primitives (`CboxFFun`).
 - Exposes the broad matcher family declared by the maintained C header,
   including `CisBoxPrim0..5`, `CisBoxAppl`, `CisBoxAccess`, and
-  `CisBoxMetadata`. Some advanced predicates are mapped to the nearest Rust IR
-  equivalent when an exact node kind does not yet exist in this port.
+  `CisBoxMetadata`.
 - Exposes the pipeline-conversion helpers:
   - `CDSPToBoxes` — compile DSP source text to a box graph,
   - `CboxesToSignals` / `CboxesToSignals2` — propagate a box graph to signals,
-  - `CcreateSourceFromBoxes` — generate backend source from a box graph.
-- Exposes a thin C++ convenience wrapper (`libfaust-box.h`) over a subset of
-  the C API: the constructor family, each applied constructor under the
-  reference spelling (`boxAdd(Box, Box)`) and, as an alias, the C spelling
-  (`boxAddAux(Box, Box)`), and 13 of the matchers. The other matchers and the
-  pipeline-conversion helpers are used through their C names (DIFF-API-009).
+    which keep the controls and the clocked blocks of the box,
+  - `CcreateSourceFromBoxes` — generate backend source from a box graph, in
+    `asc`, `c`, `cmajor`, `codebox`, `cpp`, `fir`, `interp`, `julia`, `mojo`,
+    `rust` or `wast`, with the compile options of the command line.
+- Prints boxes as Faust source (`CprintBox`) and signals as expressions
+  (`CprintSignal`).
+- Exposes the C++ interface of the reference (`libfaust-box.h`) as inline
+  functions over the C API, with the same signatures. An applied constructor
+  (`boxAdd(Box, Box)`) also has the C spelling (`boxAddAux(Box, Box)`).
+  DIFF-API-009 lists what a client can see differ.
 - Adds two Rust-port constructors, `CboxFad` and `CboxRad`, absent from the
   reference header.
 - Uses `tree-ffi` for shared tree handles, context-owned C strings,
@@ -45,8 +48,9 @@ common helpers.
   `freeCMemory`, also after `destroyLibContext`.
 - Matcher out-parameters and error buffers are written only on success;
   invalid pointers produce `null` / `false` / `0` results.
-- This is an incremental parity layer; rows marked as exact candidates in the
-  generated Box API matrix still need focused semantic parity tests.
+- A signal holds the number of its control or of its clock domain. The shared
+  context has one table of each, so that signals of several boxes can be
+  combined (`src/adopt.rs`).
 
 ## Errors
 
@@ -72,8 +76,8 @@ even right after a `CDSPToBoxes` failure that had some.
 ## Source provenance
 
 The exported C symbol names and signatures mirror the C++ reference header
-`architecture/faust/dsp/libfaust-box-c.h`, plus the additions listed above;
-`libfaust-box.h` covers only the subset described in Scope.
+`architecture/faust/dsp/libfaust-box-c.h`, plus the additions listed above, and
+`libfaust-box.h` those of `architecture/faust/dsp/libfaust-box.h`.
 
 ## Relationship to other crates
 

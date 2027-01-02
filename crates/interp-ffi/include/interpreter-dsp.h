@@ -40,6 +40,14 @@ typedef struct InterpreterDspFactory cinterpreter_dsp_factory;
 typedef struct InterpreterDspInstance cinterpreter_dsp;
 #endif
 
+// A box or signal of libfaust-box.h and libfaust-signal.h (their CTree). A name
+// of its own, so that this header goes with those or without them.
+#ifdef _MSC_VER
+typedef void interpreter_dsp_tree;
+#else
+typedef struct CTree interpreter_dsp_tree;
+#endif
+
 // C API functions used by this C++ wrapper
 const char* getCLibFaustVersion(void);
 
@@ -52,6 +60,12 @@ cinterpreter_dsp_factory* createCInterpreterDSPFactoryFromFile(
     const char* filename, int argc, const char* argv[], char* error_msg);
 cinterpreter_dsp_factory* createCInterpreterDSPFactoryFromString(
     const char* name_app, const char* dsp_content,
+    int argc, const char* argv[], char* error_msg);
+cinterpreter_dsp_factory* createCInterpreterDSPFactoryFromBoxes(
+    const char* name_app, interpreter_dsp_tree* box,
+    int argc, const char* argv[], char* error_msg);
+cinterpreter_dsp_factory* createCInterpreterDSPFactoryFromSignals(
+    const char* name_app, interpreter_dsp_tree** signals,
     int argc, const char* argv[], char* error_msg);
 char* writeCInterpreterDSPFactoryToBitcode(cinterpreter_dsp_factory* factory);
 bool writeCInterpreterDSPFactoryToBitcodeFile(
@@ -199,8 +213,12 @@ public:
         return "";
     }
 
+    /// The libraries the program imports: none is recorded by this backend.
     std::vector<std::string> getLibraryList() override {
-        return {};
+        std::vector<std::string> result;
+        const char** list = getCInterpreterDSPFactoryLibraryList(impl_);
+        for (int i = 0; list && list[i]; i++) result.push_back(list[i]);
+        return result;
     }
 
     std::vector<std::string> getIncludePathnames() override {
@@ -417,6 +435,57 @@ inline interpreter_dsp_factory* createInterpreterDSPFactoryFromString(
 }
 
 /**
+ * Create a factory from a box expression (libfaust-box.h).
+ *
+ * The precision (-single, -double) and the class name of `argv` apply.
+ *
+ * @param name_app  the name of the DSP
+ * @param box       a box of the current library context
+ * @param error_msg output error message (filled on failure)
+ * @return a factory on success, nullptr on failure
+ */
+inline interpreter_dsp_factory* createInterpreterDSPFactoryFromBoxes(
+    const std::string& name_app,
+    interpreter_dsp_tree* box,
+    int argc,
+    const char* argv[],
+    std::string& error_msg)
+{
+    char buf[4096] = {};
+    cinterpreter_dsp_factory* raw = createCInterpreterDSPFactoryFromBoxes(
+        name_app.c_str(), box, argc, argv, buf);
+    if (!raw) {
+        interpreter_dsp_detail::copy_error_message(error_msg, buf);
+        return nullptr;
+    }
+    error_msg.clear();
+    return new interpreter_dsp_factory(raw);
+}
+
+/**
+ * Create a factory from signals, one per output (libfaust-signal.h, whose
+ * `tvec` is this vector type). Otherwise as createInterpreterDSPFactoryFromBoxes.
+ */
+inline interpreter_dsp_factory* createInterpreterDSPFactoryFromSignals(
+    const std::string& name_app,
+    std::vector<interpreter_dsp_tree*> signals,
+    int argc,
+    const char* argv[],
+    std::string& error_msg)
+{
+    char buf[4096] = {};
+    signals.push_back(nullptr);
+    cinterpreter_dsp_factory* raw = createCInterpreterDSPFactoryFromSignals(
+        name_app.c_str(), signals.data(), argc, argv, buf);
+    if (!raw) {
+        interpreter_dsp_detail::copy_error_message(error_msg, buf);
+        return nullptr;
+    }
+    error_msg.clear();
+    return new interpreter_dsp_factory(raw);
+}
+
+/**
  * Serialize a factory to a bitcode string.
  *
  * @param factory the factory to serialize
@@ -503,6 +572,15 @@ inline bool deleteInterpreterDSPFactory(interpreter_dsp_factory* factory) {
     bool result = deleteCInterpreterDSPFactory(factory->get());
     delete factory;
     return result;
+}
+
+/**
+ * The library dependencies of a factory: factory->getLibraryList().
+ */
+inline std::vector<std::string> getInterpreterDSPFactoryLibraryList(
+    interpreter_dsp_factory* factory)
+{
+    return factory ? factory->getLibraryList() : std::vector<std::string>();
 }
 
 /**

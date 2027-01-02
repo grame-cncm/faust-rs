@@ -5,8 +5,8 @@ Reference header: `/Users/letz/Developpements/RUST/faust/architecture/faust/dsp/
 
 | C symbol | Rust implementation | Status | Notes |
 | --- | --- | --- | --- |
-| `CcreateSourceFromSignals` | crates/signal-ffi/src/lib.rs | `implemented-exact-candidate` | - |
-| `CgetUserData` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
+| `CcreateSourceFromSignals` | crates/signal-ffi/src/lib.rs | `implemented-with-difference` | DIFF-API-009: the languages this port generates; an error for the others (csharp, dlang, jax, jsfx). |
+| `CgetUserData` | crates/box-ffi/src/inspect.rs | `implemented-exact-candidate` | - |
 | `CisNil` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CisProj` | crates/signal-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CisRec` | crates/signal-ffi/src/lib.rs | `implemented-exact-candidate` | - |
@@ -50,8 +50,8 @@ Reference header: `/Users/letz/Developpements/RUST/faust/architecture/faust/dsp/
 | `CisSigVSlider` | crates/signal-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CisSigWRTbl` | crates/signal-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CisSigWaveform` | crates/signal-ffi/src/lib.rs | `implemented-exact-candidate` | - |
-| `CprintBox` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
-| `CprintSignal` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
+| `CprintBox` | crates/box-ffi/src/print.rs | `implemented-exact-candidate` | - |
+| `CprintSignal` | crates/box-ffi/src/print.rs | `implemented-with-difference` | DIFF-API-009: infix operators in both forms, parentheses around a right operand of the same priority. |
 | `CsigAND` | crates/signal-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CsigARightShift` | crates/signal-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CsigAbs` | crates/signal-ffi/src/lib.rs | `implemented-exact-candidate` | - |

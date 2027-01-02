@@ -8,9 +8,10 @@ use std::sync::{Mutex, MutexGuard};
 use ffi_common::{FfiFaustFloat, MetaGlue, UIGlue, free_c_memory};
 use llvm_ffi::capi::CFactory;
 use llvm_ffi::capi::factory::{
-    createCDSPFactoryFromString, deleteAllCDSPFactories, deleteCDSPFactory, getAllCDSPFactories,
-    getCDSPCode, getCDSPFactoryFromSHAKey, getCDSPFactoryJSON, getCDSPMachineTarget, getCName,
-    getCSHAKey, getCTarget, registerCForeignFunction,
+    createCDSPFactoryFromBoxes, createCDSPFactoryFromSignals, createCDSPFactoryFromString,
+    deleteAllCDSPFactories, deleteCDSPFactory, getAllCDSPFactories, getCDSPCode,
+    getCDSPFactoryFromSHAKey, getCDSPFactoryJSON, getCDSPMachineTarget, getCName, getCSHAKey,
+    getCTarget, registerCForeignFunction,
 };
 use llvm_ffi::capi::instance::{
     buildUserInterfaceCDSPInstance, computeCDSPInstance, createCDSPInstance, deleteCDSPInstance,
@@ -312,4 +313,94 @@ fn delete_all_clears_the_cache() {
         assert!((*all).is_null(), "empty after deleteAllCDSPFactories");
         free_c_memory(all.cast_mut().cast());
     }
+}
+
+/// Factories created from boxes and from signals render what the factory
+/// created from the source renders, with the same compile options.
+#[test]
+fn boxes_and_signals_render_as_their_source() {
+    const FRAMES: usize = 64;
+    const SOURCE: &str =
+        "process = _ <: (+ ~ *(0.7)), (@(3) : sin : *(hslider(\"g\", 0.3, 0, 1, 0.1)));";
+
+    /// Renders both outputs for a decaying input, in the samples of the
+    /// factory, then releases it.
+    fn render_as<Sample: Copy + Default + Into<f64>>(
+        factory: *mut CFactory,
+        sample: impl Fn(f64) -> Sample,
+    ) -> Vec<Vec<f64>> {
+        let mut input: Vec<Sample> = (0..FRAMES as i32)
+            .map(|i| sample(0.9_f64.powi(i)))
+            .collect();
+        let mut outputs = vec![vec![Sample::default(); FRAMES]; 2];
+        let mut ins = [input.as_mut_ptr()];
+        let mut outs: Vec<*mut Sample> = outputs.iter_mut().map(|c| c.as_mut_ptr()).collect();
+        // SAFETY: a live factory; the buffers hold `FRAMES` samples of its
+        // precision, `double` with `-double` behind the same C signature.
+        unsafe {
+            let dsp = createCDSPInstance(factory);
+            assert!(!dsp.is_null());
+            initCDSPInstance(dsp, 48_000);
+            computeCDSPInstance(
+                dsp,
+                FRAMES as i32,
+                ins.as_mut_ptr().cast(),
+                outs.as_mut_ptr().cast(),
+            );
+            deleteCDSPInstance(dsp);
+            deleteCDSPFactory(factory);
+        }
+        outputs
+            .into_iter()
+            .map(|channel| channel.into_iter().map(Into::into).collect())
+            .collect()
+    }
+
+    let _guard = serial();
+    box_ffi::createLibContext();
+    let (name, source) = (c"capi", CString::new(SOURCE).unwrap());
+    let (null, error) = (std::ptr::null_mut(), std::ptr::null_mut());
+    // SAFETY: valid C strings and no options.
+    let process = unsafe {
+        box_ffi::CDSPToBoxes(
+            name.as_ptr(),
+            source.as_ptr(),
+            0,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            error,
+        )
+    };
+    assert_ne!(process, null);
+    for double in [false, true] {
+        let args: &[&str] = if double { &["-double"] } else { &[] };
+        let argv: Vec<*const c_char> = args.iter().map(|_| c"-double".as_ptr()).collect();
+        let render = |factory: *mut CFactory| {
+            assert!(!factory.is_null(), "{args:?}");
+            if double {
+                render_as::<f64>(factory, |x| x)
+            } else {
+                render_as::<f32>(factory, |x| x as f32)
+            }
+        };
+        let (from_source, message) = create(SOURCE, args, "");
+        assert!(!from_source.is_null(), "{message}");
+        let expected = render(from_source);
+        assert!(expected[1].iter().any(|x| *x != 0.0));
+
+        // SAFETY: live handles of the box context, `argv.len()` options.
+        unsafe {
+            let (argc, argv, host) = (argv.len() as i32, argv.as_ptr(), c"".as_ptr());
+            let from_boxes =
+                createCDSPFactoryFromBoxes(name.as_ptr(), process, argc, argv, host, error, -1);
+            assert_eq!(render(from_boxes), expected, "boxes {args:?}");
+            let signals: *mut c_void = box_ffi::CboxesToSignals(process, error).cast();
+            let from_signals =
+                createCDSPFactoryFromSignals(name.as_ptr(), signals, argc, argv, host, error, -1);
+            box_ffi::freeCMemory(signals);
+            assert_eq!(render(from_signals), expected, "signals {args:?}");
+        }
+    }
+    box_ffi::destroyLibContext();
 }

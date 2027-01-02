@@ -16,7 +16,7 @@
 #ifndef LIBFAUST_TREE_C_TYPES_H
 #define LIBFAUST_TREE_C_TYPES_H
 
-/* Opaque tree node used by both Signal and Box APIs. */
+/* Opaque tree node used by both Box and Signal APIs. */
 #ifdef _MSC_VER
 typedef void CTree;
 #else
@@ -26,7 +26,15 @@ typedef struct CTree CTree;
 typedef CTree* Signal;
 typedef CTree* Box;
 
-/* Scalar type and primitive binary-operator tags shared with the Box API. */
+/* Signal constructors by number of arguments: what a primitive box applies. */
+typedef CTree* (*Cprim0)(void);
+typedef CTree* (*Cprim1)(CTree* x);
+typedef CTree* (*Cprim2)(CTree* x, CTree* y);
+typedef CTree* (*Cprim3)(CTree* x, CTree* y, CTree* z);
+typedef CTree* (*Cprim4)(CTree* w, CTree* x, CTree* y, CTree* z);
+typedef CTree* (*Cprim5)(CTree* v, CTree* w, CTree* x, CTree* y, CTree* z);
+
+/* Scalar type and primitive binary-operator tags of both APIs. */
 enum SType { kSInt, kSReal };
 enum SOperator {
     kAdd,
@@ -69,6 +77,11 @@ void freeCMemory(void* ptr);
 /*
  * Tree printing helpers. Returned strings are allocated by the library and must
  * be released with freeCMemory().
+ *
+ * With `shared`, one definition per sub-tree, ended by `process = ...;` for a
+ * box and `SIG = ...;` for a signal. Otherwise one expression, where "..."
+ * stands for what max_size cuts: a number of characters for a box, of levels
+ * for a signal. The text of a box is Faust source.
  */
 char* CprintBox(Box box, bool shared, int max_size);
 char* CprintSignal(Signal sig, bool shared, int max_size);
@@ -77,6 +90,55 @@ char* CprintSignal(Signal sig, bool shared, int max_size);
 bool CisNil(Signal s);
 const char* Ctree2str(Signal s);
 void* CgetUserData(Signal s);
+
+/*
+ * Extended functions (pow, sin, min...), applied or not, and foreign
+ * functions. CxtendedName and CxtendedArity answer for the box or signal of an
+ * extended function, for which CgetUserData is not null; Cffname and Cffarity
+ * for the `ff` that CisBoxFFun and CisSigFFun give. The names are owned by the
+ * library: do not free them. They are NULL, and the arities 0, for anything
+ * else.
+ *
+ * Additions of this port, as the functions of primitives below: the reference
+ * declares them in its C++ headers only.
+ */
+const char* CxtendedName(CTree* t);
+int CxtendedArity(CTree* t);
+const char* Cffname(CTree* ff);
+int Cffarity(CTree* ff);
+
+/*
+ * The name of the primitive that a signal constructor builds: "+" for CsigAdd,
+ * "prim2???" for a function that is no primitive. The constructor is called on
+ * input signals to tell. The strings are static: do not free them.
+ */
+const char* Cprim0name(Cprim0 foo);
+const char* Cprim1name(Cprim1 foo);
+const char* Cprim2name(Cprim2 foo);
+const char* Cprim3name(Cprim3 foo);
+const char* Cprim4name(Cprim4 foo);
+const char* Cprim5name(Cprim5 foo);
+
+/*
+ * The interval and the nature of a signal. CsimplifyToNormalForm records those
+ * of the signals it returns, as in C++; another signal is typed on demand, and
+ * false (kSReal for the nature) means it cannot be, such as the body of a
+ * recursion taken outside its group.
+ *
+ * In CsetSigInterval, the lowest double as `lo` and the highest as `hi` keep
+ * the present bound. What is set is read by CgetSigInterval; the code
+ * generation of this port infers its own intervals and does not read it.
+ */
+bool CgetSigInterval(Signal s, double* lo, double* hi, int* lsb);
+bool CsetSigInterval(Signal s, double lo, double hi, int lsb);
+enum SType CgetSigNature(Signal s);
+
+/*
+ * The branches of a signal tree, as a null-terminated array to release with
+ * freeCMemory(). They are those of C++ for the operators; a UI element holds
+ * the number of its control, to read with CisSigHSlider and the like.
+ */
+Signal* CsigBranches(Signal s);
 
 /* Core Signal constructors: constants, inputs, delays, casts, and tables. */
 Signal CsigInt(int n);
@@ -101,6 +163,13 @@ Signal CsigSoundfileBuffer(Signal sf, Signal chan, Signal part, Signal ridx);
 Signal CsigSelect2(Signal selector, Signal s1, Signal s2);
 Signal CsigSelect3(Signal selector, Signal s1, Signal s2, Signal s3);
 Signal CsigFFun(enum SType rtype, const char** names, enum SType* atypes,
+                 const char* incfile, const char* libfile, Signal* largs);
+/*
+ * The same from `arity` argument types, kSInt included: the array above ends at
+ * its first 0, which is kSInt. An addition of this port: what the C++ function
+ * takes as a vector.
+ */
+Signal CsigFFunN(enum SType rtype, const char** names, const enum SType* atypes, int arity,
                  const char* incfile, const char* libfile, Signal* largs);
 Signal CsigFConst(enum SType type, const char* name, const char* file);
 Signal CsigFVar(enum SType type, const char* name, const char* file);
@@ -217,7 +286,8 @@ bool CisSigDocAccessTbl(Signal t, Signal* tbl, Signal* ridx);
  *
  * CsimplifyToNormalForm2 accepts and returns null-terminated Signal arrays.
  * CcreateSourceFromSignals returns generated source text released with
- * freeCMemory().
+ * freeCMemory(), with the compile options of argv and in the languages of
+ * CcreateSourceFromBoxes.
  */
 Signal CsimplifyToNormalForm(Signal s);
 Signal* CsimplifyToNormalForm2(Signal* siglist);

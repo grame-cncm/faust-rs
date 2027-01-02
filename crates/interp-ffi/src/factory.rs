@@ -9,19 +9,22 @@
 //! - `writeCInterpreterDSPFactoryToBitcode[File]` — dispatches on the factory variant.
 //! - `createCInterpreterDSPFactoryFromFile/String` — compiled through the
 //!   top-level `compiler` crate; recognizes `-double` in `argv`.
-//! - `createCInterpreterDSPFactoryFromSignals/Boxes` — not exported (deferred).
+//! - `createCInterpreterDSPFactoryFromSignals/Boxes` — lowered through `box-ffi`,
+//!   as the Cranelift and LLVM constructors of the same name.
 //! - Cache management functions — fully implemented.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
+use box_ffi::{BoxFfiFirModule, export_fir_from_box_handle, export_fir_from_signal_array_handle};
 use codegen::backends::host_function::HostFunctionSignature;
 use codegen::backends::interp::{
-    FAUST_VERSION, clear_foreign_functions, read_fbc, register_foreign_function,
-    register_foreign_function_with_signature, registered_signature_fingerprint,
-    unregister_foreign_function,
+    FAUST_VERSION, clear_foreign_functions, generate_interp_module, read_fbc,
+    register_foreign_function, register_foreign_function_with_signature,
+    registered_signature_fingerprint, unregister_foreign_function,
 };
+use compiler::execution::{validate_execution_options, validate_ftz_mode};
 use compiler::{
     AuxFileArtifact, CompileOptionArgs, Compiler as FaustCompiler, CompilerError, ExpandDspRequest,
     FaustwasmServiceError, GenerateAuxFilesRequest, RealType, SignalFirLane,
@@ -372,6 +375,113 @@ pub unsafe extern "C" fn createCInterpreterDSPFactoryFromString(
         create_interp_factory_with_argv(&sha, &argv, error_msg, |argv| {
             compile_factory_from_string_fastlane(&source_name, &dsp_content, argv)
         })
+    }
+}
+
+/// Create a DSP factory from a box expression of the shared tree context.
+///
+/// Of `argv`, the precision and the class name apply, as in the other
+/// backends' constructors of this kind.
+///
+/// # Source provenance (C++)
+/// - `createCInterpreterDSPFactoryFromBoxes`
+///   (`interpreter_dynamic_dsp_aux.cpp`). C++ gives each call a factory of its
+///   own; here equal programs share the cached one, as those compiled from a
+///   source do.
+///
+/// # Safety
+/// `name_app` must be null or a valid C string, `box_expr` null or a handle of
+/// the shared context, `argv` an array of `argc` valid C strings, `error_msg`
+/// null or a buffer of 4096 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn createCInterpreterDSPFactoryFromBoxes(
+    name_app: *const c_char,
+    box_expr: *mut c_void,
+    argc: i32,
+    argv: *const *const c_char,
+    error_msg: *mut c_char,
+) -> *mut InterpreterDspFactory {
+    // SAFETY: the caller's contract, for every pointer.
+    unsafe {
+        create_interp_factory_from_trees(name_app, argc, argv, error_msg, |name, options| {
+            if box_expr.is_null() {
+                return Err("null box_expr pointer".to_owned());
+            }
+            export_fir_from_box_handle(name, box_expr, options)
+        })
+    }
+}
+
+/// Create a DSP factory from a null-terminated array of signals, one per
+/// output. Otherwise as [`createCInterpreterDSPFactoryFromBoxes`].
+///
+/// # Safety
+/// As [`createCInterpreterDSPFactoryFromBoxes`], with `signals` null or a
+/// null-terminated array of handles of the shared context.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn createCInterpreterDSPFactoryFromSignals(
+    name_app: *const c_char,
+    signals: *mut *mut c_void,
+    argc: i32,
+    argv: *const *const c_char,
+    error_msg: *mut c_char,
+) -> *mut InterpreterDspFactory {
+    // SAFETY: the caller's contract, for every pointer.
+    unsafe {
+        create_interp_factory_from_trees(name_app, argc, argv, error_msg, |name, options| {
+            export_fir_from_signal_array_handle(name, signals.cast(), options)
+        })
+    }
+}
+
+/// The flow shared by the box and signal constructors: `lower` gives the FIR of
+/// the program, whose text keys the cache in place of a source.
+///
+/// # Safety
+/// The string pointers follow the contract of the constructors.
+unsafe fn create_interp_factory_from_trees(
+    name_app: *const c_char,
+    argc: i32,
+    argv: *const *const c_char,
+    error_msg: *mut c_char,
+    lower: impl FnOnce(&str, &CompileOptionArgs) -> Result<BoxFfiFirModule, String>,
+) -> *mut InterpreterDspFactory {
+    let request = || {
+        // SAFETY: the caller's contract.
+        let (name, argv) = unsafe {
+            (
+                optional_c_string_arg(name_app, "name_app")?,
+                decode_c_argv(argc, argv)?,
+            )
+        };
+        let name = name
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "FaustDSP".to_owned());
+        let options = CompileOptionArgs::from_argv(&argv)?;
+        let real_type = options.real_type();
+        validate_execution_options(
+            "interp",
+            options.control_rate_mode(),
+            options.processing_api(),
+            options.compute_mode(),
+        )
+        .map_err(|e| e.to_string())?;
+        validate_ftz_mode("interp", options.ftz_mode(), real_type).map_err(|e| e.to_string())?;
+        let fir = lower(&name, &options)?;
+        Ok::<_, String>((name, argv, real_type, fir))
+    };
+    match request() {
+        Ok((name, argv, real_type, fir)) => {
+            let sha = source_factory_sha_key(&name, &fir::dump_fir(&fir.store, fir.module), &argv);
+            create_interp_factory_with_argv(&sha, &argv, error_msg, |argv| {
+                compile_factory_from_fir(&name, &fir, real_type, argv)
+            })
+        }
+        Err(error) => {
+            // SAFETY: `error_msg` is null or a 4096-byte buffer, by contract.
+            unsafe { write_error(error_msg, &error) };
+            std::ptr::null_mut()
+        }
     }
 }
 
@@ -776,6 +886,31 @@ fn compile_factory_from_string_fastlane(
         )
         .map_err(|e| summary_of(&e))?;
     compile_factory_from_fbc_text(&fbc)
+}
+
+/// Generate the bytecode of a program already lowered to FIR at `real_type`.
+fn compile_factory_from_fir(
+    name: &str,
+    fir: &BoxFfiFirModule,
+    real_type: RealType,
+    argv: &[String],
+) -> Result<FbcDspFactoryAny, String> {
+    let double = real_type == RealType::Float64;
+    let options = codegen::backends::interp::InterpOptions {
+        module_name: parse_ffi_compile_args(argv)?
+            .module_name
+            .or_else(|| Some(name.to_owned())),
+        compile_options: Some(compile_options_json_string(Some("interp"), double)),
+        ..codegen::backends::interp::InterpOptions::default()
+    };
+    if double {
+        generate_interp_module::<f64>(&fir.store, fir.module, &options)
+            .map(FbcDspFactoryAny::Float64)
+    } else {
+        generate_interp_module::<f32>(&fir.store, fir.module, &options)
+            .map(FbcDspFactoryAny::Float32)
+    }
+    .map_err(|e| e.to_string())
 }
 
 /// Parse in-memory `.fbc` text back into an owned factory of the appropriate

@@ -221,7 +221,7 @@ pub unsafe extern "C" fn createCDSPFactoryFromSignals(
                 .unwrap_or_else(|| "FaustDSP".to_owned());
             let request = request(argc, argv, target)?;
             let options = options_of(&request.argv)?;
-            let fir = box_ffi::export_fir_from_signal_array_handle(&name, signals)?;
+            let fir = box_ffi::export_fir_from_signal_array_handle(&name, signals, &options)?;
             let code = fir::dump_fir(&fir.store, fir.module);
             build_factory(
                 &name,
@@ -266,7 +266,7 @@ pub unsafe extern "C" fn createCDSPFactoryFromBoxes(
                 .unwrap_or_else(|| "FaustDSP".to_owned());
             let request = request(argc, argv, target)?;
             let options = options_of(&request.argv)?;
-            let fir = box_ffi::export_fir_from_box_handle(&name, box_expr)?;
+            let fir = box_ffi::export_fir_from_box_handle(&name, box_expr, &options)?;
             let code = fir::dump_fir(&fir.store, fir.module);
             build_factory(
                 &name,

@@ -18,6 +18,9 @@
 //!    `SigType` for every reachable node using the C++ type lattice.
 //! 3. **Signal promotion** (see [`promote_signals`]): insert numeric casts
 //!    where the signal graph mixes integer and real computations.
+//! 4. **Simplification** (see [`simplify_signals_fastlane`]): execute every
+//!    computable operation, merge delays and factor sums and products.
+//! 5. **Type annotation and promotion** again, on the simplified forest.
 //!
 //! Parent nodes own context-sensitive promotion requirements, following the
 //! C++ `SignalPromotion::transformation(...)` rules. Integer-only contexts such
@@ -25,9 +28,9 @@
 //! through explicit integer-context helpers instead of relying on backend-side
 //! repairs.
 //!
-//! [`prepare_signals`] does not run the other steps of C++
-//! `simplifyToNormalForm` (UI promotion, FTZ wrapping, auto-differentiation,
-//! double-promotion, causality check).
+//! [`prepare_signals`] does not run the steps of C++ `simplifyToNormalForm` that
+//! a compilation option asks for (UI range and freeze promotion, FTZ wrapping,
+//! table and integer range checks), nor its causality check.
 //!
 //! # API mapping status
 //! - `simplifyToNormalForm(sig)` → [`prepare_signals`] (subset, see above)
@@ -54,7 +57,7 @@ use crate::simplify::{SimplifyCache, simplify_with_cache};
 /// [`prepare_signals`].
 #[derive(Debug, Clone, Default)]
 pub struct NormalFormOpts {
-    /// Skip the signal-promotion pass (useful for testing individual steps).
+    /// Stop after the type annotation: no promotion, no simplification.
     pub skip_promotion: bool,
 }
 
@@ -121,10 +124,12 @@ impl From<sigtype::InferenceError> for NormalFormError {
 /// 1. `de_bruijn_to_sym(arena, sig)`
 /// 2. `TypeAnnotator::annotate(&[sym_sig])` -> `types`
 /// 3. `promote_signals(arena, &types, &[sym_sig])` -> promoted output
+/// 4. `simplify_signals_fastlane(...)`, annotated before and after
+/// 5. `promote_signals(...)` again -> normal form
 ///
-/// Returns the promoted signal root and the type map produced by step 2.
+/// Returns the normal form and its type map.
 ///
-/// C++: subset of `Tree simplifyToNormalForm(Tree sig)`.
+/// C++: `Tree simplifyToNormalForm(Tree sig)` with the default options.
 pub fn prepare_signals(
     arena: &mut TreeArena,
     ui: &UiProgram,
@@ -142,9 +147,13 @@ pub fn prepare_signals(
 /// `sigs`, treating them as co-dependent outputs (type annotation sees all
 /// roots).
 ///
-/// Returns the promoted signal roots (same order as input) and the type map.
+/// Returns the normal forms (same order as input) and the type map.
 ///
-/// C++: subset of `tvec simplifyToNormalForm2(tvec siglist)`.
+/// # Errors
+/// [`NormalFormError`]: an open recursion, a signal without a type, a division
+/// by a constant zero.
+///
+/// C++: `tvec simplifyToNormalForm2(tvec siglist)` with the default options.
 pub fn prepare_signals_multi(
     arena: &mut TreeArena,
     ui: &UiProgram,
@@ -165,24 +174,24 @@ pub fn prepare_signals_multi(
     // ── Step 2: type annotation ────────────────────────────────────────────
     // `TypeAnnotator` borrows `arena` immutably; that borrow ends when `types`
     // is returned and the annotator drops.
-    let types = {
-        let mut annotator = TypeAnnotator::new(arena, ui);
-        annotator.annotate(&sym_sigs)?
-    };
-
-    // ── Step 3: signal promotion ───────────────────────────────────────────
+    let annotate = |arena: &TreeArena, sigs: &[SigId]| TypeAnnotator::new(arena, ui).annotate(sigs);
+    let types = annotate(arena, &sym_sigs)?;
     if opts.skip_promotion {
         return Ok((sym_sigs, types));
     }
-    let promoted_sigs = promote_signals(arena, &types, &sym_sigs);
 
-    // Re-annotate after promotion so callers get an up-to-date type map.
-    let types2 = {
-        let mut annotator = TypeAnnotator::new(arena, ui);
-        annotator.annotate(&promoted_sigs)?
-    };
+    // ── Step 3: signal promotion ───────────────────────────────────────────
+    let promoted = promote_signals_fastlane(arena, &types, &sym_sigs)?;
 
-    Ok((promoted_sigs, types2))
+    // ── Step 4: simplification ─────────────────────────────────────────────
+    let types = annotate(arena, &promoted)?;
+    let simplified = simplify_signals_fastlane(arena, &types, &promoted)?;
+
+    // ── Step 5: promotion of what the simplification built ─────────────────
+    let types = annotate(arena, &simplified)?;
+    let normal = promote_signals_fastlane(arena, &types, &simplified)?;
+    let types = annotate(arena, &normal)?;
+    Ok((normal, types))
 }
 
 // ─── Signal promotion ─────────────────────────────────────────────────────────

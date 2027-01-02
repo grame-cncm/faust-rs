@@ -13,10 +13,14 @@ source generation, backed by Rust `signals::SigBuilder` and `signals::match_sig`
   trees back into their structural form for C callers.
 - Exposes normalization and source helpers
   (`CsimplifyToNormalForm`, `CsimplifyToNormalForm2`,
-  `CcreateSourceFromSignals`).
-- Exposes a thin C++ convenience wrapper (`libfaust-signal.h`) over a subset
-  of the C API: the `sig*` constructors and part of the `isSig*` matchers; the
-  rest is used through the C names.
+  `CcreateSourceFromSignals`, in the languages of `CcreateSourceFromBoxes`).
+- Gives the nature and the interval of a signal (`CgetSigNature`,
+  `CgetSigInterval`, `CsetSigInterval`), and the constructors that primitive boxes
+  apply (`CisBoxPrim2Fun`, `Cprim2name`, ...).
+- Exposes the C++ interface of the reference (`libfaust-signal.h`) as inline
+  functions over the C API, with the same signatures. DIFF-API-009 lists what a
+  client can see differ. It may be included with `libfaust-box.h`, in either
+  order.
 - Uses `tree-ffi` for shared tree handles, context-owned C strings,
   null-terminated handle arrays, and common Signal enum definitions
   (`SType`, `SOperator`).
@@ -35,8 +39,7 @@ context lifecycle.
 - `Signal` handles are opaque and stable within one active context.
 - Constructors return `null` when given invalid handles; matcher
   out-parameters are written only on a successful match.
-- This is an incremental parity layer; rows marked as exact candidates in the
-  generated Signal API matrix still need focused semantic parity tests.
+- Code generation does not read an interval set by `CsetSigInterval`.
 
 ## Errors
 

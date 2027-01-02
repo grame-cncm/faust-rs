@@ -21,389 +21,42 @@
 //!
 //! # Mapping status
 //! The exported symbol names intentionally mirror Faust C++ headers
-//! (`libfaust-box-c.h` / `libfaust-box.h`). Some advanced match predicates are
-//! mapped to nearest Rust IR equivalents when an exact node kind does not
-//! exist yet in this port.
+//! (`libfaust-box-c.h` / `libfaust-box.h`). The matchers test the same node
+//! kinds as their C++ originals; `CisBoxError` is always false, this port having
+//! no error box. `CboxFFunN` and the functions of [`inspect`] are additions: the
+//! reference has them in C++ only.
 
 #![allow(unsafe_code)]
 #![allow(non_snake_case)] // FFI parity requires preserving C API symbol names.
 
+mod adopt;
+mod controls;
+mod inspect;
+mod print;
+mod source;
+
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void};
 
-use boxes::{BoxBuilder, BoxMatch, dump_box, match_box};
-use codegen::backends::c::{COptions, generate_c_module};
-use codegen::backends::cpp::{CppOptions, generate_cpp_module};
-use codegen::backends::interp::{InterpOptions, generate_interp_module, write_fbc};
-use compiler::Compiler;
+use boxes::{BoxBuilder, BoxMatch, match_box};
+use compiler::{CompileOptionArgs, Compiler};
+pub use controls::signal_only_root_ui;
 use ffi_common::CompleteError;
-use fir::{FirId, FirStore};
-use propagate::{
-    ArityCache, PropagateUiOptions, box_arity_typed, make_sig_input_list, propagate_typed,
-    propagate_typed_with_ui, try_build_flat_box,
+pub use inspect::*;
+pub use print::{CprintBox, CprintSignal};
+use propagate::{ArityCache, PropagateUiOptions, box_arity_typed, try_build_flat_box};
+pub use source::{
+    BoxFfiFirModule, export_fir_from_box_handle, export_fir_from_signal_array_handle,
+    export_source_from_signal_array_handle,
 };
-use tlib::{
-    NodeKind, TreeArena, TreeId, de_bruijn_to_sym, tree_to_double, tree_to_int, tree_to_str,
-};
-use transform::signal_fir::{
-    RealType, SignalFirOptions, SignalFirRequest, compile_signals_to_fir_fastlane,
-};
+use tlib::{NodeKind, TreeArena, TreeId, de_bruijn_to_sym, tree_to_double, tree_to_int};
 use tree_ffi::{
-    FfiSignalControl, FfiSignalControlKind, FfiTreeContext as BoxContext,
-    read_c_string as unsafe_read_label, reset_global_context as reset_shared_context,
+    FfiTreeContext as BoxContext, read_c_string as unsafe_read_label, read_c_string_array,
+    read_stype_array, read_stype_slice, reset_global_context as reset_shared_context,
     with_global_context as with_ctx, write_out_handle as unsafe_write_out_box,
     write_out_int as unsafe_write_out_int, write_out_real as unsafe_write_out_real,
 };
 pub use tree_ffi::{SOperator, SType};
-use ui::{
-    ControlKind, ControlRange, ControlSpec, UiBuilder, UiProgram, UiProgramBuilder, UiRootOrigin,
-    split_label_metadata,
-};
-
-/// FIR package exported from box/signal handles for backend FFI constructors.
-///
-/// This is a crate-level bridge type used by backend FFI layers (for example
-/// `cranelift-ffi`) so they can reuse the exact same tree decoding and
-/// signal->FIR lowering path as `box-ffi` APIs.
-#[derive(Debug)]
-/// Opaque FIR module handle returned by the box FFI bridge.
-pub struct BoxFfiFirModule {
-    /// Lowered FIR arena.
-    pub store: FirStore,
-    /// FIR module root id in [`Self::store`].
-    pub module: FirId,
-    /// Number of audio inputs inferred from the source graph.
-    pub num_inputs: usize,
-    /// Number of audio outputs represented by the lowered signal list.
-    pub num_outputs: usize,
-}
-
-/// Infers the number of DSP inputs referenced by a propagated signal list.
-fn infer_num_inputs_from_signals(arena: &TreeArena, outputs: &[TreeId]) -> usize {
-    let mut max_input = None::<usize>;
-    let mut stack = outputs.to_vec();
-    let mut seen = std::collections::HashSet::<u32>::new();
-    while let Some(node) = stack.pop() {
-        if !seen.insert(node.as_u32()) {
-            continue;
-        }
-        if let Some(tree) = arena.node(node) {
-            if let NodeKind::Tag(tag_id) = &tree.kind
-                && arena.tag_name(*tag_id) == Some("SIGINPUT")
-                && let Some(index_id) = tree.children.get(0)
-                && let Some(NodeKind::Int(idx)) = arena.kind(index_id)
-                && *idx >= 0
-            {
-                max_input = Some(max_input.map_or(*idx as usize, |cur| cur.max(*idx as usize)));
-            }
-            stack.extend(tree.children.as_slice().iter().copied());
-        }
-    }
-    max_input.map_or(0, |idx| idx.saturating_add(1))
-}
-
-fn control_range(ctx: &BoxContext, control: &FfiSignalControl) -> Option<ControlRange> {
-    let range_for = |id: Option<TreeId>, fallback| {
-        id.and_then(|id| tree_to_double(&ctx.arena, id))
-            .unwrap_or(fallback)
-    };
-    match control.kind {
-        FfiSignalControlKind::VSlider
-        | FfiSignalControlKind::HSlider
-        | FfiSignalControlKind::NumEntry => Some(ControlRange {
-            init: range_for(control.init, 0.0),
-            min: range_for(control.min, 0.0),
-            max: range_for(control.max, 1.0),
-            step: range_for(control.step, 0.0),
-        }),
-        FfiSignalControlKind::VBargraph | FfiSignalControlKind::HBargraph => Some(ControlRange {
-            init: 0.0,
-            min: range_for(control.min, 0.0),
-            max: range_for(control.max, 1.0),
-            step: 0.0,
-        }),
-        FfiSignalControlKind::Button
-        | FfiSignalControlKind::Checkbox
-        | FfiSignalControlKind::Soundfile => None,
-    }
-}
-
-fn control_kind(kind: FfiSignalControlKind) -> ControlKind {
-    match kind {
-        FfiSignalControlKind::Button => ControlKind::Button,
-        FfiSignalControlKind::Checkbox => ControlKind::Checkbox,
-        FfiSignalControlKind::VSlider => ControlKind::VSlider,
-        FfiSignalControlKind::HSlider => ControlKind::HSlider,
-        FfiSignalControlKind::NumEntry => ControlKind::NumEntry,
-        FfiSignalControlKind::VBargraph => ControlKind::VBargraph,
-        FfiSignalControlKind::HBargraph => ControlKind::HBargraph,
-        FfiSignalControlKind::Soundfile => ControlKind::Soundfile,
-    }
-}
-
-/// Builds a synthesized UI program for Signal-only FFI entry points.
-///
-/// Signal constructors store UI/soundfile metadata in the shared
-/// [`tree_ffi::FfiTreeContext`]. This helper turns that registry back into a
-/// minimal [`UiProgram`] so normal-form preparation and source generation can
-/// type/lower Signal handles without going through a Box program.
-pub fn signal_only_root_ui(ctx: &BoxContext, module_name: &str) -> UiProgram {
-    let mut arena = TreeArena::new();
-    if ctx.signal_controls().is_empty() {
-        let root = UiBuilder::new(&mut arena).vgroup(module_name, &[]);
-        return UiProgram {
-            arena,
-            root,
-            controls: Vec::new(),
-            root_origin: UiRootOrigin::Synthesized,
-            emit_ui: true,
-            pinned: Default::default(),
-        };
-    }
-
-    let mut controls = Vec::with_capacity(ctx.signal_controls().len());
-    let mut builder = UiProgramBuilder::new();
-    for control in ctx.signal_controls() {
-        let raw_label = tree_to_str(&ctx.arena, control.label).unwrap_or_default();
-        let (label, metadata) = split_label_metadata(raw_label);
-        let order_key = raw_label.to_owned();
-        controls.push(ControlSpec {
-            id: control.id,
-            kind: control_kind(control.kind),
-            label,
-            metadata,
-            range: control_range(ctx, control),
-            // The signal FFI builds controls from caller-supplied descriptors,
-            // not from a parsed Faust declaration.
-            source_node: None,
-        });
-        match control.kind {
-            FfiSignalControlKind::Button
-            | FfiSignalControlKind::Checkbox
-            | FfiSignalControlKind::VSlider
-            | FfiSignalControlKind::HSlider
-            | FfiSignalControlKind::NumEntry => {
-                builder.insert_input_control(&[], control.id, order_key);
-            }
-            FfiSignalControlKind::VBargraph | FfiSignalControlKind::HBargraph => {
-                builder.insert_output_control(&[], control.id, order_key);
-            }
-            FfiSignalControlKind::Soundfile => {
-                builder.insert_soundfile(&[], control.id, order_key);
-            }
-        }
-    }
-
-    let (mut arena, roots) = builder.finish();
-    let root = UiBuilder::new(&mut arena).vgroup(module_name, &roots);
-    UiProgram {
-        arena,
-        root,
-        controls,
-        root_origin: UiRootOrigin::Synthesized,
-        emit_ui: true,
-        pinned: Default::default(),
-    }
-}
-
-/// Lowers a propagated signal root list to a standalone FIR module for FFI callers.
-fn lower_signal_roots_to_fir(
-    ctx: &BoxContext,
-    signal_roots: &[TreeId],
-    module_name: &str,
-) -> Result<BoxFfiFirModule, String> {
-    if signal_roots.is_empty() {
-        return Err("signal list is empty".to_owned());
-    }
-    let num_inputs = infer_num_inputs_from_signals(&ctx.arena, signal_roots);
-    let num_outputs = signal_roots.len();
-    let ui = signal_only_root_ui(ctx, module_name);
-    let lowered = compile_signals_to_fir_fastlane(&SignalFirRequest::new(
-        &ctx.arena,
-        signal_roots,
-        num_inputs,
-        num_outputs,
-        &ui,
-        &SignalFirOptions {
-            module_name: module_name.to_owned(),
-            real_type: RealType::Float32,
-            ..SignalFirOptions::default()
-        },
-    ))
-    .map_err(|e| e.to_string())?;
-    Ok(BoxFfiFirModule {
-        store: lowered.store,
-        module: lowered.module,
-        num_inputs,
-        num_outputs,
-    })
-}
-
-/// Decodes a raw C array of signal handles into Rust `TreeId`s.
-fn decode_signal_handle_array(
-    ctx: &BoxContext,
-    signals: *mut c_void,
-) -> Result<Vec<TreeId>, String> {
-    if signals.is_null() {
-        return Err("null signals pointer".to_owned());
-    }
-    let mut out = Vec::new();
-    let mut cur = signals.cast::<*mut c_void>();
-    loop {
-        // SAFETY: caller provides a valid null-terminated signal handle array.
-        let handle = unsafe { *cur };
-        if handle.is_null() {
-            break;
-        }
-        let Some(id) = ctx.decode(handle) else {
-            return Err("unknown signal handle in array".to_owned());
-        };
-        out.push(id);
-        // SAFETY: same as array dereference contract above.
-        cur = unsafe { cur.add(1) };
-    }
-    if out.is_empty() {
-        return Err("signal list is empty".to_owned());
-    }
-    Ok(out)
-}
-
-/// Lower one `Box` handle to FIR for backend-side factory construction.
-///
-/// This function is intended for Rust backend FFI crates and mirrors the exact
-/// lowering used by `CcreateSourceFromBoxes`.
-///
-/// # Safety
-/// `box_ptr` must be a handle created by this `box-ffi` context API.
-pub unsafe fn export_fir_from_box_handle(
-    module_name: &str,
-    box_ptr: *mut c_void,
-) -> Result<BoxFfiFirModule, String> {
-    with_ctx(|ctx| {
-        let Some(box_id) = ctx.decode(box_ptr) else {
-            return Err("null or unknown box pointer".to_owned());
-        };
-        let flat = try_build_flat_box(&ctx.arena, box_id).map_err(|e| e.to_string())?;
-        let mut cache = ArityCache::new();
-        let arity = box_arity_typed(&ctx.arena, flat, &mut cache).map_err(|e| e.to_string())?;
-        let inputs = make_sig_input_list(&mut ctx.arena, arity.inputs);
-        let propagated = propagate_typed_with_ui(
-            &mut ctx.arena,
-            flat,
-            &inputs,
-            &mut cache,
-            &PropagateUiOptions::new(module_name),
-        )
-        .map_err(|e| e.to_string())?;
-        let lowered = compile_signals_to_fir_fastlane(&SignalFirRequest::new(
-            &ctx.arena,
-            &propagated.signals,
-            arity.inputs,
-            arity.outputs,
-            &propagated.ui,
-            &SignalFirOptions {
-                module_name: module_name.to_owned(),
-                real_type: RealType::Float32,
-                ..SignalFirOptions::default()
-            },
-        ))
-        .map_err(|e| e.to_string())?;
-        Ok(BoxFfiFirModule {
-            store: lowered.store,
-            module: lowered.module,
-            num_inputs: arity.inputs,
-            num_outputs: arity.outputs,
-        })
-    })
-}
-
-/// Lower one null-terminated signal handle array to FIR for backend-side
-/// factory construction.
-///
-/// # Safety
-/// - `signals` must point to a valid null-terminated `*mut c_void` array.
-/// - Each non-null entry must be a signal handle created by this `box-ffi`
-///   context API.
-pub unsafe fn export_fir_from_signal_array_handle(
-    module_name: &str,
-    signals: *mut c_void,
-) -> Result<BoxFfiFirModule, String> {
-    with_ctx(|ctx| {
-        let roots = decode_signal_handle_array(ctx, signals)?;
-        lower_signal_roots_to_fir(ctx, &roots, module_name)
-    })
-}
-
-/// Render a lowered FFI FIR module into one supported textual backend.
-pub fn render_fir_module_source(
-    fir: &BoxFfiFirModule,
-    lang: &str,
-    module_name: &str,
-) -> Result<String, String> {
-    match lang {
-        "c" => generate_c_module(
-            &fir.store,
-            fir.module,
-            &COptions {
-                class_name: Some(module_name.to_owned()),
-                ..COptions::default()
-            },
-        )
-        .map_err(|e| e.to_string()),
-        "cpp" => generate_cpp_module(
-            &fir.store,
-            fir.module,
-            &CppOptions {
-                class_name: Some(module_name.to_owned()),
-                ..CppOptions::default()
-            },
-        )
-        .map_err(|e| e.to_string()),
-        "fir" => Ok(fir::dump_fir(&fir.store, fir.module)),
-        "interp" => {
-            let factory = generate_interp_module::<f32>(
-                &fir.store,
-                fir.module,
-                &InterpOptions {
-                    module_name: Some(module_name.to_owned()),
-                    ..InterpOptions::default()
-                },
-            )
-            .map_err(|e| e.to_string())?;
-            let mut buf = Vec::new();
-            write_fbc(&factory, &mut buf, false).map_err(|e| e.to_string())?;
-            String::from_utf8(buf).map_err(|e| e.to_string())
-        }
-        _ => Err(format!(
-            "unsupported lang '{lang}' (expected c, cpp, fir, or interp)"
-        )),
-    }
-}
-
-/// Compile one null-terminated Signal handle array to target source code.
-///
-/// This is the Rust-side bridge used by `signal-ffi`'s
-/// `CcreateSourceFromSignals` and mirrors `CcreateSourceFromBoxes` after Box
-/// propagation.
-///
-/// # Safety
-/// `signals` must point to a valid null-terminated `*mut c_void` array whose
-/// entries are handles from the shared FFI context.
-pub unsafe fn export_source_from_signal_array_handle(
-    name_app: &str,
-    signals: *mut c_void,
-    lang: &str,
-    argv: &[String],
-) -> Result<String, String> {
-    let parsed = ffi_common::parse_ffi_compile_args(argv)?;
-    let module_name = parsed
-        .module_name
-        .clone()
-        .unwrap_or_else(|| name_app.to_owned());
-    // SAFETY: caller upholds the signal-array contract for this helper.
-    let fir = unsafe { export_fir_from_signal_array_handle(&module_name, signals)? };
-    render_fir_module_source(&fir, lang, &module_name)
-}
 
 /// Builds `x : op` helper shape used by unary `...Aux` APIs.
 fn unary_aux(ctx: &mut BoxContext, x: TreeId, op: TreeId) -> TreeId {
@@ -508,7 +161,12 @@ fn import_tree_rec(
     for child in src_node.children.as_slice() {
         mapped_children.push(import_tree_rec(src, dst, *child, memo)?);
     }
-    let mapped = dst.intern(src_node.kind.clone(), &mapped_children);
+    let kind = match &src_node.kind {
+        // A tag number means something in its own arena only.
+        NodeKind::Tag(tag) => NodeKind::Tag(dst.intern_tag(src.tag_name(*tag)?)),
+        kind => kind.clone(),
+    };
+    let mapped = dst.intern(kind, &mapped_children);
     memo.insert(node.as_u32(), mapped);
     Some(mapped)
 }
@@ -584,7 +242,7 @@ pub extern "C" fn Ctree2str(b: *mut c_void) -> *const c_char {
         let Some(id) = ctx.decode(b) else {
             return std::ptr::null();
         };
-        let Some(name) = tree_to_str(&ctx.arena, id) else {
+        let Some(name) = ctx.text(id) else {
             eprintln!(
                 "ERROR : the parameter must be a symbol known at compile time : {:?}",
                 ctx.arena.kind(id)
@@ -593,41 +251,6 @@ pub extern "C" fn Ctree2str(b: *mut c_void) -> *const c_char {
         };
         ffi_common::alloc_c_string(name) as *const c_char
     })
-}
-
-#[unsafe(no_mangle)]
-/// Returns user data attached to a box node (currently unsupported, always null).
-///
-/// # Safety
-/// `b` may be null or a valid tree handle.
-pub extern "C" fn CgetUserData(_b: *mut c_void) -> *mut c_void {
-    std::ptr::null_mut()
-}
-
-#[unsafe(no_mangle)]
-/// Dumps one box subtree to text (caller frees result with `freeCMemory`).
-///
-/// # Safety
-/// `box_ptr` may be null or a valid tree handle.
-pub extern "C" fn CprintBox(box_ptr: *mut c_void, _shared: bool, _max_size: c_int) -> *mut c_char {
-    with_ctx(|ctx| {
-        let Some(id) = ctx.decode(box_ptr) else {
-            return std::ptr::null_mut();
-        };
-        let dumped = dump_box(&ctx.arena, id);
-        ffi_common::alloc_c_string(&dumped)
-    })
-}
-
-#[unsafe(no_mangle)]
-/// Dumps one signal subtree to text.
-///
-/// In this implementation signals and boxes share the same underlying tree model.
-///
-/// # Safety
-/// `sig_ptr` may be null or a valid tree handle.
-pub extern "C" fn CprintSignal(sig_ptr: *mut c_void, shared: bool, max_size: c_int) -> *mut c_char {
-    CprintBox(sig_ptr, shared, max_size)
 }
 
 #[unsafe(no_mangle)]
@@ -990,6 +613,24 @@ pub extern "C" fn CboxWriteReadTableAux(
         };
         ctx.encode(id)
     })
+}
+
+#[unsafe(no_mangle)]
+/// Builds soundfile auxiliary form `((part, ridx) : soundfile(label, chan))`.
+///
+/// The name is that of the reference, `CoxSoundfileAux` and not `CboxSoundfileAux`
+/// (`compiler/box_signal_api.cpp`, `libfaust-box-c.h`): its clients link to it.
+///
+/// # Safety
+/// `label` must be a valid C string, and the other arguments valid box handles
+/// created by this library.
+pub extern "C" fn CoxSoundfileAux(
+    label: *const c_char,
+    chan: *mut c_void,
+    part: *mut c_void,
+    ridx: *mut c_void,
+) -> *mut c_void {
+    CboxSeq(CboxPar(part, ridx), CboxSoundfile(label, chan))
 }
 
 #[unsafe(no_mangle)]
@@ -1452,62 +1093,79 @@ pub extern "C" fn CboxBinOpAux(op: SOperator, b1: *mut c_void, b2: *mut c_void) 
     })
 }
 
-#[unsafe(no_mangle)]
-/// Build a foreign-function box wrapper.
+/// Builds the box of a foreign function whose argument types are `atypes`.
 ///
 /// # Safety
-/// `names` must be non-null and point to a valid array where the first entry
-/// is a valid C string. `incfile` and `libfile` must be valid C strings.
-pub unsafe extern "C" fn CboxFFun(
+/// `names` must be null or a null-terminated array of valid C strings;
+/// `incfile` and `libfile` must be null or valid C strings.
+unsafe fn foreign_function_box(
     rtype: SType,
     names: *const *const c_char,
-    _atypes: *const SType,
+    atypes: Option<Vec<SType>>,
     incfile: *const c_char,
     libfile: *const c_char,
 ) -> *mut c_void {
     with_ctx(|ctx| {
-        if names.is_null() {
-            return std::ptr::null_mut();
-        }
-        let primary_name = unsafe { *names };
-        let Some(name) = read_label(primary_name) else {
-            return std::ptr::null_mut();
-        };
-        let Some(inc) = read_label(incfile) else {
-            return std::ptr::null_mut();
-        };
-        let Some(lib) = read_label(libfile) else {
+        // SAFETY: the caller's contract on `names`.
+        let (Some(names), Some(atypes), Some(inc), Some(lib)) = (
+            unsafe { read_c_string_array(names) },
+            atypes,
+            read_label(incfile),
+            read_label(libfile),
+        ) else {
             return std::ptr::null_mut();
         };
-
-        let ty = {
-            let mut b = BoxBuilder::new(&mut ctx.arena);
-            match rtype {
-                SType::kSInt => b.int(0),
-                SType::kSReal => b.int(1),
-            }
+        let Some(ff) = ctx.foreign_function(rtype, &names, &atypes, &inc, &lib) else {
+            return std::ptr::null_mut();
         };
-
-        let signature = {
-            let mut b = BoxBuilder::new(&mut ctx.arena);
-            let name_box = b.ident(&name);
-            let nil = ctx.arena.nil();
-            let names = ctx.arena.cons(name_box, nil);
-            let payload = ctx.arena.cons(names, nil);
-            ctx.arena.cons(ty, payload)
-        };
-        let inc_box = ctx.arena.symbol(inc);
-        let lib_box = ctx.arena.symbol(lib);
-        let ff = {
-            let mut b = BoxBuilder::new(&mut ctx.arena);
-            b.ffunction(signature, inc_box, lib_box)
-        };
-        let wrapped = {
-            let mut b = BoxBuilder::new(&mut ctx.arena);
-            b.ffun(ff)
-        };
-        ctx.encode(wrapped)
+        let id = BoxBuilder::new(&mut ctx.arena).ffun(ff);
+        ctx.encode(id)
     })
+}
+
+#[unsafe(no_mangle)]
+/// Creates a foreign-function box.
+///
+/// `names` are the functions for single, double, quad and fixed-point precision
+/// (null-terminated, a missing one repeating the previous one). `atypes` ends at
+/// the first `kSInt`, as in C++, so it cannot hold an integer argument:
+/// [`CboxFFunN`] can.
+///
+/// # Safety
+/// `names` must be a null-terminated array of valid C strings, `atypes` an
+/// array that holds a `kSInt`, `incfile` and `libfile` valid C strings.
+pub unsafe extern "C" fn CboxFFun(
+    rtype: SType,
+    names: *const *const c_char,
+    atypes: *const SType,
+    incfile: *const c_char,
+    libfile: *const c_char,
+) -> *mut c_void {
+    // SAFETY: the caller's contract, for every pointer.
+    unsafe { foreign_function_box(rtype, names, read_stype_array(atypes), incfile, libfile) }
+}
+
+#[unsafe(no_mangle)]
+/// Creates a foreign-function box from `arity` argument types, integers
+/// included.
+///
+/// An addition of this port: what the C++ `boxFFun` takes as a vector.
+///
+/// # Safety
+/// As [`CboxFFun`], with `arity` values in `atypes`.
+pub unsafe extern "C" fn CboxFFunN(
+    rtype: SType,
+    names: *const *const c_char,
+    atypes: *const SType,
+    arity: c_int,
+    incfile: *const c_char,
+    libfile: *const c_char,
+) -> *mut c_void {
+    // SAFETY: the caller's contract, for every pointer.
+    unsafe {
+        let atypes = read_stype_slice(atypes, arity);
+        foreign_function_box(rtype, names, atypes, incfile, libfile)
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1754,10 +1412,12 @@ match_unary_out!(CisBoxPatternVar, BoxMatch::PatternVar);
 
 match_binary_out!(CisBoxHGroup, BoxMatch::HGroup);
 match_binary_out!(CisBoxMerge, BoxMatch::Merge);
+match_binary_out!(CisBoxMetadata, BoxMatch::Metadata);
 match_binary_out!(CisBoxPar, BoxMatch::Par);
 match_binary_out!(CisBoxRec, BoxMatch::Rec);
 match_binary_out!(CisBoxSeq, BoxMatch::Seq);
 match_binary_out!(CisBoxSplit, BoxMatch::Split);
+match_binary_out!(CisBoxSymbolic, BoxMatch::Symbolic);
 match_binary_out!(CisBoxTGroup, BoxMatch::TGroup);
 match_binary_out!(CisBoxVGroup, BoxMatch::VGroup);
 match_binary_out!(CisBoxWithLocalDef, BoxMatch::WithLocalDef);
@@ -1873,7 +1533,7 @@ pub extern "C" fn CisBoxEnvironment(b: *mut c_void) -> bool {
 }
 
 #[unsafe(no_mangle)]
-/// Placeholder predicate for explicit error boxes (currently unsupported).
+/// Predicate for error boxes: always false, this port has none.
 ///
 /// # Safety
 /// `t` may be null or a valid handle.
@@ -1981,19 +1641,6 @@ pub extern "C" fn CisBoxInt(t: *mut c_void, i: *mut c_int) -> bool {
 }
 
 #[unsafe(no_mangle)]
-/// Placeholder matcher for metadata wrapper boxes (currently unsupported).
-///
-/// # Safety
-/// All pointers may be null or valid writable pointers/handles.
-pub extern "C" fn CisBoxMetadata(
-    _b: *mut c_void,
-    _exp: *mut *mut c_void,
-    _mdlist: *mut *mut c_void,
-) -> bool {
-    false
-}
-
-#[unsafe(no_mangle)]
 /// Matches `num_entry(label, cur, min, max, step)` boxes.
 ///
 /// # Safety
@@ -2033,190 +1680,26 @@ pub extern "C" fn CisBoxPatternMatcher(b: *mut c_void) -> bool {
         let Some(id) = ctx.decode(b) else {
             return false;
         };
-        matches!(match_box(&ctx.arena, id), BoxMatch::Case(_))
+        matches!(match_box(&ctx.arena, id), BoxMatch::PatternMatcher(_))
     })
 }
 
-#[unsafe(no_mangle)]
-/// Predicate for primitive arity-0 box nodes.
-///
-/// # Safety
-/// `b` must be a valid handle or null.
-pub extern "C" fn CisBoxPrim0(b: *mut c_void) -> bool {
-    with_ctx(|ctx| {
-        let Some(id) = ctx.decode(b) else {
-            return false;
-        };
-        matches!(
-            match_box(&ctx.arena, id),
-            BoxMatch::Wire
-                | BoxMatch::Cut
-                | BoxMatch::Add
-                | BoxMatch::Sub
-                | BoxMatch::Mul
-                | BoxMatch::Div
-                | BoxMatch::Rem
-                | BoxMatch::And
-                | BoxMatch::Or
-                | BoxMatch::Xor
-                | BoxMatch::Lsh
-                | BoxMatch::Rsh
-                | BoxMatch::LRsh
-                | BoxMatch::Lt
-                | BoxMatch::Le
-                | BoxMatch::Gt
-                | BoxMatch::Ge
-                | BoxMatch::Eq
-                | BoxMatch::Ne
-                | BoxMatch::Pow
-                | BoxMatch::Acos
-                | BoxMatch::Asin
-                | BoxMatch::Atan
-                | BoxMatch::Atan2
-                | BoxMatch::Cos
-                | BoxMatch::Sin
-                | BoxMatch::Tan
-                | BoxMatch::Exp
-                | BoxMatch::Exp10
-                | BoxMatch::Log
-                | BoxMatch::Log10
-                | BoxMatch::Sqrt
-                | BoxMatch::Abs
-                | BoxMatch::Fmod
-                | BoxMatch::Remainder
-                | BoxMatch::Floor
-                | BoxMatch::Ceil
-                | BoxMatch::Rint
-                | BoxMatch::Round
-                | BoxMatch::Delay
-                | BoxMatch::Delay1
-                | BoxMatch::Min
-                | BoxMatch::Max
-                | BoxMatch::Prefix
-                | BoxMatch::IntCast
-                | BoxMatch::FloatCast
-                | BoxMatch::ReadOnlyTable
-                | BoxMatch::WriteReadTable
-                | BoxMatch::Select2
-                | BoxMatch::Select3
-                | BoxMatch::AssertBounds
-                | BoxMatch::Lowest
-                | BoxMatch::Highest
-                | BoxMatch::Attach
-                | BoxMatch::Enable
-                | BoxMatch::Control
-                | BoxMatch::Environment
-        )
-    })
+macro_rules! is_primitive {
+    ($($name:ident $arity:literal)*) => {$(
+        #[unsafe(no_mangle)]
+        /// Whether a box is an unapplied primitive of this number of arguments,
+        /// `boxAdd()` for two. See [`BOX_PRIMITIVES`].
+        ///
+        /// # Safety
+        /// `b` must be a valid handle or null.
+        pub extern "C" fn $name(b: *mut c_void) -> bool {
+            inspect::is_box_primitive(b, $arity)
+        }
+    )*};
 }
 
-#[unsafe(no_mangle)]
-/// Predicate for primitive arity-1 box nodes.
-///
-/// # Safety
-/// `b` must be a valid handle or null.
-pub extern "C" fn CisBoxPrim1(b: *mut c_void) -> bool {
-    with_ctx(|ctx| {
-        let Some(id) = ctx.decode(b) else {
-            return false;
-        };
-        matches!(
-            match_box(&ctx.arena, id),
-            BoxMatch::Ident(_)
-                | BoxMatch::Component(_)
-                | BoxMatch::Library(_)
-                | BoxMatch::Waveform(_)
-                | BoxMatch::FFun(_)
-                | BoxMatch::Case(_)
-                | BoxMatch::PatternVar(_)
-                | BoxMatch::Inputs(_)
-                | BoxMatch::Outputs(_)
-                | BoxMatch::Ondemand(_)
-                | BoxMatch::Upsampling(_)
-                | BoxMatch::Downsampling(_)
-                | BoxMatch::Button(_)
-                | BoxMatch::Checkbox(_)
-        )
-    })
-}
-
-#[unsafe(no_mangle)]
-/// Predicate for primitive arity-2 box nodes.
-///
-/// # Safety
-/// `b` must be a valid handle or null.
-pub extern "C" fn CisBoxPrim2(b: *mut c_void) -> bool {
-    with_ctx(|ctx| {
-        let Some(id) = ctx.decode(b) else {
-            return false;
-        };
-        matches!(
-            match_box(&ctx.arena, id),
-            BoxMatch::Seq(_, _)
-                | BoxMatch::Par(_, _)
-                | BoxMatch::Rec(_, _)
-                | BoxMatch::Split(_, _)
-                | BoxMatch::Merge(_, _)
-                | BoxMatch::Appl(_, _)
-                | BoxMatch::Access(_, _)
-                | BoxMatch::WithLocalDef(_, _)
-                | BoxMatch::Abstr(_, _)
-                | BoxMatch::Modulation(_, _)
-                | BoxMatch::VGroup(_, _)
-                | BoxMatch::HGroup(_, _)
-                | BoxMatch::TGroup(_, _)
-                | BoxMatch::Soundfile(_, _)
-                | BoxMatch::VSlider(_, _, _, _, _)
-                | BoxMatch::HSlider(_, _, _, _, _)
-                | BoxMatch::NumEntry(_, _, _, _, _)
-        )
-    })
-}
-
-#[unsafe(no_mangle)]
-/// Predicate for primitive arity-3 box nodes.
-///
-/// # Safety
-/// `b` must be a valid handle or null.
-pub extern "C" fn CisBoxPrim3(b: *mut c_void) -> bool {
-    with_ctx(|ctx| {
-        let Some(id) = ctx.decode(b) else {
-            return false;
-        };
-        matches!(
-            match_box(&ctx.arena, id),
-            BoxMatch::IPar(_, _, _)
-                | BoxMatch::ISeq(_, _, _)
-                | BoxMatch::ISum(_, _, _)
-                | BoxMatch::IProd(_, _, _)
-                | BoxMatch::WithRecDef(_, _, _)
-                | BoxMatch::Route(_, _, _)
-                | BoxMatch::Ffunction(_, _, _)
-                | BoxMatch::FConst(_, _, _)
-                | BoxMatch::FVar(_, _, _)
-                | BoxMatch::VBargraph(_, _, _)
-                | BoxMatch::HBargraph(_, _, _)
-        )
-    })
-}
-
-#[unsafe(no_mangle)]
-/// Predicate for primitive arity-4 box nodes (currently none in this port).
-///
-/// # Safety
-/// `b` may be null or a valid handle.
-pub extern "C" fn CisBoxPrim4(_b: *mut c_void) -> bool {
-    false
-}
-
-#[unsafe(no_mangle)]
-/// Predicate for primitive arity-5 box nodes (currently none in this port).
-///
-/// # Safety
-/// `b` may be null or a valid handle.
-pub extern "C" fn CisBoxPrim5(_b: *mut c_void) -> bool {
-    false
-}
+// No primitive has 0 argument, as in C++ (`prim0name` names none).
+is_primitive!(CisBoxPrim0 0 CisBoxPrim1 1 CisBoxPrim2 2 CisBoxPrim3 3 CisBoxPrim4 4 CisBoxPrim5 5);
 
 #[unsafe(no_mangle)]
 /// Matches floating-point literal boxes.
@@ -2238,7 +1721,7 @@ pub extern "C" fn CisBoxReal(t: *mut c_void, r: *mut f64) -> bool {
 }
 
 #[unsafe(no_mangle)]
-/// Matches integer slot ids (best-effort mapping in this port).
+/// Matches the slot of a symbolic box and gives its number.
 ///
 /// # Safety
 /// `id_out` must be null or a valid writable pointer.
@@ -2247,32 +1730,8 @@ pub extern "C" fn CisBoxSlot(t: *mut c_void, id_out: *mut c_int) -> bool {
         let Some(id) = ctx.decode(t) else {
             return false;
         };
-        if let Some(v) = tree_to_int(&ctx.arena, id).and_then(|v| c_int::try_from(v).ok()) {
+        if let BoxMatch::Slot(v) = match_box(&ctx.arena, id) {
             write_out_int(id_out, v);
-            true
-        } else {
-            false
-        }
-    })
-}
-
-#[unsafe(no_mangle)]
-/// Matches symbolic abstraction forms as `(slot, body)`.
-///
-/// # Safety
-/// All pointers must be null or valid writable pointers/handles.
-pub extern "C" fn CisBoxSymbolic(
-    t: *mut c_void,
-    slot: *mut *mut c_void,
-    body: *mut *mut c_void,
-) -> bool {
-    with_ctx(|ctx| {
-        let Some(id) = ctx.decode(t) else {
-            return false;
-        };
-        if let BoxMatch::Abstr(arg, expr) = match_box(&ctx.arena, id) {
-            write_out_box(ctx, slot, arg);
-            write_out_box(ctx, body, expr);
             true
         } else {
             false
@@ -2420,13 +1879,17 @@ pub extern "C" fn getCBoxErrorDiagnostics() -> *const c_char {
 #[unsafe(no_mangle)]
 /// Compile Faust source into one flattened box.
 ///
+/// `argv` holds compiler options: the import directories (`-I`) and those of
+/// [`CompileOptionArgs`] are applied.
+///
 /// # Safety
-/// `error_msg` must be null or point to a writable buffer of at least 4096 bytes.
+/// `argv` must be null or point to `argc` valid C strings. `error_msg` must be
+/// null or point to a writable buffer of at least 4096 bytes.
 pub unsafe extern "C" fn CDSPToBoxes(
     name_app: *const c_char,
     dsp_content: *const c_char,
-    _argc: c_int,
-    _argv: *const *const c_char,
+    argc: c_int,
+    argv: *const *const c_char,
     inputs: *mut c_int,
     outputs: *mut c_int,
     error_msg: *mut c_char,
@@ -2446,8 +1909,22 @@ pub unsafe extern "C" fn CDSPToBoxes(
             return std::ptr::null_mut();
         }
     };
-    let compiler = Compiler::new();
-    let compiled = match compiler.compile_source_to_signals(&source_name, &content) {
+    // SAFETY: the caller's contract on `argv`.
+    let options = unsafe { ffi_common::decode_c_argv(argc, argv) }.and_then(|argv| {
+        let search_paths = ffi_common::parse_ffi_compile_args(&argv)?.search_paths;
+        Ok((CompileOptionArgs::from_argv(&argv)?, search_paths))
+    });
+    let (options, search_paths) = match options {
+        Ok(options) => options,
+        Err(e) => {
+            unsafe { write_error(error_msg, &e) };
+            return std::ptr::null_mut();
+        }
+    };
+    let compiled = match options
+        .apply(Compiler::new())
+        .compile_source_to_signals_with_search_paths(&source_name, &content, &search_paths)
+    {
         Ok(v) => v,
         Err(e) => {
             // The one failure of this API that comes from the compiler with
@@ -2482,7 +1959,15 @@ pub unsafe extern "C" fn CDSPToBoxes(
             compiled.process_box,
             &mut memo,
         ) {
-            Some(id) => ctx.encode(id),
+            Some(id) => {
+                for (named, name) in &compiled.def_names {
+                    if let Some(imported) = memo.get(&named.as_u32()) {
+                        let name = ctx.arena.symbol(inspect::definition_name_property(name));
+                        ctx.set_definition_name(*imported, name);
+                    }
+                }
+                ctx.encode(id)
+            }
             None => {
                 unsafe { write_error(error_msg, "failed to import process box tree") };
                 std::ptr::null_mut()
@@ -2531,6 +2016,32 @@ pub extern "C" fn CgetBoxType(
     })
 }
 
+/// The output signals of a box handle, whose controls are those of the context:
+/// they can be combined with others and compiled.
+fn signals_of_box(ctx: &mut BoxContext, box_ptr: *mut c_void) -> Result<Vec<TreeId>, String> {
+    let (box_id, _, propagated) =
+        source::propagate_box(ctx, box_ptr, &PropagateUiOptions::default())?;
+    Ok(adopt::adopt_signals(ctx, box_id, propagated))
+}
+
+/// The null-terminated handle array of `signals`, or null and its message.
+fn signal_array(
+    error_msg: *mut c_char,
+    signals: impl FnOnce(&mut BoxContext) -> Result<Vec<TreeId>, String>,
+) -> *mut *mut c_void {
+    with_ctx(|ctx| match signals(ctx) {
+        Ok(signals) => {
+            let handles = signals.into_iter().map(|s| ctx.encode(s)).collect();
+            ctx.alloc_handle_ptr_array(handles)
+        }
+        Err(e) => {
+            // SAFETY: null or a 4096-byte buffer, by the contract of the callers.
+            unsafe { write_error(error_msg, &e) };
+            std::ptr::null_mut()
+        }
+    })
+}
+
 #[unsafe(no_mangle)]
 /// Convert a box expression to a null-terminated signal array in normal form.
 ///
@@ -2540,37 +2051,7 @@ pub unsafe extern "C" fn CboxesToSignals(
     box_ptr: *mut c_void,
     error_msg: *mut c_char,
 ) -> *mut *mut c_void {
-    with_ctx(|ctx| {
-        let Some(box_id) = ctx.decode(box_ptr) else {
-            unsafe { write_error(error_msg, "null or unknown box pointer") };
-            return std::ptr::null_mut();
-        };
-        let flat = match try_build_flat_box(&ctx.arena, box_id) {
-            Ok(flat) => flat,
-            Err(e) => {
-                unsafe { write_error(error_msg, &e.to_string()) };
-                return std::ptr::null_mut();
-            }
-        };
-        let mut cache = ArityCache::new();
-        let arity = match box_arity_typed(&ctx.arena, flat, &mut cache) {
-            Ok(a) => a,
-            Err(e) => {
-                unsafe { write_error(error_msg, &e.to_string()) };
-                return std::ptr::null_mut();
-            }
-        };
-        let inputs = make_sig_input_list(&mut ctx.arena, arity.inputs);
-        let outputs = match propagate_typed(&mut ctx.arena, flat, &inputs, &mut cache) {
-            Ok(sigs) => sigs,
-            Err(e) => {
-                unsafe { write_error(error_msg, &e.to_string()) };
-                return std::ptr::null_mut();
-            }
-        };
-        let raw: Vec<*mut c_void> = outputs.into_iter().map(|s| ctx.encode(s)).collect();
-        ctx.alloc_handle_ptr_array(raw)
-    })
+    signal_array(error_msg, |ctx| signals_of_box(ctx, box_ptr))
 }
 
 #[unsafe(no_mangle)]
@@ -2582,46 +2063,11 @@ pub unsafe extern "C" fn CboxesToSignals2(
     box_ptr: *mut c_void,
     error_msg: *mut c_char,
 ) -> *mut *mut c_void {
-    with_ctx(|ctx| {
-        let Some(box_id) = ctx.decode(box_ptr) else {
-            unsafe { write_error(error_msg, "null or unknown box pointer") };
-            return std::ptr::null_mut();
-        };
-        let flat = match try_build_flat_box(&ctx.arena, box_id) {
-            Ok(flat) => flat,
-            Err(e) => {
-                unsafe { write_error(error_msg, &e.to_string()) };
-                return std::ptr::null_mut();
-            }
-        };
-        let mut cache = ArityCache::new();
-        let arity = match box_arity_typed(&ctx.arena, flat, &mut cache) {
-            Ok(a) => a,
-            Err(e) => {
-                unsafe { write_error(error_msg, &e.to_string()) };
-                return std::ptr::null_mut();
-            }
-        };
-        let inputs = make_sig_input_list(&mut ctx.arena, arity.inputs);
-        let outputs = match propagate_typed(&mut ctx.arena, flat, &inputs, &mut cache) {
-            Ok(sigs) => sigs,
-            Err(e) => {
-                unsafe { write_error(error_msg, &e.to_string()) };
-                return std::ptr::null_mut();
-            }
-        };
-        let mut symbolic = Vec::with_capacity(outputs.len());
-        for signal in outputs {
-            match de_bruijn_to_sym(&mut ctx.arena, signal) {
-                Ok(sym) => symbolic.push(sym),
-                Err(e) => {
-                    unsafe { write_error(error_msg, &e.to_string()) };
-                    return std::ptr::null_mut();
-                }
-            }
-        }
-        let raw: Vec<*mut c_void> = symbolic.into_iter().map(|s| ctx.encode(s)).collect();
-        ctx.alloc_handle_ptr_array(raw)
+    signal_array(error_msg, |ctx| {
+        signals_of_box(ctx, box_ptr)?
+            .into_iter()
+            .map(|signal| de_bruijn_to_sym(&mut ctx.arena, signal).map_err(|e| e.to_string()))
+            .collect()
     })
 }
 
@@ -2660,66 +2106,14 @@ pub unsafe extern "C" fn CcreateSourceFromBoxes(
             return std::ptr::null_mut();
         }
     };
-    let parsed = match ffi_common::parse_ffi_compile_args(&argv) {
-        Ok(v) => v,
+    // SAFETY: `box_ptr` is null or a box handle, by the caller's contract.
+    match unsafe { source::export_source_from_box_handle(&name_app, box_ptr, &lang, &argv) } {
+        Ok(text) => ffi_common::alloc_c_string(&text),
         Err(e) => {
             unsafe { write_error(error_msg, &e) };
-            return std::ptr::null_mut();
+            std::ptr::null_mut()
         }
-    };
-
-    with_ctx(|ctx| {
-        let Some(box_id) = ctx.decode(box_ptr) else {
-            unsafe { write_error(error_msg, "null or unknown box pointer") };
-            return std::ptr::null_mut();
-        };
-
-        let flat = match try_build_flat_box(&ctx.arena, box_id) {
-            Ok(flat) => flat,
-            Err(e) => {
-                unsafe { write_error(error_msg, &e.to_string()) };
-                return std::ptr::null_mut();
-            }
-        };
-        let mut cache = ArityCache::new();
-        let arity = match box_arity_typed(&ctx.arena, flat, &mut cache) {
-            Ok(a) => a,
-            Err(e) => {
-                unsafe { write_error(error_msg, &e.to_string()) };
-                return std::ptr::null_mut();
-            }
-        };
-        let inputs = make_sig_input_list(&mut ctx.arena, arity.inputs);
-        let signals = match propagate_typed(&mut ctx.arena, flat, &inputs, &mut cache) {
-            Ok(sigs) => sigs,
-            Err(e) => {
-                unsafe { write_error(error_msg, &e.to_string()) };
-                return std::ptr::null_mut();
-            }
-        };
-
-        let module_name = parsed
-            .module_name
-            .clone()
-            .unwrap_or_else(|| name_app.clone());
-        let fir = match lower_signal_roots_to_fir(ctx, &signals, &module_name) {
-            Ok(v) => v,
-            Err(e) => {
-                unsafe { write_error(error_msg, &e) };
-                return std::ptr::null_mut();
-            }
-        };
-
-        let rendered = render_fir_module_source(&fir, &lang, &module_name);
-
-        match rendered {
-            Ok(text) => ffi_common::alloc_c_string(&text),
-            Err(e) => {
-                unsafe { write_error(error_msg, &e) };
-                std::ptr::null_mut()
-            }
-        }
-    })
+    }
 }
 
 #[cfg(test)]
@@ -2731,9 +2125,10 @@ mod tests {
     static TEST_CONTEXT_LOCK: Mutex<()> = Mutex::new(());
 
     fn fresh_test_context() -> MutexGuard<'static, ()> {
+        // A test that failed says so itself: the others still run.
         let guard = TEST_CONTEXT_LOCK
             .lock()
-            .expect("test context lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         createLibContext();
         guard
     }
@@ -2750,6 +2145,184 @@ mod tests {
         assert_eq!(CboxPar4(a, b, c, d), CboxPar(a, CboxPar3(b, c, d)));
         assert_eq!(CboxPar5(a, b, c, d, e), CboxPar(a, CboxPar4(b, c, d, e)));
         assert_ne!(CboxPar3(a, b, c), CboxPar(CboxPar(a, b), c));
+    }
+
+    /// The matchers that answered for a neighbouring node kind: a slot is not
+    /// an integer, a symbolic box not an abstraction, a primitive has the arity
+    /// of its signal constructor.
+    #[test]
+    fn matchers_test_the_node_kind_of_their_name() {
+        let _guard = fresh_test_context();
+        let (slot, symbolic, metadata) = with_ctx(|ctx| {
+            let mut b = BoxBuilder::new(&mut ctx.arena);
+            let (slot, body) = (b.slot(7), b.wire());
+            let symbolic = b.symbolic(slot, body);
+            let metadata = b.metadata(body, slot);
+            (ctx.encode(slot), ctx.encode(symbolic), ctx.encode(metadata))
+        });
+        let mut number = 0;
+        assert!(CisBoxSlot(slot, &mut number));
+        assert_eq!(number, 7);
+        assert!(!CisBoxSlot(CboxInt(7), &mut number));
+
+        let (mut first, mut second) = (std::ptr::null_mut(), std::ptr::null_mut());
+        assert!(CisBoxSymbolic(symbolic, &mut first, &mut second));
+        assert_eq!((first, second), (slot, CboxWire()));
+        assert!(!CisBoxAbstr(symbolic, &mut first, &mut second));
+        assert!(CisBoxMetadata(metadata, &mut first, &mut second));
+        assert_eq!((first, second), (CboxWire(), slot));
+
+        let arities = |b| {
+            [
+                CisBoxPrim0(b),
+                CisBoxPrim1(b),
+                CisBoxPrim2(b),
+                CisBoxPrim3(b),
+                CisBoxPrim4(b),
+                CisBoxPrim5(b),
+            ]
+            .iter()
+            .position(|found| *found)
+        };
+        assert_eq!(arities(CboxIntCast()), Some(1));
+        assert_eq!(arities(CboxAdd()), Some(2));
+        assert_eq!(arities(CboxSelect2()), Some(3));
+        assert_eq!(arities(CboxSelect3()), Some(4));
+        assert_eq!(arities(CboxWriteReadTable()), Some(5));
+        for other in [CboxWire(), CboxPow(), CboxPar(CboxWire(), CboxWire())] {
+            assert_eq!(arities(other), None);
+        }
+    }
+
+    #[test]
+    fn dsp_to_boxes_reads_its_options_and_names_its_definitions() {
+        let _guard = fresh_test_context();
+        let dir = std::env::temp_dir().join(format!("box-ffi-import-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("gain.lib"), "gain = *(0.5);").unwrap();
+        let dir_arg = CString::new(dir.to_str().unwrap()).unwrap();
+        let source = c"g = library(\"gain.lib\"); stage = g.gain; process = stage : _;";
+        let compile = |argv: &[*const c_char]| unsafe {
+            CDSPToBoxes(
+                c"probe".as_ptr(),
+                source.as_ptr(),
+                argv.len() as c_int,
+                argv.as_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(compile(&[]).is_null(), "the library is nowhere by default");
+        let process = compile(&[c"-I".as_ptr(), dir_arg.as_ptr()]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!process.is_null(), "{:?}", complete_error());
+
+        let (mut stage, mut wire) = (std::ptr::null_mut(), std::ptr::null_mut());
+        assert!(
+            CisBoxSeq(process, &mut stage, &mut wire),
+            "{}",
+            with_ctx(|ctx| boxes::dump_box(&ctx.arena, ctx.decode(process).unwrap()))
+        );
+        let name_of = |b| {
+            let mut id = std::ptr::null_mut();
+            unsafe { CgetDefNameProperty(b, &mut id) }.then(|| {
+                let text = CextractName(id);
+                let name = unsafe { CStr::from_ptr(text) }.to_str().unwrap().to_owned();
+                unsafe { freeCMemory(text.cast()) };
+                name
+            })
+        };
+        assert_eq!(name_of(process).as_deref(), Some("process"));
+        assert!(name_of(stage).is_some());
+        assert_eq!(name_of(CboxInt(12)), None);
+    }
+
+    /// The boxes of a source are boxes of the context like any other: the same
+    /// handles as the constructors give, accepted by the conversions. Tag
+    /// numbers differ between arenas, so the order in which the context met its
+    /// own tags must not matter.
+    #[test]
+    fn dsp_to_boxes_gives_boxes_the_rest_of_the_api_reads() {
+        let _guard = fresh_test_context();
+        let expected = CboxPar(CboxAddAux(CboxWire(), CboxInt(1)), CboxCut());
+        let process = unsafe {
+            CDSPToBoxes(
+                c"probe".as_ptr(),
+                c"process = +(1), !;".as_ptr(),
+                0,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(process, expected);
+        let (mut inputs, mut outputs) = (0, 0);
+        assert!(CgetBoxType(process, &mut inputs, &mut outputs));
+        assert_eq!((inputs, outputs), (2, 1));
+        let signals = unsafe { CboxesToSignals2(process, std::ptr::null_mut()) };
+        assert!(!signals.is_null());
+        unsafe { freeCMemory(signals.cast()) };
+    }
+
+    #[test]
+    fn labels_names_and_foreign_functions_are_read_as_in_cpp() {
+        let _guard = fresh_test_context();
+        let parsed = unsafe {
+            CDSPToBoxes(
+                c"label".as_ptr(),
+                c"process = button(\"vol [unit:dB]\");".as_ptr(),
+                0,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        for button in [CboxButton(c"vol [unit:dB]".as_ptr()), parsed] {
+            let mut label = std::ptr::null_mut();
+            assert!(CisBoxButton(button, &mut label));
+            let (full, name) = (Ctree2str(label).cast_mut(), CextractName(label));
+            unsafe {
+                assert_eq!(CStr::from_ptr(full), c"vol [unit:dB]");
+                assert_eq!(CStr::from_ptr(name), c"vol");
+                freeCMemory(full.cast());
+                freeCMemory(name.cast());
+            }
+        }
+        assert!(CextractName(CboxInt(1)).is_null());
+
+        let names = [c"mixf".as_ptr(), std::ptr::null()];
+        let types = [SType::kSInt, SType::kSReal, SType::kSInt];
+        let call = unsafe {
+            CboxFFunN(
+                SType::kSReal,
+                names.as_ptr(),
+                types.as_ptr(),
+                3,
+                c"<m.h>".as_ptr(),
+                c"".as_ptr(),
+            )
+        };
+        let mut ff = std::ptr::null_mut();
+        assert!(CisBoxFFun(call, &mut ff));
+        assert_eq!(Cffarity(ff), 3);
+        assert_eq!(unsafe { CStr::from_ptr(Cffname(ff)) }, c"mixf");
+        assert!(Cffname(call).is_null());
+        let (mut inputs, mut outputs) = (0, 0);
+        assert!(CgetBoxType(call, &mut inputs, &mut outputs));
+        assert_eq!((inputs, outputs), (3, 1));
+
+        assert!(!CgetUserData(CboxPow()).is_null());
+        assert_eq!(CxtendedArity(CboxPow()), 2);
+        assert!(CgetUserData(CboxAdd()).is_null());
+
+        let long = "abcdefghijklmnopqrstuvwxyz0123456789_abcdefghijklm";
+        assert_eq!(
+            inspect::definition_name_property(long),
+            "abcdefghijklm...abcdefghijklm"
+        );
     }
 
     /// An unclosed parenthesis on line 2, column 21.
@@ -3070,22 +2643,317 @@ mod tests {
     fn create_source_from_boxes_supports_expected_backend_languages() {
         let _guard = fresh_test_context();
 
-        for lang in ["c", "cpp", "fir", "interp"] {
-            let source = unsafe { create_source(CboxWire(), lang) }
+        let pole = CboxRec(CboxAdd(), CboxMulAux(CboxWire(), CboxReal(0.7)));
+        for (lang, mark) in [
+            ("asc", "class SourceSmoke"),
+            ("c", "computeSourceSmoke("),
+            ("cmajor", "processor SourceSmoke"),
+            ("codebox", "compute("),
+            ("cpp", "class SourceSmoke"),
+            ("fir", "Module"),
+            ("interp", "interpreter_dsp_factory float"),
+            ("julia", "SourceSmoke{T}"),
+            ("mojo", "struct SourceSmoke"),
+            ("rust", "pub struct SourceSmoke"),
+            ("wast", "(module"),
+        ] {
+            let source = unsafe { create_source(pole, lang) }
                 .unwrap_or_else(|err| panic!("{lang} source generation failed: {err}"));
-            assert!(!source.is_empty(), "{lang} source must not be empty");
+            assert!(source.contains(mark), "{lang}: {source}");
         }
 
         destroyLibContext();
+    }
+
+    /// `-double` reaches the types of the generated code, where it was read and
+    /// dropped.
+    #[test]
+    fn create_source_from_boxes_follows_the_requested_precision() {
+        let _guard = fresh_test_context();
+        let pole = CboxRec(CboxAdd(), CboxMulAux(CboxWire(), CboxReal(0.7)));
+        let source = |lang: &CStr, argv: &[*const c_char]| unsafe {
+            let text = CcreateSourceFromBoxes(
+                c"pole".as_ptr(),
+                pole,
+                lang.as_ptr(),
+                argv.len() as c_int,
+                argv.as_ptr(),
+                std::ptr::null_mut(),
+            );
+            assert!(!text.is_null(), "{:?}", complete_error());
+            let source = CStr::from_ptr(text).to_str().unwrap().to_owned();
+            freeCMemory(text.cast());
+            source
+        };
+        let double = [c"-double".as_ptr()];
+        for lang in [c"c", c"cpp"] {
+            assert!(source(lang, &[]).contains("float fRec0"), "{lang:?}");
+            assert!(source(lang, &double).contains("double fRec0"), "{lang:?}");
+        }
+        // So do the other options, which shape the loops of `compute`.
+        let vector = [c"-vec".as_ptr(), c"-vs".as_ptr(), c"64".as_ptr()];
+        assert!(!source(c"cpp", &[]).contains("64"));
+        assert!(source(c"cpp", &vector).contains("64"));
+        assert!(source(c"interp", &[]).starts_with("interpreter_dsp_factory float"));
+        assert!(source(c"interp", &double).starts_with("interpreter_dsp_factory double"));
+    }
+
+    /// `-vec` has no meaning for a language without a block `compute`.
+    #[test]
+    fn create_source_from_boxes_refuses_an_option_the_language_has_not() {
+        let _guard = fresh_test_context();
+        let (argv, mut error) = ([c"-vec".as_ptr()], [0 as c_char; 4096]);
+        let text = unsafe {
+            CcreateSourceFromBoxes(
+                c"wire".as_ptr(),
+                CboxWire(),
+                c"codebox".as_ptr(),
+                1,
+                argv.as_ptr(),
+                error.as_mut_ptr(),
+            )
+        };
+        assert!(text.is_null());
+        let error = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
+        assert!(error.contains("codebox"), "{error}");
+    }
+
+    fn printed(tree: *mut c_void, shared: bool, max_size: c_int) -> String {
+        let text = CprintBox(tree, shared, max_size);
+        assert!(!text.is_null());
+        let printed = unsafe { CStr::from_ptr(text) }.to_str().unwrap().to_owned();
+        unsafe { freeCMemory(text.cast()) };
+        printed
+    }
+
+    /// `printBox` writes Faust source, which compiles to the box it came from;
+    /// it wrote the tree of the implementation, whatever its parameters.
+    #[test]
+    fn boxes_print_as_faust_source() {
+        let _guard = fresh_test_context();
+        let half = CboxMulAux(CboxWire(), CboxReal(0.5));
+        let diagram = CboxPar(half, CboxPar(half, CboxSin()));
+        assert_eq!(printed(CboxWire(), false, 256), "_\n");
+        assert_eq!(
+            printed(diagram, false, 256),
+            "(_,0.5f : *),(_,0.5f : *),sin\n"
+        );
+        assert_eq!(printed(diagram, false, 9), "(_,0.5f : ...\n");
+
+        // Shared, `half` has one definition; and the text is a program.
+        let shared = printed(diagram, true, 0);
+        assert_eq!(shared.matches("0.5f").count(), 1, "{shared}");
+        assert!(shared.contains("process = "), "{shared}");
+        for source in [
+            shared,
+            format!("process = {};", printed(diagram, false, 256)),
+        ] {
+            let source = CString::new(source).unwrap();
+            let parsed = unsafe {
+                CDSPToBoxes(
+                    c"printed".as_ptr(),
+                    source.as_ptr(),
+                    0,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            };
+            assert_eq!(parsed, diagram, "{source:?}");
+        }
+
+        assert!(CprintBox(std::ptr::null_mut(), false, 256).is_null());
+        // A signal is not a box.
+        let signal = with_ctx(|ctx| {
+            let input = signals::SigBuilder::new(&mut ctx.arena).input(0);
+            ctx.encode(input)
+        });
+        assert!(printed(signal, false, 256).starts_with("ERROR : "));
+    }
+
+    /// Signals made from a box are compiled with the interface of the box:
+    /// controls in their groups, whatever else the context holds.
+    #[test]
+    fn signals_of_a_box_keep_its_interface() {
+        let _guard = fresh_test_context();
+        let boxes = |source: &CStr| unsafe {
+            let process = CDSPToBoxes(
+                c"ui".as_ptr(),
+                source.as_ptr(),
+                0,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+            assert!(!process.is_null(), "{:?}", complete_error());
+            process
+        };
+        // Its controls take the first numbers of the context.
+        let other = boxes(c"process = hslider(\"other\", 0, 0, 1, 0.1);");
+        assert!(!unsafe { CboxesToSignals(other, std::ptr::null_mut()) }.is_null());
+
+        let process = boxes(
+            c"gain = hslider(\"[2]gain [unit:dB]\", 0.5, 0, 2, 0.1);
+              voice(i) = vgroup(\"voice %i\", *(gain) * checkbox(\"[1]on\")) : vbargraph(\"level\", 0, 1);
+              process = hgroup(\"mixer\", voice(0) + voice(1) + button(\"h:extra/go\")) + (_ ~ *(nentry(\"n\", 1, 0, 3, 1)));",
+        );
+        let interface = |source: &str| {
+            let start = source
+                .find("void buildUserInterface")
+                .expect("an interface");
+            let end = source[start..]
+                .find("virtual void compute")
+                .unwrap_or(source.len() - start);
+            // The names of the fields follow the numbers of the controls.
+            source[start..start + end]
+                .lines()
+                .map(|line| line.split('&').next().unwrap().trim().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let from_box = unsafe { create_source(process, "cpp") }.unwrap();
+        let expected = interface(&from_box);
+        for label in ["mixer", "voice 0", "voice 1", "extra", "gain", "level"] {
+            assert!(
+                expected.iter().any(|l| l.contains(label)),
+                "{label}: {expected:#?}"
+            );
+        }
+
+        for convert in [CboxesToSignals, CboxesToSignals2] {
+            let signals = unsafe { convert(process, std::ptr::null_mut()) };
+            assert!(!signals.is_null(), "{:?}", complete_error());
+            let source = unsafe {
+                export_source_from_signal_array_handle("SourceSmoke", signals.cast(), "cpp", &[])
+            };
+            unsafe { freeCMemory(signals.cast()) };
+            let interface = interface(&source.unwrap());
+            assert_eq!(interface, expected);
+        }
+    }
+
+    /// Signals of clocked blocks are compiled as their box, whatever other boxes
+    /// the context has, and combined with one another.
+    #[test]
+    fn signals_of_a_box_keep_its_clock_domains() {
+        let _guard = fresh_test_context();
+        let boxes = |source: &str| unsafe {
+            let source = CString::new(source).unwrap();
+            let process = CDSPToBoxes(
+                c"clocks".as_ptr(),
+                source.as_ptr(),
+                0,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+            assert!(!process.is_null(), "{:?}", complete_error());
+            process
+        };
+        let signals = |process| unsafe {
+            let array = CboxesToSignals(process, std::ptr::null_mut());
+            assert!(!array.is_null(), "{:?}", complete_error());
+            let count = (0..).take_while(|i| !(*array.add(*i)).is_null()).count();
+            let signals = std::slice::from_raw_parts(array, count).to_vec();
+            freeCMemory(array.cast());
+            signals
+        };
+        let compile = |mut signals: Vec<*mut c_void>, args: &[&str]| {
+            signals.push(std::ptr::null_mut());
+            let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+            let signals = signals.as_mut_ptr().cast();
+            unsafe { export_source_from_signal_array_handle("SourceSmoke", signals, "cpp", &args) }
+                .unwrap_or_else(|error| panic!("{error}"))
+        };
+
+        let blocks = [
+            "process = button(\"g\"), _ : ondemand(+ ~ *(0.5));",
+            "process = 2, _ : upsampling(+ ~ *(0.5));",
+            "process = 3, _ : downsampling(+ ~ *(0.5));",
+            "process(x) = (x > 0), x : ondemand(\\(y).((y > 1), y : ondemand(+ ~ _)));",
+        ]
+        .map(boxes);
+        for process in blocks {
+            let expected = unsafe { create_source(process, "cpp") }.unwrap();
+            let outputs = signals(process);
+            assert_eq!(compile(outputs.clone(), &[]), expected);
+            compile(outputs.clone(), &["-vec"]);
+            assert_eq!(signals(process), outputs, "the same box, the same signals");
+        }
+
+        // Two blocks of two boxes in one program, as one box would have them.
+        let both = [blocks[1], blocks[2]].map(signals).concat();
+        let together = unsafe { create_source(CboxPar(blocks[1], blocks[2]), "cpp") }.unwrap();
+        let separate = compile(both.clone(), &[]);
+        assert_eq!(
+            separate.matches("fRec").count(),
+            together.matches("fRec").count(),
+            "{separate}"
+        );
+        compile(both, &["-vec"]);
+    }
+
+    /// The table of a compilation has the numbers of its signals everywhere, in
+    /// the clock and the inputs of a nested domain too.
+    #[test]
+    fn a_nested_clock_domain_is_renumbered_with_its_clock() {
+        let _guard = fresh_test_context();
+        let boxes = |source: &str| unsafe {
+            let source = CString::new(source).unwrap();
+            let process = CDSPToBoxes(
+                c"clocks".as_ptr(),
+                source.as_ptr(),
+                0,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+            assert!(!process.is_null(), "{:?}", complete_error());
+            process
+        };
+        // Its domains take the first numbers of the context.
+        let first = boxes("process = par(i, 3, (i + 2, _ : upsampling(+ ~ *(0.5))));");
+        let nested =
+            boxes("process(x) = (x > 0), x : ondemand(\\(y).((y > 1), y : ondemand(+ ~ _)));");
+        for (process, domains) in [(first, 3), (nested, 2)] {
+            // Asserted outside: a panic would poison the context of the others.
+            let (count, mut used) = with_ctx(|ctx| {
+                let signals = signals_of_box(ctx, process).unwrap();
+                let (mut stack, table) = adopt::program_clocks(ctx, signals);
+                for (_, domain) in table.iter() {
+                    stack.push(domain.clock);
+                    stack.extend(&domain.inputs);
+                }
+                let (mut used, mut seen) = (Vec::new(), std::collections::HashSet::new());
+                while let Some(id) = stack.pop() {
+                    if !seen.insert(id) {
+                        continue;
+                    }
+                    if let signals::SigMatch::ClockEnvToken(domain) =
+                        signals::match_sig(&ctx.arena, id)
+                    {
+                        used.push(domain);
+                    }
+                    stack.extend(ctx.arena.children(id).unwrap_or_default());
+                }
+                (table.iter().count(), used)
+            });
+            used.sort_unstable();
+            assert_eq!(count, domains);
+            assert_eq!(used, (0..domains as u32).collect::<Vec<_>>());
+        }
     }
 
     #[test]
     fn create_source_from_boxes_reports_unsupported_language() {
         let _guard = fresh_test_context();
 
-        let err = unsafe { create_source(CboxWire(), "rust") }.expect_err("rust must be rejected");
+        let err = unsafe { create_source(CboxWire(), "dlang") }.expect_err("no such generator");
         assert!(
-            err.contains("unsupported lang 'rust' (expected c, cpp, fir, or interp)"),
+            err.contains("unsupported lang 'dlang' (expected asc, c, cmajor,"),
             "{err}"
         );
 

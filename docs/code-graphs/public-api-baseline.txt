@@ -14,9 +14,15 @@ const CRATE_NAME
 fn crate_id
 
 ## box-ffi
-fn render_fir_module_source
+fn box_primitive
 fn signal_only_root_ui
+static BOX_PRIMITIVES
 struct BoxFfiFirModule
+struct BoxPrimitive
+use controls::signal_only_root_ui
+use inspect
+use print
+use source
 use tree_ffi
 
 ## boxes
@@ -574,6 +580,7 @@ fn CompileOptionArgs::processing_api
 fn CompileOptionArgs::real_type
 fn CompileOptionArgs::require_block_compute
 fn CompileOptionArgs::scheduling
+fn CompileOptionArgs::signal_fir_options
 fn CompileOptionArgs::to_argv
 fn Compiler::commit
 fn Compiler::commit_date
@@ -2430,6 +2437,14 @@ use error
 use flat
 
 ## signal-ffi
+type Prim0
+type Prim1
+type Prim2
+type Prim3
+type Prim4
+type Prim5
+use prims
+use types
 
 ## signals
 const CRATE_NAME
@@ -3266,22 +3281,36 @@ use vector::verify
 use verify::verify_schedule
 
 ## tree-ffi
+enum FfiClockKind
 enum FfiSignalControlKind
 enum SOperator
 enum SType
+fn FfiTreeContext::add_clock_domains
 fn FfiTreeContext::alloc_handle_ptr_array
+fn FfiTreeContext::clock_domain
 fn FfiTreeContext::decode
+fn FfiTreeContext::definition_name
 fn FfiTreeContext::encode
+fn FfiTreeContext::first_clock_domain
+fn FfiTreeContext::foreign_function
 fn FfiTreeContext::free_if_handle_ptr_array
 fn FfiTreeContext::intern_c_str_ptr
+fn FfiTreeContext::intern_signal_control
 fn FfiTreeContext::new
 fn FfiTreeContext::register_signal_control
+fn FfiTreeContext::set_definition_name
+fn FfiTreeContext::set_signal_type
 fn FfiTreeContext::signal_control
 fn FfiTreeContext::signal_controls
+fn FfiTreeContext::signal_type
+fn FfiTreeContext::stype_tree
+fn FfiTreeContext::text
 fn global_context
 fn reset_global_context
 fn with_global_context
+struct FfiClockDomain
 struct FfiSignalControl
+struct FfiSignalType
 struct FfiTreeContext
 
 ## ui

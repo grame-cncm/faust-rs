@@ -32,16 +32,26 @@
 #![allow(unsafe_code)]
 #![allow(non_snake_case)] // FFI parity requires preserving C API symbol names.
 
-use std::ffi::{CStr, c_char, c_int, c_void};
+mod prims;
+mod types;
+
+use std::ffi::{c_char, c_int, c_void};
 
 use ffi_common::CompleteError;
+pub use prims::*;
 use signals::{BinOp, SigBuilder, SigMatch, match_sig};
-use tlib::{NodeKind, TreeId, de_bruijn_aperture, de_bruijn_ref, vec_to_list};
+use tlib::{
+    NodeKind, TreeId, de_bruijn_aperture, de_bruijn_rec, de_bruijn_ref, match_de_bruijn_rec,
+    match_sym_rec, vec_to_list,
+};
 use tree_ffi::{
-    FfiSignalControlKind, FfiTreeContext, SOperator, SType, with_global_context as with_ctx,
+    FfiSignalControl, FfiSignalControlKind, FfiTreeContext, SOperator, SType, read_c_string,
+    read_c_string_array, read_stype_array, read_stype_slice, with_global_context as with_ctx,
     write_out_handle as unsafe_write_out_signal, write_out_int as unsafe_write_out_int,
     write_out_real as unsafe_write_out_real,
 };
+
+pub use types::*;
 
 fn null_signal() -> *mut c_void {
     std::ptr::null_mut()
@@ -80,102 +90,6 @@ unsafe fn decode_signal_array(
 unsafe fn decode_label(ctx: &mut FfiTreeContext, label: *const c_char) -> Option<TreeId> {
     // SAFETY: caller provides a null or valid NUL-terminated label pointer.
     unsafe { ctx.label_tree(label) }
-}
-
-unsafe fn read_c_string(ptr: *const c_char) -> Option<String> {
-    if ptr.is_null() {
-        return None;
-    }
-    // SAFETY: caller provides a valid NUL-terminated C string.
-    unsafe { CStr::from_ptr(ptr) }
-        .to_str()
-        .ok()
-        .map(ToOwned::to_owned)
-}
-
-unsafe fn read_c_string_array(ptrs: *const *const c_char) -> Option<Vec<String>> {
-    if ptrs.is_null() {
-        return None;
-    }
-    let mut out = Vec::new();
-    let mut cur = ptrs;
-    loop {
-        // SAFETY: caller provides a valid null-terminated C string pointer array.
-        let ptr = unsafe { *cur };
-        if ptr.is_null() {
-            break;
-        }
-        // SAFETY: each non-null array element must be a valid NUL-terminated C string.
-        out.push(unsafe { read_c_string(ptr) }?);
-        // SAFETY: same null-terminated array contract as the dereference above.
-        cur = unsafe { cur.add(1) };
-    }
-    Some(out)
-}
-
-unsafe fn read_stype_array(types: *const SType) -> Option<Vec<SType>> {
-    if types.is_null() {
-        return None;
-    }
-    let mut out = Vec::new();
-    let mut cur = types;
-    loop {
-        // SAFETY: caller provides a valid kSInt/kSReal array terminated by kSInt
-        // (the C++ API uses the zero enum value as terminator).
-        let value = unsafe { std::ptr::read(cur) };
-        if matches!(value, SType::kSInt) {
-            break;
-        }
-        out.push(value);
-        // SAFETY: same zero-terminated array contract as the read above.
-        cur = unsafe { cur.add(1) };
-    }
-    Some(out)
-}
-
-fn stype_tree(ctx: &mut FfiTreeContext, ty: SType) -> TreeId {
-    match ty {
-        SType::kSInt => ctx.arena.int(0),
-        SType::kSReal => ctx.arena.int(1),
-    }
-}
-
-fn string_list(ctx: &mut FfiTreeContext, values: &[String]) -> TreeId {
-    let mut list = ctx.arena.nil();
-    for value in values.iter().rev() {
-        let item = ctx.arena.symbol(value);
-        list = ctx.arena.cons(item, list);
-    }
-    list
-}
-
-fn stype_list(ctx: &mut FfiTreeContext, values: &[SType]) -> TreeId {
-    let mut list = ctx.arena.nil();
-    for value in values.iter().rev() {
-        let item = stype_tree(ctx, *value);
-        list = ctx.arena.cons(item, list);
-    }
-    list
-}
-
-fn ffunction_descriptor(
-    ctx: &mut FfiTreeContext,
-    rtype: SType,
-    names: &[String],
-    atypes: &[SType],
-    incfile: &str,
-    libfile: &str,
-) -> TreeId {
-    let ret_type = stype_tree(ctx, rtype);
-    let names = string_list(ctx, names);
-    let atypes = stype_list(ctx, atypes);
-    let payload = ctx.arena.cons(names, atypes);
-    let signature = ctx.arena.cons(ret_type, payload);
-    let incfile = ctx.arena.symbol(incfile);
-    let libfile = ctx.arena.symbol(libfile);
-    let tag = ctx.arena.intern_tag("FFUN");
-    ctx.arena
-        .intern(NodeKind::Tag(tag), &[signature, incfile, libfile])
 }
 
 fn write_out_signal(ctx: &mut FfiTreeContext, out: *mut *mut c_void, value: TreeId) {
@@ -374,7 +288,17 @@ fn bargraph_signal(
         ) else {
             return null_signal();
         };
-        let control = ctx.register_signal_control(kind, label, None, Some(min), Some(max), None);
+        let control = ctx.intern_signal_control(FfiSignalControl {
+            id: 0,
+            kind,
+            label,
+            groups: ctx.arena.nil(),
+            init: None,
+            min: Some(min),
+            max: Some(max),
+            step: None,
+            displayed: Some(signal),
+        });
         let output = build(&mut SigBuilder::new(&mut ctx.arena), control, signal);
         encode_signal(ctx, output)
     })
@@ -509,7 +433,7 @@ pub extern "C" fn CsigRecursion(s: *mut c_void) -> *mut c_void {
             return null_signal();
         };
         let body_list = vec_to_list(&mut ctx.arena, &[body]);
-        let rec = SigBuilder::new(&mut ctx.arena).rec(body_list);
+        let rec = de_bruijn_rec(&mut ctx.arena, body_list);
         let output = SigBuilder::new(&mut ctx.arena).proj(0, rec);
         encode_signal(ctx, output)
     })
@@ -542,7 +466,7 @@ pub unsafe extern "C" fn CsigRecursionN(rf: *mut *mut c_void) -> *mut *mut c_voi
             return std::ptr::null_mut();
         };
         let rec_body = vec_to_list(&mut ctx.arena, &inputs);
-        let rec = SigBuilder::new(&mut ctx.arena).rec(rec_body);
+        let rec = de_bruijn_rec(&mut ctx.arena, rec_body);
         let outputs = inputs
             .iter()
             .enumerate()
@@ -687,11 +611,48 @@ pub extern "C" fn CsigSelect3(
     })
 }
 
+/// Builds the Signal of a foreign function whose argument types are `atypes`.
+///
+/// # Safety
+/// `names` and `largs` must be null or null-terminated arrays of valid C
+/// strings and Signal handles; `incfile` and `libfile` null or valid C strings.
+unsafe fn foreign_function_signal(
+    rtype: SType,
+    names: *const *const c_char,
+    atypes: Option<Vec<SType>>,
+    incfile: *const c_char,
+    libfile: *const c_char,
+    largs: *mut *mut c_void,
+) -> *mut c_void {
+    with_ctx(|ctx| {
+        // SAFETY: the caller's contract, for every pointer.
+        let (Some(names), Some(atypes), Some(incfile), Some(libfile), Some(largs)) = (unsafe {
+            (
+                read_c_string_array(names),
+                atypes,
+                read_c_string(incfile),
+                read_c_string(libfile),
+                decode_signal_array(ctx, largs),
+            )
+        }) else {
+            return null_signal();
+        };
+        let Some(ff) = ctx.foreign_function(rtype, &names, &atypes, &incfile, &libfile) else {
+            return null_signal();
+        };
+        let args = vec_to_list(&mut ctx.arena, &largs);
+        let output = SigBuilder::new(&mut ctx.arena).ffun(ff, args);
+        encode_signal(ctx, output)
+    })
+}
+
 #[unsafe(no_mangle)]
 /// Builds one foreign-function Signal.
 ///
-/// The `atypes` array follows the C++ API contract and is terminated by
-/// `kSInt` (`0`), while `names` and `largs` are null-terminated arrays.
+/// `names` are the functions for single, double, quad and fixed-point precision
+/// (null-terminated, a missing one repeating the previous one). `atypes` ends at
+/// the first `kSInt`, as in C++, so it cannot hold an integer argument:
+/// [`CsigFFunN`] can. `largs` is null-terminated.
 ///
 /// # Safety
 /// `names`, `atypes`, `incfile`, `libfile`, and `largs` must be valid according
@@ -704,33 +665,35 @@ pub unsafe extern "C" fn CsigFFun(
     libfile: *const c_char,
     largs: *mut *mut c_void,
 ) -> *mut c_void {
-    with_ctx(|ctx| {
-        // SAFETY: exported C API receives null/zero-terminated arrays.
-        let Some(names) = (unsafe { read_c_string_array(names) }) else {
-            return null_signal();
-        };
-        // SAFETY: exported C API receives a zero-terminated SType array.
-        let Some(atypes) = (unsafe { read_stype_array(atypes) }) else {
-            return null_signal();
-        };
-        // SAFETY: exported C API receives valid NUL-terminated strings.
-        let Some(incfile) = (unsafe { read_c_string(incfile) }) else {
-            return null_signal();
-        };
-        // SAFETY: exported C API receives valid NUL-terminated strings.
-        let Some(libfile) = (unsafe { read_c_string(libfile) }) else {
-            return null_signal();
-        };
-        // SAFETY: exported C API receives a null-terminated signal array.
-        let Some(largs) = (unsafe { decode_signal_array(ctx, largs) }) else {
-            return null_signal();
-        };
+    // SAFETY: the caller's contract, for every pointer.
+    unsafe {
+        let atypes = read_stype_array(atypes);
+        foreign_function_signal(rtype, names, atypes, incfile, libfile, largs)
+    }
+}
 
-        let ff = ffunction_descriptor(ctx, rtype, &names, &atypes, &incfile, &libfile);
-        let args = vec_to_list(&mut ctx.arena, &largs);
-        let output = SigBuilder::new(&mut ctx.arena).ffun(ff, args);
-        encode_signal(ctx, output)
-    })
+#[unsafe(no_mangle)]
+/// Builds one foreign-function Signal from `arity` argument types, integers
+/// included.
+///
+/// An addition of this port: what the C++ `sigFFun` takes as a vector.
+///
+/// # Safety
+/// As [`CsigFFun`], with `arity` values in `atypes`.
+pub unsafe extern "C" fn CsigFFunN(
+    rtype: SType,
+    names: *const *const c_char,
+    atypes: *const SType,
+    arity: c_int,
+    incfile: *const c_char,
+    libfile: *const c_char,
+    largs: *mut *mut c_void,
+) -> *mut c_void {
+    // SAFETY: the caller's contract, for every pointer.
+    unsafe {
+        let atypes = read_stype_slice(atypes, arity);
+        foreign_function_signal(rtype, names, atypes, incfile, libfile, largs)
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -752,7 +715,7 @@ pub unsafe extern "C" fn CsigFConst(
         let Some(file) = (unsafe { read_c_string(file) }) else {
             return null_signal();
         };
-        let ty = stype_tree(ctx, ty);
+        let ty = ctx.stype_tree(ty);
         let name = ctx.arena.symbol(name);
         let file = ctx.arena.symbol(file);
         let output = SigBuilder::new(&mut ctx.arena).fconst(ty, name, file);
@@ -779,7 +742,7 @@ pub unsafe extern "C" fn CsigFVar(
         let Some(file) = (unsafe { read_c_string(file) }) else {
             return null_signal();
         };
-        let ty = stype_tree(ctx, ty);
+        let ty = ctx.stype_tree(ty);
         let name = ctx.arena.symbol(name);
         let file = ctx.arena.symbol(file);
         let output = SigBuilder::new(&mut ctx.arena).fvar(ty, name, file);
@@ -788,7 +751,8 @@ pub unsafe extern "C" fn CsigFVar(
 }
 
 #[unsafe(no_mangle)]
-/// Simplifies one Signal to Rust's current normal-form preparation subset.
+/// Simplifies one Signal to its normal form, as C++ `simplifyToNormalForm`:
+/// numeric casts where they are needed, and every computable operation done.
 pub extern "C" fn CsimplifyToNormalForm(s: *mut c_void) -> *mut c_void {
     with_ctx(|ctx| {
         let Some(signal) = decode_signal(ctx, s) else {
@@ -797,15 +761,18 @@ pub extern "C" fn CsimplifyToNormalForm(s: *mut c_void) -> *mut c_void {
         let ui = box_ffi::signal_only_root_ui(ctx, "FaustDSP");
         let opts = normalize::normalform::NormalFormOpts::default();
         match normalize::normalform::prepare_signals(&mut ctx.arena, &ui, signal, &opts) {
-            Ok((normal, _types)) => encode_signal(ctx, normal),
+            Ok((normal, signal_types)) => {
+                record_types(ctx, &signal_types);
+                encode_signal(ctx, normal)
+            }
             Err(_e) => null_signal(),
         }
     })
 }
 
 #[unsafe(no_mangle)]
-/// Simplifies a null-terminated Signal array to Rust's current normal-form
-/// preparation subset.
+/// Simplifies a null-terminated Signal array to normal forms, as
+/// [`CsimplifyToNormalForm`] does for one Signal.
 ///
 /// # Safety
 /// `siglist` must point to a valid null-terminated Signal handle array.
@@ -821,7 +788,8 @@ pub unsafe extern "C" fn CsimplifyToNormalForm2(siglist: *mut *mut c_void) -> *m
         let ui = box_ffi::signal_only_root_ui(ctx, "FaustDSP");
         let opts = normalize::normalform::NormalFormOpts::default();
         match normalize::normalform::prepare_signals_multi(&mut ctx.arena, &ui, &signals, &opts) {
-            Ok((normal, _types)) => {
+            Ok((normal, signal_types)) => {
+                record_types(ctx, &signal_types);
                 let raw = normal
                     .into_iter()
                     .map(|signal| ctx.encode(signal))
@@ -1445,21 +1413,27 @@ pub extern "C" fn CisProj(s: *mut c_void, i: *mut c_int, rgroup: *mut *mut c_voi
 }
 
 #[unsafe(no_mangle)]
-/// Matches a recursive Signal group.
+/// Matches a recursive Signal group and gives its variable and its list of
+/// bodies.
+///
+/// The group of a simplified signal has a variable, as in C++. The one that
+/// [`CsigRecursion`] builds has none yet: `var` is then the empty list (C++
+/// answers false for it).
 pub extern "C" fn CisRec(s: *mut c_void, var: *mut *mut c_void, body: *mut *mut c_void) -> bool {
     with_ctx(|ctx| {
         let Some(s) = decode_signal(ctx, s) else {
             return false;
         };
-        match match_sig(&ctx.arena, s) {
-            SigMatch::Rec(rec_body) => {
-                let nil = ctx.arena.nil();
-                write_out_signal(ctx, var, nil);
-                write_out_signal(ctx, body, rec_body);
-                true
-            }
-            _ => false,
-        }
+        let (rec_var, rec_body) = if let Some(group) = match_sym_rec(&ctx.arena, s) {
+            group
+        } else if let Some(rec_body) = match_de_bruijn_rec(&ctx.arena, s) {
+            (ctx.arena.nil(), rec_body)
+        } else {
+            return false;
+        };
+        write_out_signal(ctx, var, rec_var);
+        write_out_signal(ctx, body, rec_body);
+        true
     })
 }
 
@@ -1710,17 +1684,264 @@ mod tests {
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn lock_context() -> MutexGuard<'static, ()> {
-        TEST_LOCK.lock().expect("test mutex poisoned")
+        // A test that failed says so itself: the others still run.
+        TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     unsafe fn print_signal(signal: *mut c_void) -> String {
-        let ptr = box_ffi::CprintSignal(signal, false, 4096);
+        unsafe { print_signal_as(signal, false, 4096) }
+    }
+
+    unsafe fn print_signal_as(signal: *mut c_void, shared: bool, max_size: c_int) -> String {
+        let ptr = box_ffi::CprintSignal(signal, shared, max_size);
         assert!(!ptr.is_null());
         let text = unsafe { CStr::from_ptr(ptr) }
             .to_string_lossy()
             .into_owned();
         unsafe { box_ffi::freeCMemory(ptr.cast()) };
         text
+    }
+
+    /// A client may include the headers of boxes and of signals in either
+    /// order: what both declare under one guard is the same text.
+    #[test]
+    fn headers_of_boxes_and_signals_declare_the_same_common_block() {
+        fn block<'a>(header: &'a str, guard: &str) -> &'a str {
+            let start = header.find(&format!("#ifndef {guard}\n")).expect(guard);
+            let (mut length, mut depth) = (0, 0);
+            for line in header[start..].split_inclusive('\n') {
+                length += line.len();
+                if line.starts_with("#if") {
+                    depth += 1;
+                } else if line.starts_with("#endif") {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+            &header[start..start + length]
+        }
+        for (guard, boxes, signals) in [
+            (
+                "LIBFAUST_TREE_C_TYPES_H",
+                include_str!("../../box-ffi/include/libfaust-box-c.h"),
+                include_str!("../include/libfaust-signal-c.h"),
+            ),
+            (
+                "LIBFAUST_COMMON_CPP_WRAPPERS_H",
+                include_str!("../../box-ffi/include/libfaust-box.h"),
+                include_str!("../include/libfaust-signal.h"),
+            ),
+        ] {
+            let common = block(boxes, guard);
+            assert!(common.len() > 500, "{guard}: {common}");
+            assert_eq!(common, block(signals, guard), "{guard}");
+        }
+    }
+
+    /// `printSignal` writes an expression with infix operators, or one
+    /// definition per sub-signal.
+    #[test]
+    fn signals_print_as_expressions() {
+        let _guard = lock_context();
+        reset_global_context();
+        let print = |signal| unsafe { print_signal(signal) };
+        let (x, y) = (CsigInput(0), CsigInput(1));
+
+        // Parentheses where the structure needs them, and there only.
+        assert_eq!(print(CsigSub(x, CsigMul(y, x))), "IN[0]-IN[1]*IN[0]\n");
+        assert_eq!(print(CsigMul(x, CsigSub(y, x))), "IN[0]*(IN[1]-IN[0])\n");
+        assert_eq!(print(CsigSub(CsigSub(x, y), x)), "IN[0]-IN[1]-IN[0]\n");
+        assert_eq!(print(CsigSub(x, CsigSub(y, x))), "IN[0]-(IN[1]-IN[0])\n");
+        assert_eq!(print(CsigDelay(x, CsigInt(7))), "IN[0]@7\n");
+        assert_eq!(print(CsigDelay1(CsigAdd(x, y))), "(IN[0]+IN[1])'\n");
+        assert_eq!(print(CsigSin(CsigReal(0.5))), "sin(0.5f)\n");
+
+        // A control shows its label and its groups, the innermost first.
+        let (init, lo, hi, step) = (CsigReal(0.5), CsigInt(0), CsigInt(1), CsigReal(0.1));
+        let gain = CsigHSlider(c"v:out/h:mix/gain".as_ptr(), init, lo, hi, step);
+        assert_eq!(print(gain), "hslider(\"gain/mix/out\",0.5f,0,1,0.1f)\n");
+
+        // `max_size` is a number of levels.
+        let nested = CsigSin(CsigAdd(x, CsigMul(y, x)));
+        let cut = |levels| unsafe { print_signal_as(nested, false, levels) };
+        assert_eq!(cut(4), "sin(IN[0]+IN[1]*IN[0])\n");
+        assert_eq!(cut(2), "sin(...+...)\n");
+
+        let shared = CsigAdd(CsigSin(x), CsigMul(CsigSin(x), y));
+        assert_eq!(
+            unsafe { print_signal_as(shared, true, 0) },
+            "// Size = 3\n\
+             ID_0 = sin(IN[0]);\n\
+             ID_1 = ID_0*IN[1];\n\
+             ID_2 = ID_0+ID_1;\n\
+             SIG = ID_2;\n"
+        );
+
+        // The normal form of a recursion names its variable.
+        let counter = CsigRecursion(CsigAdd(CsigSelf(), CsigInt(1)));
+        let normal = print(CsimplifyToNormalForm(counter));
+        assert!(normal.starts_with("proj0(letrec("), "{normal}");
+    }
+
+    /// The constructors of `prims` are those of the boxes, name for name, and
+    /// every one of them goes to its box and back.
+    #[test]
+    fn primitives_go_from_constructor_to_box_and_back() {
+        let _guard = lock_context();
+        reset_global_context();
+        let boxes: Vec<_> = box_ffi::BOX_PRIMITIVES
+            .iter()
+            .map(|primitive| (primitive.name, primitive.arity))
+            .collect();
+        assert_eq!(prims::constructor_names(), boxes);
+
+        let name = |text: *const c_char| unsafe { CStr::from_ptr(text) };
+        unsafe {
+            let plus = CboxPrim2(Some(CsigAdd));
+            assert_eq!(plus, box_ffi::CboxAdd());
+            assert!(box_ffi::CisBoxPrim2(plus));
+            assert!(!box_ffi::CisBoxPrim1(plus));
+            let mut foo = None;
+            assert!(CisBoxPrim2Fun(plus, &mut foo));
+            assert_eq!(name(Cprim2name(foo)), c"+");
+            assert!(!CisBoxPrim3Fun(plus, ptr::null_mut()));
+
+            let table = CboxPrim5(Some(CsigWriteReadTable));
+            assert_eq!(table, box_ffi::CboxWriteReadTable());
+            assert!(CisBoxPrim5Fun(table, ptr::null_mut()));
+            assert_eq!(name(Cprim4name(Some(CsigSelect3))), c"select3");
+
+            // `pow` is an extended function, not a primitive: as in C++.
+            assert!(!box_ffi::CisBoxPrim2(box_ffi::CboxPow()));
+            assert!(CboxPrim2(Some(CsigPow)).is_null());
+            assert_eq!(name(Cprim2name(Some(CsigPow))), c"prim2???");
+            assert!(CboxPrim2(None).is_null());
+        }
+    }
+
+    /// The type of a recursive signal and of a part of it, after
+    /// `simplifyToNormalForm` and without it.
+    #[test]
+    fn signal_types_are_recorded_by_the_normal_form_or_inferred() {
+        let _guard = lock_context();
+        reset_global_context();
+        let interval = |signal| {
+            let (mut lo, mut hi, mut lsb) = (0.0, 0.0, 0);
+            unsafe { CgetSigInterval(signal, &mut lo, &mut hi, &mut lsb) }.then_some((lo, hi, lsb))
+        };
+        let slider = CsigHSlider(
+            c"gain".as_ptr(),
+            CsigReal(0.5),
+            CsigReal(0.0),
+            CsigReal(1.0),
+            CsigReal(0.01),
+        );
+        let (lo, hi, _) = interval(slider).expect("a slider has a type");
+        assert_eq!((lo, hi), (0.0, 1.0));
+        assert_eq!(CgetSigNature(slider), SType::kSReal);
+        assert_eq!(CgetSigNature(CsigInt(3)), SType::kSInt);
+        assert_eq!(CgetSigNature(CsigGT(slider, CsigReal(0.2))), SType::kSInt);
+
+        // The body of a recursion has a type once its group was simplified.
+        let counter = CsigRecursion(CsigAdd(CsigSelf(), CsigInt(1)));
+        let normal = CsimplifyToNormalForm(counter);
+        assert_eq!(CgetSigNature(normal), SType::kSInt, "{}", unsafe {
+            print_signal(normal)
+        });
+        let (mut group, mut var, mut body) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+        assert!(CisProj(normal, ptr::null_mut(), &mut group));
+        assert!(CisRec(group, &mut var, &mut body));
+        assert!(interval(normal).is_some());
+
+        // The symbolic group of the normal form has its variable.
+        assert_ne!(var, {
+            with_ctx(|ctx| {
+                let nil = ctx.arena.nil();
+                ctx.encode(nil)
+            })
+        });
+        assert!(!body.is_null());
+
+        // Setting: the extreme bounds keep the present ones, as in C++.
+        assert!(unsafe { CsetSigInterval(slider, f64::MIN, f64::MAX, -12) });
+        assert_eq!(interval(slider), Some((0.0, 1.0, -12)));
+        assert!(unsafe { CsetSigInterval(slider, 0.25, f64::MAX, -8) });
+        assert_eq!(interval(slider), Some((0.25, 1.0, -8)));
+        assert!(!unsafe { CsetSigInterval(ptr::null_mut(), 0.0, 1.0, 0) });
+        assert_eq!(interval(ptr::null_mut()), None);
+    }
+
+    #[test]
+    fn branches_and_extended_functions_of_a_signal() {
+        let _guard = lock_context();
+        reset_global_context();
+        let (x, y) = (CsigInput(0), CsigInput(1));
+        let pow = CsigPow(x, y);
+        let branches = CsigBranches(pow);
+        unsafe {
+            assert_eq!(*branches, x);
+            assert_eq!(*branches.add(1), y);
+            assert!((*branches.add(2)).is_null());
+            box_ffi::freeCMemory(branches.cast());
+            assert_eq!(CStr::from_ptr(box_ffi::CxtendedName(pow)), c"pow");
+        }
+        assert_eq!(box_ffi::CxtendedArity(pow), 2);
+        assert!(!box_ffi::CgetUserData(pow).is_null());
+        assert!(box_ffi::CgetUserData(CsigAdd(x, y)).is_null());
+        assert!(box_ffi::CxtendedName(x).is_null());
+        assert!(CsigBranches(ptr::null_mut()).is_null());
+    }
+
+    /// An integer argument, which the `kSInt`-terminated form cannot say, and
+    /// the order of mixed types in the generated prototype.
+    #[test]
+    fn foreign_function_signature_keeps_integer_arguments_in_order() {
+        let _guard = lock_context();
+        reset_global_context();
+        let names = [c"mixf".as_ptr(), c"mix".as_ptr(), ptr::null()];
+        let types = [SType::kSInt, SType::kSReal];
+        let mut args = [CsigIntCast(CsigInput(0)), CsigInput(1), ptr::null_mut()];
+        let call = unsafe {
+            CsigFFunN(
+                SType::kSReal,
+                names.as_ptr(),
+                types.as_ptr(),
+                2,
+                c"<mix.h>".as_ptr(),
+                c"".as_ptr(),
+                args.as_mut_ptr(),
+            )
+        };
+        let (mut ff, mut largs) = (ptr::null_mut(), ptr::null_mut());
+        assert!(CisSigFFun(call, &mut ff, &mut largs));
+        assert_eq!(box_ffi::Cffarity(ff), 2);
+        assert_eq!(unsafe { CStr::from_ptr(box_ffi::Cffname(ff)) }, c"mixf");
+
+        let mut roots = [call, ptr::null_mut()];
+        let mut error = [0 as c_char; 4096];
+        let source = unsafe {
+            CcreateSourceFromSignals(
+                c"ff".as_ptr(),
+                roots.as_mut_ptr(),
+                c"cpp".as_ptr(),
+                0,
+                ptr::null(),
+                error.as_mut_ptr(),
+            )
+        };
+        let message = unsafe { CStr::from_ptr(error.as_ptr()) };
+        assert!(!source.is_null(), "{message:?}");
+        let text = unsafe { CStr::from_ptr(source) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { box_ffi::freeCMemory(source.cast()) };
+        let call_line = text.lines().find(|line| line.contains("mixf(")).unwrap();
+        let arguments = call_line.split("mixf(").nth(1).unwrap();
+        assert!(arguments.starts_with("((int)("), "{call_line}");
     }
 
     #[test]
@@ -1767,7 +1988,7 @@ mod tests {
         assert_eq!(int_out, 2);
 
         let rendered = unsafe { print_signal(CsigExp10(input_sig)) };
-        assert!(rendered.contains("SIGEXP10"));
+        assert_eq!(rendered, "exp10(IN[0])\n");
     }
 
     #[test]
@@ -1797,14 +2018,14 @@ mod tests {
         let input = CsigInput(0);
 
         let table = CsigReadOnlyTable(size, input, zero);
-        assert!(unsafe { print_signal(table) }.contains("SIGRDTBL"));
+        assert!(unsafe { print_signal(table) }.starts_with("sigRDTbl("));
 
         let rw_table = CsigWriteReadTable(size, input, zero, one, zero);
-        assert!(unsafe { print_signal(rw_table) }.contains("SIGRDTBL"));
+        assert!(unsafe { print_signal(rw_table) }.starts_with("sigRDTbl("));
 
         let mut waveform_values = [zero, one, ptr::null_mut()];
         let waveform = unsafe { CsigWaveform(waveform_values.as_mut_ptr()) };
-        assert!(unsafe { print_signal(waveform) }.contains("SIGWAVEFORM"));
+        assert!(unsafe { print_signal(waveform) }.contains("waveform{...}"));
         assert!(CisSigWaveform(waveform));
 
         let label = CString::new("drum[url:{'kick.wav'}]").expect("valid label");
@@ -1878,12 +2099,11 @@ mod tests {
 
         let input = CsigInput(0);
         let self_ref = CsigSelf();
-        assert!(unsafe { print_signal(self_ref) }.contains("DEBRUIJNREF"));
+        assert!(unsafe { print_signal(self_ref) }.contains("REF[1]"));
 
         let recursive = CsigRecursion(CsigAdd(input, self_ref));
         let rendered = unsafe { print_signal(recursive) };
-        assert!(rendered.contains("SIGPROJ"));
-        assert!(rendered.contains("SIGREC"));
+        assert_eq!(rendered, "proj0(debruijn((IN[0]+proj0(REF[1])')))\n");
         let mut rec_index = -1;
         let mut rec_group = ptr::null_mut();
         assert!(CisProj(recursive, &mut rec_index, &mut rec_group));
@@ -1904,12 +2124,95 @@ mod tests {
         let second = unsafe { *outputs.add(1) };
         // SAFETY: third element is the terminating null pointer.
         let terminator = unsafe { *outputs.add(2) };
-        assert!(unsafe { print_signal(first) }.contains("SIGPROJ"));
+        assert!(unsafe { print_signal(first) }.starts_with("proj0("));
         let mut real_out = 0.0;
         assert!(CisSigReal(second, &mut real_out));
         assert_eq!(real_out, 3.0);
         assert!(terminator.is_null());
         unsafe { box_ffi::freeCMemory(outputs.cast()) };
+    }
+
+    /// Recursions of the API reach the code generator: the group is the one the
+    /// compiler builds, whose inner references the conversion to symbolic
+    /// recursion finds.
+    #[test]
+    fn recursive_signals_generate_code() {
+        let _guard = lock_context();
+        reset_global_context();
+        let one_pole = CsigRecursion(CsigAdd(CsigInput(0), CsigMul(CsigSelf(), CsigReal(0.5))));
+        // Two crossed recursions, and a closed branch left out of the group.
+        let mut block = [
+            CsigAdd(CsigInput(0), CsigMul(CsigSelfN(1), CsigReal(0.25))),
+            CsigMul(CsigSelfN(0), CsigReal(0.125)),
+            CsigReal(3.0),
+            ptr::null_mut(),
+        ];
+        let group = unsafe { CsigRecursionN(block.as_mut_ptr()) };
+        let mut single = [one_pole, ptr::null_mut()];
+        for roots in [single.as_mut_ptr(), group] {
+            let mut error = [0 as c_char; 4096];
+            let source = unsafe {
+                CcreateSourceFromSignals(
+                    c"rec".as_ptr(),
+                    roots,
+                    c"cpp".as_ptr(),
+                    0,
+                    ptr::null(),
+                    error.as_mut_ptr(),
+                )
+            };
+            let message = unsafe { CStr::from_ptr(error.as_ptr()) };
+            assert!(!source.is_null(), "{message:?}");
+            let text = unsafe { CStr::from_ptr(source) }.to_string_lossy();
+            assert!(text.contains("fRec0"), "{text}");
+            unsafe { box_ffi::freeCMemory(source.cast()) };
+        }
+        unsafe { box_ffi::freeCMemory(group.cast()) };
+    }
+
+    /// Ranges given as integers are ranges, a label names its groups, and two
+    /// bargraphs of one label that display two signals are two widgets.
+    #[test]
+    fn controls_reach_the_generated_interface_as_in_cpp() {
+        let _guard = lock_context();
+        reset_global_context();
+        let freq = CsigHSlider(
+            c"h:Filter/freq [unit:Hz]".as_ptr(),
+            CsigInt(440),
+            CsigInt(20),
+            CsigInt(8000),
+            CsigInt(1),
+        );
+        let level = |x| CsigVBargraph(c"level".as_ptr(), CsigInt(0), CsigInt(10), x);
+        let mut roots = [
+            level(CsigMul(CsigInput(0), freq)),
+            level(CsigInput(1)),
+            ptr::null_mut(),
+        ];
+        let source = unsafe {
+            CcreateSourceFromSignals(
+                c"ui".as_ptr(),
+                roots.as_mut_ptr(),
+                c"cpp".as_ptr(),
+                0,
+                ptr::null(),
+                ptr::null_mut(),
+            )
+        };
+        assert!(!source.is_null());
+        let text = unsafe { CStr::from_ptr(source) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { box_ffi::freeCMemory(source.cast()) };
+        assert!(text.contains("openHorizontalBox(\"Filter\")"), "{text}");
+        assert!(text.contains("\"Hz\""), "{text}");
+        let slider = text
+            .lines()
+            .find(|l| l.contains("addHorizontalSlider("))
+            .unwrap();
+        let bounds = ["440", "20", "8000", "1"].map(|value| slider.find(value));
+        assert!(bounds.iter().all(Option::is_some), "{slider}");
+        assert_eq!(text.matches("addVerticalBargraph(\"level\"").count(), 2);
     }
 
     #[test]
@@ -1972,7 +2275,8 @@ mod tests {
         let mixed = CsigAdd(CsigInt(1), CsigReal(0.5));
         let normal = CsimplifyToNormalForm(mixed);
         assert!(!normal.is_null());
-        assert!(unsafe { print_signal(normal) }.contains("SIG"));
+        // The operation is done, in reals.
+        assert_eq!(unsafe { print_signal(normal) }, "1.5f\n");
 
         let mut signals = [mixed, CsigInput(0), ptr::null_mut()];
         let outputs = unsafe { CsimplifyToNormalForm2(signals.as_mut_ptr()) };
@@ -2023,7 +2327,7 @@ mod tests {
         assert!(source_text.contains("compute"));
         unsafe { box_ffi::freeCMemory(source.cast()) };
 
-        let bad_lang = CString::new("rust").expect("valid lang");
+        let bad_lang = CString::new("dlang").expect("valid lang");
         let failed = unsafe {
             CcreateSourceFromSignals(
                 name.as_ptr(),
@@ -2088,7 +2392,7 @@ mod tests {
         assert_eq!(complete_error(), None);
 
         // A failure publishes what the buffer received.
-        let message = compile("rust").expect_err("rust is not a source target here");
+        let message = compile("dlang").expect_err("no generator for this language");
         assert!(message.contains("unsupported lang"), "{message}");
         assert_eq!(complete_error().as_deref(), Some(message.as_str()));
 

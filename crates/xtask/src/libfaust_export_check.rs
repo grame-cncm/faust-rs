@@ -82,6 +82,7 @@ pub(crate) fn libfaust_export_check(
     run_libfaust_cpp_client(&workspace, &dynamic_library)?;
     run_free_c_memory_c_client(&workspace, &dynamic_library)?;
     run_box_overloads_cpp_client(&workspace, &dynamic_library)?;
+    run_box_signal_cpp_client(&workspace, &dynamic_library)?;
     run_wrapper_cpp_clients(&workspace, &dynamic_library)?;
     run_llvm_cpp_client(&workspace)?;
 
@@ -973,6 +974,90 @@ CHECKS
 /// The math primitives' checks of [`run_box_overloads_cpp_client`]: the
 /// applied overload against `(x, y) : prim` or `x : prim`.
 const BOX_OVERLOAD_CHECKS: &str = "    SAME(boxAdd(x, y), boxSeq(boxPar(x, y), boxAdd()));\n    SAME(boxSub(x, y), boxSeq(boxPar(x, y), boxSub()));\n    SAME(boxMul(x, y), boxSeq(boxPar(x, y), boxMul()));\n    SAME(boxDiv(x, y), boxSeq(boxPar(x, y), boxDiv()));\n    SAME(boxRem(x, y), boxSeq(boxPar(x, y), boxRem()));\n    SAME(boxLeftShift(x, y), boxSeq(boxPar(x, y), boxLeftShift()));\n    SAME(boxLRightShift(x, y), boxSeq(boxPar(x, y), boxLRightShift()));\n    SAME(boxARightShift(x, y), boxSeq(boxPar(x, y), boxARightShift()));\n    SAME(boxGT(x, y), boxSeq(boxPar(x, y), boxGT()));\n    SAME(boxLT(x, y), boxSeq(boxPar(x, y), boxLT()));\n    SAME(boxGE(x, y), boxSeq(boxPar(x, y), boxGE()));\n    SAME(boxLE(x, y), boxSeq(boxPar(x, y), boxLE()));\n    SAME(boxEQ(x, y), boxSeq(boxPar(x, y), boxEQ()));\n    SAME(boxNE(x, y), boxSeq(boxPar(x, y), boxNE()));\n    SAME(boxAND(x, y), boxSeq(boxPar(x, y), boxAND()));\n    SAME(boxOR(x, y), boxSeq(boxPar(x, y), boxOR()));\n    SAME(boxXOR(x, y), boxSeq(boxPar(x, y), boxXOR()));\n    SAME(boxRemainder(x, y), boxSeq(boxPar(x, y), boxRemainder()));\n    SAME(boxPow(x, y), boxSeq(boxPar(x, y), boxPow()));\n    SAME(boxMin(x, y), boxSeq(boxPar(x, y), boxMin()));\n    SAME(boxMax(x, y), boxSeq(boxPar(x, y), boxMax()));\n    SAME(boxFmod(x, y), boxSeq(boxPar(x, y), boxFmod()));\n    SAME(boxAtan2(x, y), boxSeq(boxPar(x, y), boxAtan2()));\n    SAME(boxAbs(x), boxSeq(x, boxAbs()));\n    SAME(boxAcos(x), boxSeq(x, boxAcos()));\n    SAME(boxTan(x), boxSeq(x, boxTan()));\n    SAME(boxSqrt(x), boxSeq(x, boxSqrt()));\n    SAME(boxSin(x), boxSeq(x, boxSin()));\n    SAME(boxRint(x), boxSeq(x, boxRint()));\n    SAME(boxRound(x), boxSeq(x, boxRound()));\n    SAME(boxLog(x), boxSeq(x, boxLog()));\n    SAME(boxLog10(x), boxSeq(x, boxLog10()));\n    SAME(boxFloor(x), boxSeq(x, boxFloor()));\n    SAME(boxExp(x), boxSeq(x, boxExp()));\n    SAME(boxExp10(x), boxSeq(x, boxExp10()));\n    SAME(boxCos(x), boxSeq(x, boxCos()));\n    SAME(boxCeil(x), boxSeq(x, boxCeil()));\n    SAME(boxAtan(x), boxSeq(x, boxAtan()));\n    SAME(boxAsin(x), boxSeq(x, boxAsin()));";
+
+/// Builds and runs `crates/box-ffi/tests/header-smoke/box_signal_cpp_client.cpp`,
+/// a C++ host of `libfaust-box.h` and `libfaust-signal.h` with the signatures of
+/// the reference headers, once for each order of inclusion.
+///
+/// Its interpreter factories from boxes and signals need the Faust architecture
+/// headers; without them that part is left out, and said so.
+fn run_box_signal_cpp_client(
+    workspace: &Path,
+    dynamic_library: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if cfg!(target_os = "windows") {
+        println!("Box/Signal C++ client: skipped on Windows (no import library published)");
+        return Ok(());
+    }
+    let out_dir = workspace.join("target/libfaust-export-check");
+    let imports = out_dir.join("box-signal-imports");
+    fs::create_dir_all(&imports)?;
+    fs::write(
+        imports.join("gain.lib"),
+        "gain = hslider(\"gain\", 0.25, 0, 1, 0.01);\n",
+    )?;
+    let architecture = faust_architecture_dir(workspace);
+    let compiler = std::env::var("CXX").unwrap_or_else(|_| "c++".to_owned());
+    let library_dir = dynamic_library
+        .parent()
+        .ok_or("the dynamic library has no parent directory")?;
+
+    for first in ["boxes", "signals"] {
+        let binary = out_dir.join(format!("box-signal-{first}-first"));
+        let mut compile = Command::new(&compiler);
+        compile.arg("-std=c++11");
+        if first == "signals" {
+            compile.arg("-DSIGNALS_FIRST");
+        }
+        for crate_name in ["box-ffi", "signal-ffi", "interp-ffi"] {
+            compile
+                .arg("-I")
+                .arg(workspace.join("crates").join(crate_name).join("include"));
+        }
+        if let Some(architecture) = &architecture {
+            compile
+                .arg("-DWITH_INTERPRETER")
+                .arg("-I")
+                .arg(architecture);
+        }
+        let output = compile
+            .arg(workspace.join("crates/box-ffi/tests/header-smoke/box_signal_cpp_client.cpp"))
+            .arg("-o")
+            .arg(&binary)
+            .arg("-L")
+            .arg(library_dir)
+            .arg("-lfaust-rs")
+            .arg("-Wl,-rpath")
+            .arg(library_dir)
+            .output()?;
+        if !output.status.success() {
+            return Err(format!(
+                "building the Box/Signal C++ client ({first} first) failed:\n{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .into());
+        }
+        let run = Command::new(&binary).arg(&imports).output()?;
+        if !run.status.success() {
+            return Err(format!(
+                "the Box/Signal C++ client ({first} first) failed at run time:\n{}{}",
+                String::from_utf8_lossy(&run.stdout),
+                String::from_utf8_lossy(&run.stderr)
+            )
+            .into());
+        }
+    }
+    println!(
+        "Box/Signal C++ client: reference signatures, both orders of inclusion, sources from boxes and signals{}",
+        if architecture.is_some() {
+            ", interpreter factories"
+        } else {
+            " (interpreter factories left out: no Faust architecture headers, set FAUST_ARCH_DIR)"
+        }
+    );
+    Ok(())
+}
 
 /// Where the Faust architecture headers (`faust/gui/CGlue.h`, `faust/dsp/dsp.h`)
 /// are, if anywhere: the C++ wrappers `cranelift-dsp.h` and `interpreter-dsp.h`

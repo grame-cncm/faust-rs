@@ -28,10 +28,12 @@ ffi-common = { path = "../ffi-common" }
 tree-ffi = { path = "../tree-ffi" }
 compiler = { path = "../compiler" }
 propagate = { path = "../propagate" }
+signals = { path = "../signals" }
 codegen = { path = "../codegen" }
 transform = { path = "../transform" }
 fir = { path = "../fir" }
 ui = { path = "../ui" }
+wasmprinter = "0.225"
 
 # The typed error report is a JSON document: its tests parse it.
 [dev-dependencies]

@@ -291,6 +291,11 @@ currently supported `c`, `cpp`, `fir`, and `interp` language strings, returned
 string ownership through `freeCMemory`, and the unsupported-language diagnostic
 shape.
 
+Status 2027-01-02: it generates every language the port has a generator for
+(`asc`, `c`, `cmajor`, `codebox`, `cpp`, `fir`, `interp`, `julia`, `mojo`, `rust`,
+`wast`), with all compile options, where `-double` and the others were read and
+dropped (`crates/box-ffi/src/source.rs`).
+
 ## 7. Signal API Work Items
 
 ### S1. Generate a Signal symbol matrix
@@ -421,6 +426,10 @@ Signal-array FIR export path and the shared backend renderer, so Signal source
 generation now supports the same `c`, `cpp`, `fir`, and `interp` language set
 as `CcreateSourceFromBoxes`. The regenerated Signal matrix now reports 123
 exact implementation candidates and no missing symbols.
+
+Status 2027-01-02: `CsimplifyToNormalForm` simplifies, as C++ does, where it
+stopped after the promotion of types. The signals of a box keep their controls
+and their clock domains.
 
 ## 8. Header And Packaging Work Items
 
@@ -621,6 +630,15 @@ Exit criteria:
 
 5. Should `getSigInterval` / `setSigInterval` be true mutable metadata on signal
    nodes, or should they be deferred until interval analysis parity is stronger?
+
+Answers, 2027-01-02, with the C++ headers complete (DIFF-API-009):
+
+1. One context, owned by `tree-ffi`, whose C entry points `box-ffi` exports.
+2. All of it: both C++ headers have the signatures of the reference.
+3. `boxFad` and `boxRad` are additions to the C API; the carriers stay internal.
+4. The matchers give the C constructor of the primitive (`CisBoxPrim2Fun`);
+   clients compare names (`prim2name`).
+5. They are metadata of the context, which code generation does not read.
 
 ## 12. Recommended First Task
 

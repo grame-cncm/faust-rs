@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::{Mutex, OnceLock};
 
-use tlib::{TreeArena, TreeId};
+use tlib::{NodeKind, TreeArena, TreeId, vec_to_list};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +69,10 @@ pub struct FfiSignalControl {
     pub kind: FfiSignalControlKind,
     /// Original C label stored as an arena symbol tree.
     pub label: TreeId,
+    /// The groups around the control, the outermost first: a list of
+    /// `(kind, label)` pairs, empty for a control of the Signal API. It is the
+    /// path that C++ keeps with the label of a UI signal made from a box.
+    pub groups: TreeId,
     /// Optional initial value expression for sliders/numentries.
     pub init: Option<TreeId>,
     /// Optional minimum expression for sliders, numentries, and bargraphs.
@@ -77,34 +81,76 @@ pub struct FfiSignalControl {
     pub max: Option<TreeId>,
     /// Optional step expression for sliders/numentries.
     pub step: Option<TreeId>,
+    /// The signal a bargraph displays. It tells two bargraphs of one label
+    /// apart, as in C++, where the signal is part of the same node.
+    pub displayed: Option<TreeId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The wrapper that made a clock domain.
+pub enum FfiClockKind {
+    OnDemand,
+    Upsampling,
+    Downsampling,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+/// One clock domain of the signals made from a box: what C++ keeps in the clock
+/// environment of a clocked signal (`compiler/propagate/propagate.cpp`,
+/// `makeClockEnv`), where signals hold the number of a domain here.
+pub struct FfiClockDomain {
+    /// The enclosing domain, or none at the rate of the program.
+    pub parent: Option<u32>,
+    /// The wrapper.
+    pub kind: FfiClockKind,
+    /// The clock signal.
+    pub clock: TreeId,
+    /// The wrapper box.
+    pub wrapper: TreeId,
+    /// The other inputs of the wrapper.
+    pub inputs: Vec<TreeId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+/// What the Signal API knows of one signal's type: the scalar nature and the
+/// interval that C++ keeps in the signal's type property.
+///
+/// Source provenance (C++): `getSigInterval`, `setSigInterval` and
+/// `getSigNature` of `compiler/box_signal_api.cpp`.
+pub struct FfiSignalType {
+    /// Integer or real.
+    pub nature: SType,
+    /// Minimal value.
+    pub lo: f64,
+    /// Maximal value.
+    pub hi: f64,
+    /// Least significant bit, in bits.
+    pub lsb: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct FfiSignalControlKey {
     kind: FfiSignalControlKind,
     label: u32,
+    groups: u32,
     init: Option<u32>,
     min: Option<u32>,
     max: Option<u32>,
     step: Option<u32>,
+    displayed: Option<u32>,
 }
 
 impl FfiSignalControlKey {
-    fn new(
-        kind: FfiSignalControlKind,
-        label: TreeId,
-        init: Option<TreeId>,
-        min: Option<TreeId>,
-        max: Option<TreeId>,
-        step: Option<TreeId>,
-    ) -> Self {
+    fn new(control: &FfiSignalControl) -> Self {
         Self {
-            kind,
-            label: label.as_u32(),
-            init: init.map(TreeId::as_u32),
-            min: min.map(TreeId::as_u32),
-            max: max.map(TreeId::as_u32),
-            step: step.map(TreeId::as_u32),
+            kind: control.kind,
+            label: control.label.as_u32(),
+            groups: control.groups.as_u32(),
+            init: control.init.map(TreeId::as_u32),
+            min: control.min.map(TreeId::as_u32),
+            max: control.max.map(TreeId::as_u32),
+            step: control.step.map(TreeId::as_u32),
+            displayed: control.displayed.map(TreeId::as_u32),
         }
     }
 }
@@ -118,6 +164,10 @@ pub struct FfiTreeContext {
     string_pool: Vec<CString>,
     signal_controls: Vec<FfiSignalControl>,
     signal_control_by_key: HashMap<FfiSignalControlKey, u32>,
+    clock_domains: Vec<FfiClockDomain>,
+    clock_domains_by_box: HashMap<TreeId, u32>,
+    signal_types: HashMap<TreeId, FfiSignalType>,
+    definition_names: HashMap<TreeId, TreeId>,
     next_handle: usize,
 }
 
@@ -155,6 +205,10 @@ impl FfiTreeContext {
             string_pool: Vec::new(),
             signal_controls: Vec::new(),
             signal_control_by_key: HashMap::new(),
+            clock_domains: Vec::new(),
+            clock_domains_by_box: HashMap::new(),
+            signal_types: HashMap::new(),
+            definition_names: HashMap::new(),
             next_handle: 1,
         };
         let nil = ctx.arena.nil();
@@ -235,20 +289,40 @@ impl FfiTreeContext {
         max: Option<TreeId>,
         step: Option<TreeId>,
     ) -> u32 {
-        let key = FfiSignalControlKey::new(kind, label, init, min, max, step);
-        if let Some(id) = self.signal_control_by_key.get(&key).copied() {
-            return id;
-        }
-        let id = u32::try_from(self.signal_controls.len()).unwrap_or(u32::MAX);
-        self.signal_controls.push(FfiSignalControl {
-            id,
+        let groups = self.arena.nil();
+        self.intern_signal_control(FfiSignalControl {
+            id: 0,
             kind,
             label,
+            groups,
             init,
             min,
             max,
             step,
-        });
+            displayed: None,
+        })
+    }
+
+    /// The text of a name or a label. A symbol as C++ `tree2str`, and the string
+    /// literal that the labels of a parsed program are here.
+    #[must_use]
+    pub fn text(&self, id: TreeId) -> Option<&str> {
+        match self.arena.kind(id)? {
+            NodeKind::Symbol(text) | NodeKind::StringLiteral(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// Returns the number of a control, registering it when no equal one
+    /// exists. The `id` of the argument is not read.
+    pub fn intern_signal_control(&mut self, control: FfiSignalControl) -> u32 {
+        let key = FfiSignalControlKey::new(&control);
+        if let Some(id) = self.signal_control_by_key.get(&key).copied() {
+            return id;
+        }
+        let id = u32::try_from(self.signal_controls.len()).unwrap_or(u32::MAX);
+        self.signal_controls
+            .push(FfiSignalControl { id, ..control });
         self.signal_control_by_key.insert(key, id);
         id
     }
@@ -261,6 +335,99 @@ impl FfiTreeContext {
     /// Returns all Signal FFI UI/control descriptors in id order.
     pub fn signal_controls(&self) -> &[FfiSignalControl] {
         &self.signal_controls
+    }
+
+    /// The number that the first clock domain of a box has in the context, or
+    /// will have: the same each time the box is made into signals, which are
+    /// then the same signals.
+    #[must_use]
+    pub fn first_clock_domain(&self, box_id: TreeId) -> u32 {
+        self.clock_domains_by_box
+            .get(&box_id)
+            .copied()
+            .unwrap_or_else(|| u32::try_from(self.clock_domains.len()).unwrap_or(u32::MAX))
+    }
+
+    /// Registers the clock domains of a box, numbered from
+    /// [`Self::first_clock_domain`]. Does nothing for a box that has them.
+    pub fn add_clock_domains(&mut self, box_id: TreeId, domains: Vec<FfiClockDomain>) {
+        let first = self.first_clock_domain(box_id);
+        if !domains.is_empty() && self.clock_domains_by_box.insert(box_id, first).is_none() {
+            self.clock_domains.extend(domains);
+        }
+    }
+
+    /// Returns one clock domain by number.
+    #[must_use]
+    pub fn clock_domain(&self, id: u32) -> Option<&FfiClockDomain> {
+        self.clock_domains.get(usize::try_from(id).ok()?)
+    }
+
+    /// Builds the scalar type code of a foreign signature (`0` = int, `1` = real).
+    pub fn stype_tree(&mut self, ty: SType) -> TreeId {
+        self.arena.int(ty as i64)
+    }
+
+    /// Builds the `FFUN(signature, incfile, libfile)` descriptor shared by the
+    /// foreign-function constructors of the Box and Signal APIs.
+    ///
+    /// `names` are those for single, double, quad and fixed-point precision, as
+    /// the headers document; a missing one repeats the previous one, as in the
+    /// parser. The signature holds the argument types **last first**, the order
+    /// the parser builds and the lowering reads. `None` without a name.
+    ///
+    /// Source provenance (C++): `boxFFun`/`sigFFun` of
+    /// `compiler/box_signal_api.cpp`, which store the types last first too, but
+    /// also reverse the four names, so that the reference calls the
+    /// fixed-point name in single precision (not reproduced).
+    pub fn foreign_function(
+        &mut self,
+        rtype: SType,
+        names: &[String],
+        atypes: &[SType],
+        incfile: &str,
+        libfile: &str,
+    ) -> Option<TreeId> {
+        let last = names.last()?;
+        let slots: Vec<TreeId> = (0..names.len().max(4))
+            .map(|slot| self.arena.symbol(names.get(slot).unwrap_or(last)))
+            .collect();
+        let names = vec_to_list(&mut self.arena, &slots);
+        let mut signature = vec![self.stype_tree(rtype), names];
+        for ty in atypes.iter().rev() {
+            signature.push(self.stype_tree(*ty));
+        }
+        let signature = vec_to_list(&mut self.arena, &signature);
+        let incfile = self.arena.symbol(incfile);
+        let libfile = self.arena.symbol(libfile);
+        let tag = self.arena.intern_tag("FFUN");
+        Some(
+            self.arena
+                .intern(NodeKind::Tag(tag), &[signature, incfile, libfile]),
+        )
+    }
+
+    /// Records the type of one signal, replacing the previous one (C++
+    /// `setSigType`).
+    pub fn set_signal_type(&mut self, signal: TreeId, ty: FfiSignalType) {
+        self.signal_types.insert(signal, ty);
+    }
+
+    /// Returns the recorded type of one signal, if any (C++ `getSigType`).
+    pub fn signal_type(&self, signal: TreeId) -> Option<FfiSignalType> {
+        self.signal_types.get(&signal).copied()
+    }
+
+    /// Records the definition name of one box, a symbol tree (C++
+    /// `setDefNameProperty`).
+    pub fn set_definition_name(&mut self, tree: TreeId, name: TreeId) {
+        self.definition_names.insert(tree, name);
+    }
+
+    /// Returns the definition name of one box, if any (C++
+    /// `getDefNameProperty`).
+    pub fn definition_name(&self, tree: TreeId) -> Option<TreeId> {
+        self.definition_names.get(&tree).copied()
     }
 }
 
@@ -282,6 +449,61 @@ pub unsafe fn read_c_string(label: *const c_char) -> Option<String> {
         .to_str()
         .ok()
         .map(ToOwned::to_owned)
+}
+
+/// Reads a null-terminated array of C strings; `None` for a null array or a
+/// string that is not UTF-8.
+///
+/// # Safety
+/// `strings` must be null or point to a null-terminated array of valid
+/// NUL-terminated C strings.
+pub unsafe fn read_c_string_array(strings: *const *const c_char) -> Option<Vec<String>> {
+    if strings.is_null() {
+        return None;
+    }
+    let mut out = Vec::new();
+    // SAFETY: the caller's array is valid up to and including its null entry.
+    while let Some(text) = unsafe { strings.add(out.len()).read().as_ref() } {
+        // SAFETY: each non-null entry is a valid NUL-terminated C string.
+        out.push(unsafe { read_c_string(text) }?);
+    }
+    Some(out)
+}
+
+/// Reads an [`SType`] array ended by `kSInt`, the form of the `atypes` of the C
+/// API. `kSInt` being also the integer type, that form cannot say that an
+/// argument is an integer: [`read_stype_slice`] can.
+///
+/// # Safety
+/// `types` must be null or point to an array that holds a `kSInt`.
+pub unsafe fn read_stype_array(types: *const SType) -> Option<Vec<SType>> {
+    if types.is_null() {
+        return None;
+    }
+    let mut out = Vec::new();
+    loop {
+        // SAFETY: the caller's array is valid up to and including its `kSInt`.
+        match unsafe { types.add(out.len()).read() } {
+            SType::kSInt => return Some(out),
+            SType::kSReal => out.push(SType::kSReal),
+        }
+    }
+}
+
+/// Reads `count` argument types.
+///
+/// # Safety
+/// `types` must point to `count` valid [`SType`] values, or be null when
+/// `count` is 0.
+pub unsafe fn read_stype_slice(types: *const SType, count: c_int) -> Option<Vec<SType>> {
+    match usize::try_from(count) {
+        Ok(0) => Some(Vec::new()),
+        // SAFETY: the caller's array holds `count` values.
+        Ok(count) if !types.is_null() => {
+            Some(unsafe { std::slice::from_raw_parts(types, count) }.to_vec())
+        }
+        _ => None,
+    }
 }
 
 /// Writes one tree handle result to an optional out-pointer.
@@ -356,6 +578,49 @@ mod tests {
 
         let mut fresh = FfiTreeContext::new();
         assert!(fresh.free_if_handle_ptr_array(raw.cast()));
+    }
+
+    /// The signature layout of the parser: the four names in order, then the
+    /// argument types last first.
+    #[test]
+    fn foreign_signature_keeps_the_names_in_order_and_the_types_last_first() {
+        let mut ctx = FfiTreeContext::new();
+        let names = ["mixf".to_owned(), "mix".to_owned()];
+        let types = [SType::kSInt, SType::kSReal];
+        let ff = ctx
+            .foreign_function(SType::kSReal, &names, &types, "<m.h>", "")
+            .unwrap();
+        let signature = ctx.arena.node(ff).unwrap().children.get(0).unwrap();
+        let items = tlib::list_to_vec(&ctx.arena, signature).unwrap();
+        let names = tlib::list_to_vec(&ctx.arena, items[1]).unwrap();
+        let texts: Vec<_> = names
+            .iter()
+            .map(|id| tlib::tree_to_str(&ctx.arena, *id).unwrap())
+            .collect();
+        assert_eq!(texts, ["mixf", "mix", "mix", "mix"]);
+        let codes: Vec<_> = items[2..]
+            .iter()
+            .map(|id| tlib::tree_to_int(&ctx.arena, *id).unwrap())
+            .collect();
+        assert_eq!(codes, [1, 0]);
+        assert!(
+            ctx.foreign_function(SType::kSInt, &[], &[], "", "")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn stype_arrays_end_at_ksint_unless_counted() {
+        let types = [SType::kSReal, SType::kSInt, SType::kSReal];
+        let (ended, counted) = unsafe {
+            (
+                read_stype_array(types.as_ptr()),
+                read_stype_slice(types.as_ptr(), 3),
+            )
+        };
+        assert_eq!(ended.unwrap(), types[..1]);
+        assert_eq!(counted.unwrap(), types);
+        assert!(unsafe { read_stype_slice(std::ptr::null(), 1) }.is_none());
     }
 
     #[test]

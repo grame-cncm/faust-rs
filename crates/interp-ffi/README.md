@@ -10,7 +10,7 @@ Rust interpreter codegen/runtime (`codegen::backends::interp`).
 It is the Rust-side equivalent of the traditional `interpreter_dsp` export
 surface:
 
-- factory creation / deletion
+- factory creation / deletion, from a file, a string, boxes or signals
 - factory cache (`SHA -> factory`)
 - bitcode (`.fbc`) read/write
 - instance lifecycle

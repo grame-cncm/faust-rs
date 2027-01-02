@@ -134,9 +134,9 @@ Reference header: `/Users/letz/Developpements/RUST/faust/architecture/faust/dsp/
 | `CboxXORAux` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CboxesToSignals` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CboxesToSignals2` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
-| `CcreateSourceFromBoxes` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
+| `CcreateSourceFromBoxes` | crates/box-ffi/src/lib.rs | `implemented-with-difference` | DIFF-API-009: the languages this port generates; an error for the others (csharp, dlang, jax, jsfx). |
 | `CgetBoxType` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
-| `CgetUserData` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
+| `CgetUserData` | crates/box-ffi/src/inspect.rs | `implemented-exact-candidate` | - |
 | `CisBoxAbstr` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CisBoxAccess` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CisBoxAppl` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
@@ -168,12 +168,12 @@ Reference header: `/Users/letz/Developpements/RUST/faust/architecture/faust/dsp/
 | `CisBoxPar` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CisBoxPatternMatcher` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CisBoxPatternVar` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
-| `CisBoxPrim0` | crates/box-ffi/src/lib.rs | `implemented-nearest-rust-ir` | Plan note: primitive function pointer identity is approximated by Rust IR shape until exact metadata exists. |
-| `CisBoxPrim1` | crates/box-ffi/src/lib.rs | `implemented-nearest-rust-ir` | Plan note: primitive function pointer identity is approximated by Rust IR shape until exact metadata exists. |
-| `CisBoxPrim2` | crates/box-ffi/src/lib.rs | `implemented-nearest-rust-ir` | Plan note: primitive function pointer identity is approximated by Rust IR shape until exact metadata exists. |
-| `CisBoxPrim3` | crates/box-ffi/src/lib.rs | `implemented-nearest-rust-ir` | Plan note: primitive function pointer identity is approximated by Rust IR shape until exact metadata exists. |
-| `CisBoxPrim4` | crates/box-ffi/src/lib.rs | `implemented-nearest-rust-ir` | Plan note: primitive function pointer identity is approximated by Rust IR shape until exact metadata exists. |
-| `CisBoxPrim5` | crates/box-ffi/src/lib.rs | `implemented-nearest-rust-ir` | Plan note: primitive function pointer identity is approximated by Rust IR shape until exact metadata exists. |
+| `CisBoxPrim0` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
+| `CisBoxPrim1` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
+| `CisBoxPrim2` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
+| `CisBoxPrim3` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
+| `CisBoxPrim4` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
+| `CisBoxPrim5` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CisBoxReal` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CisBoxRec` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CisBoxRoute` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
@@ -190,10 +190,10 @@ Reference header: `/Users/letz/Developpements/RUST/faust/architecture/faust/dsp/
 | `CisBoxWire` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CisBoxWithLocalDef` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `CisNil` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
-| `CprintBox` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
-| `CprintSignal` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
+| `CprintBox` | crates/box-ffi/src/print.rs | `implemented-exact-candidate` | - |
+| `CprintSignal` | crates/box-ffi/src/print.rs | `implemented-with-difference` | DIFF-API-009: infix operators in both forms, parentheses around a right operand of the same priority. |
 | `Ctree2int` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `Ctree2str` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `createLibContext` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
 | `destroyLibContext` | crates/box-ffi/src/lib.rs | `implemented-exact-candidate` | - |
-| `freeCMemory` | crates/box-ffi/src/lib.rs<br>crates/cranelift-ffi/src/factory.rs<br>crates/interp-ffi/src/factory.rs | `implemented-exact-candidate` | - |
+| `freeCMemory` | crates/box-ffi/src/lib.rs<br>crates/cranelift-ffi/src/factory.rs<br>crates/interp-ffi/src/factory.rs<br>crates/llvm-ffi/src/capi/factory.rs | `implemented-exact-candidate` | - |
