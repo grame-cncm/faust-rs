@@ -1157,12 +1157,12 @@ impl Printer<'_> {
             separator = '|';
         }
 
-        let mut separator = '(';
-        for argument in signature.iter().skip(2) {
-            let _ = write!(out, "{separator}{}", self.foreign_type_text(*argument)?);
-            separator = ',';
-        }
-        out.push(')');
+        // The parser conses the argument types, so the signature has them from the
+        // last one to the first.
+        let arguments = (signature.iter().skip(2).rev())
+            .map(|argument| self.foreign_type_text(*argument))
+            .collect::<Result<Vec<_>, _>>()?;
+        let _ = write!(out, "({})", arguments.join(","));
         let _ = write!(
             out,
             ",{},{})",

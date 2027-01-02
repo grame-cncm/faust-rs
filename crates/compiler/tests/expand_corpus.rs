@@ -327,6 +327,31 @@ fn expansions_are_self_contained_and_preserve_generated_code() {
     }
 }
 
+/// The pinned reference writes the argument types from the last one to the first, and no
+/// opening parenthesis without arguments (`DIFF-BEH-006`): these programs have no oracle.
+#[test]
+fn a_foreign_function_expands_to_its_declaration() {
+    for signature in [
+        "float f|fd|fq(float,int)",
+        "float f|fd|fq(int,float)",
+        "int f|fd|fq(float,int,int)",
+        "int f|fd|fq()",
+    ] {
+        let program = format!("process = ffunction({signature},<foo.h>,\"\");\n");
+        let expansion = re_expand(&program);
+        let single = signature.replace("|fd|fq", "");
+        assert!(
+            expansion.contains(&format!("ffunction({single},<foo.h>,\"\")")),
+            "{signature}: {expansion}"
+        );
+        assert_eq!(
+            algorithm_only(&compile_expansion_to_cpp(&program)),
+            algorithm_only(&compile_expansion_to_cpp(&expansion)),
+            "{signature}"
+        );
+    }
+}
+
 #[test]
 fn generated_names_do_not_depend_on_what_was_evaluated_first() {
     // Recursion carriers used to be numbered by arena node id, so the same
