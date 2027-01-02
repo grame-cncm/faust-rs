@@ -1,4 +1,4 @@
-// Code generated with Faust version 0.11.3
+// Code generated with Faust version 0.11.4
 // Compilation options: -lang codebox-test -single
 // Additional functions
 // Params

@@ -1,7 +1,7 @@
 $ faustprobe -v
 exit=0
 --- stdout
-faustprobe 0.11.3
+faustprobe 0.11.4
 Copyright (C) 2002-2027, GRAME - Centre National de Creation Musicale. All rights reserved.
 
 --- stderr
